@@ -1,7 +1,8 @@
 # Benchmarks
 
-Measured on 2026-12-23. **A 3D game was running and used about 40 to 60 % of the GPU and 4 GB of its memory in every
-GPU test**, so an idle computer should do better. The numbers describe this machine and this test set, nothing else.
+Measured on 2026-12-23. "Current" is the version with speaker tracking and conversation context. "Version 0.1.0" was measured
+earlier the same day **while a 3D game used about half of the graphics card**, so its GPU delays cannot be compared; word error
+rates, BLEU and the processor tier can. The numbers describe this machine and this test set, nothing else.
 
 - Computer: Core i9-13980HX, GeForce RTX 4080 Laptop (12 GB), Windows 11
 - Audio: ACL 60/60 development set (CC BY 4.0), real conference talks in accented English about language processing, with
@@ -11,12 +12,16 @@ GPU test**, so an idle computer should do better. The numbers describe this mach
 
 ## Whole pipeline, first 60 s
 
-| Tier | Word error rate, live | after refinement | BLEU | chrF | Word spoken to on screen, median | End of sentence cut to final translation, median / 95th |
+| Version, tier | Word error rate, live | after refinement | BLEU | chrF | Word spoken to on screen, median | End of sentence cut to final translation, median / 95th |
 | --- | --- | --- | --- | --- | --- | --- |
-| Balanced | 5.0 % | 2.9 % | 48.5 | 49.7 | 175 ms | 504 / 1141 ms |
-| Light | 5.0 % | 2.9 % | 52.1 | 50.9 | 176 ms | 484 / 731 ms |
-| No graphics card (i9, CPU only) | 4.3 % | 4.3 % | 42.5 | 40.2 | 466 ms | 1713 / 4325 ms |
-| High quality | not valid | | | | | |
+| Current, balanced | 5.0 % | 2.9 % | 48.8 | 49.2 | 172 ms | 267 / 388 ms |
+| Current, light | 5.0 % | 2.9 % | 52.6 | 51.6 | 179 ms | 214 / 398 ms |
+| Current, processor only | 4.3 % | 4.3 % | 49.3 | 48.9 | 509 ms | 900 / 1410 ms |
+| 0.1.0, balanced | 5.0 % | 2.9 % | 48.5 | 49.7 | 175 ms | 504 / 1141 ms |
+| 0.1.0, light | 5.0 % | 2.9 % | 52.1 | 50.9 | 176 ms | 484 / 731 ms |
+| 0.1.0, processor only, no live translation | 4.3 % | 4.3 % | 42.5 | 40.2 | 466 ms | 1713 / 4325 ms |
+
+All current runs track speakers at the same time; 0.1.0 could not. The high-quality tier was not measured in a valid way.
 
 One minute holds only 8 to 10 captions, so differences of a few BLEU points mean nothing. The high-quality tier fell more than
 a minute behind: it needs about 9 GB of video memory, which was not free next to the game and another test. This is
@@ -26,9 +31,13 @@ why automatic selection uses it only from 15 GB.
 
 | Length | Word error rate, live | after refinement | BLEU | chrF | Word to screen, median / 95th | Cut to final, median / 95th |
 | --- | --- | --- | --- | --- | --- | --- |
-| 15 min, 136 captions | 9.9 % | 6.0 % | 54.0 | 46.8 | 103 / 507 ms | 475 / 1726 ms |
+| Current, 15 min, 138 captions | 10.1 % | 6.1 % | 56.0 | 49.4 | 102 ms / * | 272 / 1207 ms |
+| 0.1.0, 15 min, 136 captions | 9.9 % | 6.0 % | 54.0 | 46.8 | 103 / 507 ms | 475 / 1726 ms |
 
-Nothing was left untranslated and no "cannot keep up" notice appeared. The engine process stayed near 0.5 GB of memory.
+\* During the first two minutes other tests on the same card held this run up by 14 s. It caught up by itself and was never more than 40 ms
+behind from the third minute to the end. The translation server stayed at 2.1 GB for the whole run.
+
+In 0.1.0 nothing was left untranslated and no "cannot keep up" notice appeared. The engine process stayed near 0.5 GB of memory.
 The translation server grew from 2.0 to 3.2 GB, because it keeps old prompts in memory by default. That cache is now off:
 in an 85 s run afterwards it levelled off at 2.1 GB. A full lecture with the fix has not been measured.
 
@@ -53,5 +62,27 @@ in an 85 s run afterwards it levelled off at 2.1 GB. A full lecture with the fix
 - Scheduling code: the engine's main thread was idle 96.5 % of a 40 s run.
 - Interface: 0.4 % of the GPU while captions run with liquid glass on, by the Windows per-process counter. The window was
   outside the visible desktop during the test.
-- Recovery: after the engine process was killed, captions continued 20 s later (models load again). After the page was
-  crashed, it was back within 4 s with transcript and clock intact.
+- Recovery: after the engine process was killed, captions continued 5.5 s later, and the recording was identical to the source.
+  When the whole app was killed, the missing captions of a 28 s session were completed in 6.4 s after the restart. After the
+  page was crashed, it was back within 4 s with transcript and clock intact.
+
+## Small computers
+
+| Setting | Word spoken to on screen, median | Cut to final translation, median / 95th |
+| --- | --- | --- |
+| 4 performance cores, before conversation context | 562 ms | 1930 / 2577 ms |
+| 4 efficiency cores, before | 853 ms | 7588 / 9355 ms |
+| 4 efficiency cores, current | 825 ms | 5567 / 6265 ms |
+
+32 s each, 4 captions, on an i9 restricted to these cores. **This is a simulation**; memory, heat and power of a real small laptop
+were not tested.
+
+| Memory | |
+| --- | --- |
+| Processor tier, engine and translator, peak | 3.7 GB |
+| Processor tier, translation after the lecture, peak | 2.6 GB |
+| Video memory: balanced / without second pass | 5.8 / 3.5 GB |
+| Video memory: light / without second pass | 4.1 / 3.0 GB |
+| Video memory: high quality without second pass | 6.8 GB |
+
+The methods behind these numbers and the ideas that failed are in [RESEARCH.md](RESEARCH.md).
