@@ -1,0 +1,159 @@
+import type { TierId } from './types'
+
+export interface ModelSpec {
+  id: string
+  name: string
+  role: 'vad' | 'stream' | 'refine' | 'mt'
+  repo: string
+  revision: string
+  file: string
+  bytes: number
+  sha256: string
+  license: string
+}
+
+/** Every file is pinned to a commit and a SHA-256, so a download is reproducible. */
+export const MODELS: ModelSpec[] = [
+  {
+    id: 'vad',
+    name: 'Silero VAD 6.2',
+    role: 'vad',
+    repo: 'handy-computer/silero-vad-v6.2-gguf',
+    revision: 'a9b2d61c20ae4ddf3644edb34969e8185a485448',
+    file: 'silero-vad-v6.2-F32.gguf',
+    bytes: 1241056,
+    sha256: '0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6',
+    license: 'MIT'
+  },
+  {
+    id: 'stream',
+    name: 'Nemotron 3.5 ASR Streaming 0.6B',
+    role: 'stream',
+    repo: 'handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf',
+    revision: '53ce288f69326b415aeef030cfcb02a08a8096dd',
+    file: 'nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf',
+    bytes: 751094240,
+    sha256: 'b94545b313b3223fda7b2857a52681da813935c2127643d1e9ff0c23d988089c',
+    license: 'OpenMDW-1.1'
+  },
+  {
+    id: 'refine-l',
+    name: 'Qwen3-ASR 1.7B',
+    role: 'refine',
+    repo: 'handy-computer/Qwen3-ASR-1.7B-gguf',
+    revision: '0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f',
+    file: 'Qwen3-ASR-1.7B-Q8_0.gguf',
+    bytes: 2185030624,
+    sha256: '9a0d81792dfea2d5f278b8a63deb3ea6e02139ce42c2301f32ea19c4f77526b7',
+    license: 'Apache-2.0'
+  },
+  {
+    id: 'refine-s',
+    name: 'Qwen3-ASR 0.6B',
+    role: 'refine',
+    repo: 'handy-computer/Qwen3-ASR-0.6B-gguf',
+    revision: '7e7c69a577fa2725dfedbe34b5e999336e30a19b',
+    file: 'Qwen3-ASR-0.6B-Q8_0.gguf',
+    bytes: 850423456,
+    sha256: 'f081b2d5e23bd669d92cc331d722a8a0681943b8e6f34b48996fd5c319b5acd8',
+    license: 'Apache-2.0'
+  },
+  {
+    id: 'mt-l',
+    name: 'Hy-MT3 7B',
+    role: 'mt',
+    repo: 'tencent/Hy-MT3-7B-GGUF',
+    revision: '4447cb3fa166b0a9b7219fe942a7fa979ac46423',
+    file: 'Hy-MT3-7B-Q4_K_M.gguf',
+    bytes: 5145531232,
+    sha256: 'e08a5098918c6615e1a84fbe714637237bfdc832e17761bdde4bb65878eb17c9',
+    license: 'Apache-2.0'
+  },
+  {
+    id: 'mt-m',
+    name: 'Hy-MT3 1.8B (Q8)',
+    role: 'mt',
+    repo: 'tencent/Hy-MT3-1.8B-GGUF',
+    revision: '02969629feae5b30a9c084179517a5de188f8862',
+    file: 'Hy-MT3-1.8B-Q8_0.gguf',
+    bytes: 1908528448,
+    sha256: '03e246991a57d31fe01ac203331e032eabd327ffd0098e570411b811f6119af8',
+    license: 'Apache-2.0'
+  },
+  {
+    id: 'mt-s',
+    name: 'Hy-MT3 1.8B (Q4)',
+    role: 'mt',
+    repo: 'tencent/Hy-MT3-1.8B-GGUF',
+    revision: '02969629feae5b30a9c084179517a5de188f8862',
+    file: 'Hy-MT3-1.8B-Q4_K_M.gguf',
+    bytes: 1348432160,
+    sha256: 'bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942',
+    license: 'Apache-2.0'
+  }
+]
+
+export interface Tier {
+  id: TierId
+  models: { vad: string; stream: string; refine: string | null; mt: string }
+  gpu: boolean
+  liveTranslation: boolean
+  /** Dedicated video memory needed, in MiB, including working buffers. */
+  minVramMiB: number
+}
+
+export const TIERS: Record<TierId, Tier> = {
+  quality: {
+    id: 'quality',
+    models: { vad: 'vad', stream: 'stream', refine: 'refine-l', mt: 'mt-l' },
+    gpu: true,
+    liveTranslation: true,
+    minVramMiB: 11000
+  },
+  balanced: {
+    id: 'balanced',
+    models: { vad: 'vad', stream: 'stream', refine: 'refine-l', mt: 'mt-m' },
+    gpu: true,
+    liveTranslation: true,
+    minVramMiB: 7500
+  },
+  light: {
+    id: 'light',
+    models: { vad: 'vad', stream: 'stream', refine: 'refine-s', mt: 'mt-s' },
+    gpu: true,
+    liveTranslation: true,
+    minVramMiB: 3900
+  },
+  cpu: {
+    id: 'cpu',
+    models: { vad: 'vad', stream: 'stream', refine: null, mt: 'mt-s' },
+    gpu: false,
+    liveTranslation: false,
+    minVramMiB: 0
+  }
+}
+
+export const model = (id: string): ModelSpec => {
+  const m = MODELS.find((x) => x.id === id)
+  if (!m) throw new Error(`unknown model ${id}`)
+  return m
+}
+
+export const tierModels = (t: TierId): ModelSpec[] =>
+  Object.values(TIERS[t].models)
+    .filter((x): x is string => x !== null)
+    .map(model)
+
+/** Pick a tier from the largest dedicated GPU. Integrated GPUs share slow memory, so they use the CPU tier. */
+export function recommendTier(dedicatedVramMiB: number): TierId {
+  for (const id of ['quality', 'balanced', 'light'] as const) {
+    if (dedicatedVramMiB >= TIERS[id].minVramMiB) return id
+  }
+  return 'cpu'
+}
+
+export function modelUrls(m: ModelSpec, preferMirror: boolean): string[] {
+  const path = `${m.repo}/resolve/${m.revision}/${m.file}`
+  const urls = [`https://huggingface.co/${path}`, `https://hf-mirror.com/${path}`]
+  return preferMirror ? urls.reverse() : urls
+}

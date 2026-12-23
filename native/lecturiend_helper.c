@@ -1,0 +1,282 @@
+/*
+ * lecturiend-helper: small native companion process for Lecturiend.
+ *
+ *   list                     Print capture / loopback devices as JSON.
+ *   capture <mic|loopback> [deviceId]
+ *                            Stream 16 kHz mono s16le PCM to stdout.
+ *                            Status lines (JSON) go to stderr.
+ *                            Exits when stdin closes, so it can never outlive the app.
+ *   supervise <exe> [args…]  Run a child inside a kill-on-close job object and
+ *                            terminate it when stdin closes.
+ *
+ * Exit codes: 0 normal, 2 usage, 3 device error, 4 device lost.
+ */
+#define WIN32_LEAN_AND_MEAN
+#define UNICODE
+#define _UNICODE
+#include <windows.h>
+#include <shellapi.h>
+#include <fcntl.h>
+#include <io.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MA_NO_DECODING
+#define MA_NO_ENCODING
+#define MA_NO_GENERATION
+#define MA_NO_ENGINE
+#define MA_NO_NODE_GRAPH
+#define MA_NO_RESOURCE_MANAGER
+#define MA_ENABLE_ONLY_SPECIFIC_BACKENDS
+#define MA_ENABLE_WASAPI
+#define MINIAUDIO_IMPLEMENTATION
+#include "third_party/miniaudio.h"
+
+#define SAMPLE_RATE 16000
+#define RING_SECONDS 20
+
+static ma_pcm_rb g_ring;
+static HANDLE g_wake;
+static volatile LONG g_stop;
+static volatile LONG g_lost;
+static volatile LONG64 g_dropped;
+static volatile LONG64 g_captured;
+
+static void status_line(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    fputc('\n', stderr);
+    fflush(stderr);
+}
+
+static void print_json_string(const char *s) {
+    putchar('"');
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        if (*p == '"' || *p == '\\') { putchar('\\'); putchar(*p); }
+        else if (*p < 0x20) printf("\\u%04x", *p);
+        else putchar(*p);
+    }
+    putchar('"');
+}
+
+/* WASAPI ids are wide strings; expose them as UTF-8. */
+static void id_to_utf8(const ma_device_id *id, char *out, int cap) {
+    if (WideCharToMultiByte(CP_UTF8, 0, (LPCWCH)id->wasapi, -1, out, cap, NULL, NULL) == 0) out[0] = 0;
+}
+
+static int list_devices(void) {
+    ma_context ctx;
+    ma_backend backends[] = { ma_backend_wasapi };
+    if (ma_context_init(backends, 1, NULL, &ctx) != MA_SUCCESS) return 3;
+    ma_device_info *play, *cap;
+    ma_uint32 nplay, ncap;
+    if (ma_context_get_devices(&ctx, &play, &nplay, &cap, &ncap) != MA_SUCCESS) {
+        ma_context_uninit(&ctx);
+        return 3;
+    }
+    printf("[");
+    int first = 1;
+    for (int pass = 0; pass < 2; pass++) {
+        ma_device_info *list = pass == 0 ? cap : play;
+        ma_uint32 n = pass == 0 ? ncap : nplay;
+        for (ma_uint32 i = 0; i < n; i++) {
+            char id[512];
+            id_to_utf8(&list[i].id, id, sizeof id);
+            printf("%s{\"kind\":\"%s\",\"id\":", first ? "" : ",", pass == 0 ? "mic" : "loopback");
+            print_json_string(id);
+            printf(",\"name\":");
+            print_json_string(list[i].name);
+            printf(",\"isDefault\":%s}", list[i].isDefault ? "true" : "false");
+            first = 0;
+        }
+    }
+    printf("]\n");
+    ma_context_uninit(&ctx);
+    return 0;
+}
+
+static void on_data(ma_device *dev, void *out, const void *in, ma_uint32 frames) {
+    (void)dev; (void)out;
+    const ma_int16 *src = (const ma_int16 *)in;
+    InterlockedAdd64(&g_captured, frames);
+    while (frames > 0) {
+        ma_uint32 n = frames;
+        void *dst;
+        if (ma_pcm_rb_acquire_write(&g_ring, &n, &dst) != MA_SUCCESS || n == 0) {
+            InterlockedAdd64(&g_dropped, frames);
+            break;
+        }
+        if (src) { memcpy(dst, src, n * sizeof(ma_int16)); src += n; }
+        else memset(dst, 0, n * sizeof(ma_int16));
+        ma_pcm_rb_commit_write(&g_ring, n);
+        frames -= n;
+    }
+    SetEvent(g_wake);
+}
+
+static void on_notify(const ma_device_notification *n) {
+    if (n->type == ma_device_notification_type_stopped && !g_stop) {
+        InterlockedExchange(&g_lost, 1);
+        SetEvent(g_wake);
+    } else if (n->type == ma_device_notification_type_rerouted) {
+        status_line("{\"event\":\"rerouted\"}");
+    }
+}
+
+static DWORD WINAPI stdin_watch(LPVOID arg) {
+    char buf[256];
+    DWORD n;
+    HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
+    while (ReadFile(h, buf, sizeof buf, &n, NULL) && n > 0) {}
+    InterlockedExchange(&g_stop, 1);
+    SetEvent((HANDLE)arg);
+    return 0;
+}
+
+static int capture(const wchar_t *kind, const wchar_t *device_id) {
+    int loopback = wcscmp(kind, L"loopback") == 0;
+    _setmode(_fileno(stdout), _O_BINARY);
+    g_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (ma_pcm_rb_init(ma_format_s16, 1, SAMPLE_RATE * RING_SECONDS, NULL, NULL, &g_ring) != MA_SUCCESS) return 3;
+
+    ma_device_id id;
+    memset(&id, 0, sizeof id);
+    ma_device_config cfg = ma_device_config_init(loopback ? ma_device_type_loopback : ma_device_type_capture);
+    if (device_id && device_id[0]) {
+        wcsncpy((wchar_t *)id.wasapi, device_id, sizeof(id.wasapi) / sizeof(id.wasapi[0]) - 1);
+        cfg.capture.pDeviceID = &id;
+    }
+    cfg.capture.format = ma_format_s16;
+    cfg.capture.channels = 1;
+    cfg.sampleRate = SAMPLE_RATE;
+    cfg.periodSizeInMilliseconds = 20;
+    cfg.resampling.algorithm = ma_resample_algorithm_linear;
+    cfg.resampling.linear.lpfOrder = 8; /* strong anti-aliasing before 16 kHz */
+    cfg.dataCallback = on_data;
+    cfg.notificationCallback = on_notify;
+
+    ma_backend backends[] = { ma_backend_wasapi };
+    ma_device dev;
+    ma_result r = ma_device_init_ex(backends, 1, NULL, &cfg, &dev);
+    if (r != MA_SUCCESS) {
+        status_line("{\"event\":\"error\",\"stage\":\"open\",\"code\":%d,\"message\":\"%s\"}", r, ma_result_description(r));
+        return 3;
+    }
+    r = ma_device_start(&dev);
+    if (r != MA_SUCCESS) {
+        status_line("{\"event\":\"error\",\"stage\":\"start\",\"code\":%d,\"message\":\"%s\"}", r, ma_result_description(r));
+        ma_device_uninit(&dev);
+        return 3;
+    }
+    CreateThread(NULL, 0, stdin_watch, g_wake, 0, NULL);
+    status_line("{\"event\":\"started\",\"nativeRate\":%u,\"nativeChannels\":%u}",
+                dev.capture.internalSampleRate, dev.capture.internalChannels);
+
+    /*
+     * WASAPI loopback delivers nothing while the endpoint is idle. Downstream
+     * needs a continuous clock, so fill gaps with silence from the wall clock.
+     */
+    LARGE_INTEGER freq, start, now;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&start);
+    LONG64 written = 0, reported_drop = 0;
+    static ma_int16 zeros[1600];
+    while (!g_stop && !g_lost) {
+        WaitForSingleObject(g_wake, 50);
+        for (;;) {
+            ma_uint32 n = 1600;
+            void *src;
+            if (ma_pcm_rb_acquire_read(&g_ring, &n, &src) != MA_SUCCESS || n == 0) break;
+            if (fwrite(src, sizeof(ma_int16), n, stdout) != n) { g_stop = 1; break; }
+            ma_pcm_rb_commit_read(&g_ring, n);
+            written += n;
+        }
+        if (loopback && !g_stop) {
+            QueryPerformanceCounter(&now);
+            LONG64 expected = (LONG64)((double)(now.QuadPart - start.QuadPart) / (double)freq.QuadPart * SAMPLE_RATE);
+            /* 200 ms of slack keeps normal scheduling jitter from inserting gaps. */
+            while (expected - written > SAMPLE_RATE / 5 && !g_stop) {
+                LONG64 gap = expected - written - SAMPLE_RATE / 10;
+                size_t n = gap > 1600 ? 1600 : (size_t)gap;
+                if (fwrite(zeros, sizeof(ma_int16), n, stdout) != n) { g_stop = 1; break; }
+                written += (LONG64)n;
+            }
+        }
+        fflush(stdout);
+        LONG64 d = g_dropped;
+        if (d != reported_drop) {
+            status_line("{\"event\":\"dropped\",\"frames\":%lld}", (long long)d);
+            reported_drop = d;
+        }
+    }
+    int lost = g_lost && !g_stop;
+    g_stop = 1;
+    ma_device_uninit(&dev);
+    if (lost) { status_line("{\"event\":\"lost\"}"); return 4; }
+    return 0;
+}
+
+/* Quote one argument following the CommandLineToArgvW rules. */
+static void append_arg(wchar_t *cmd, size_t cap, const wchar_t *arg) {
+    size_t n = wcslen(cmd);
+    if (n && n + 1 < cap) cmd[n++] = L' ';
+    if (n + 1 < cap) cmd[n++] = L'"';
+    int slashes = 0;
+    for (const wchar_t *p = arg;; p++) {
+        if (*p == L'\\') { slashes++; continue; }
+        int emit = (*p == L'"' || *p == 0) ? slashes * 2 : slashes;
+        while (emit-- > 0 && n + 1 < cap) cmd[n++] = L'\\';
+        slashes = 0;
+        if (*p == 0) break;
+        if (*p == L'"' && n + 1 < cap) cmd[n++] = L'\\';
+        if (n + 1 < cap) cmd[n++] = *p;
+    }
+    if (n + 1 < cap) cmd[n++] = L'"';
+    cmd[n < cap ? n : cap - 1] = 0;
+}
+
+static int supervise(int argc, wchar_t **argv) {
+    static wchar_t cmd[32768];
+    for (int i = 0; i < argc; i++) append_arg(cmd, 32768, argv[i]);
+    HANDLE job = CreateJobObjectW(NULL, NULL);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION info;
+    memset(&info, 0, sizeof info);
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info, sizeof info);
+
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = NULL;
+    si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    if (!CreateProcessW(argv[0], cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, NULL, NULL, &si, &pi)) {
+        status_line("{\"event\":\"error\",\"stage\":\"spawn\",\"code\":%lu}", GetLastError());
+        return 3;
+    }
+    AssignProcessToJobObject(job, pi.hProcess);
+    ResumeThread(pi.hThread);
+    HANDLE stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    CreateThread(NULL, 0, stdin_watch, stop, 0, NULL);
+    HANDLE waits[2] = { pi.hProcess, stop };
+    WaitForMultipleObjects(2, waits, FALSE, INFINITE);
+    DWORD code = 0;
+    if (WaitForSingleObject(pi.hProcess, 0) != WAIT_OBJECT_0) TerminateJobObject(job, 0);
+    else GetExitCodeProcess(pi.hProcess, &code);
+    return (int)code;
+}
+
+int main(void) {
+    int argc;
+    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argc >= 2 && wcscmp(argv[1], L"list") == 0) return list_devices();
+    if (argc >= 3 && wcscmp(argv[1], L"capture") == 0) return capture(argv[2], argc >= 4 ? argv[3] : NULL);
+    if (argc >= 3 && wcscmp(argv[1], L"supervise") == 0) return supervise(argc - 2, argv + 2);
+    fprintf(stderr, "usage: lecturiend-helper list | capture <mic|loopback> [id] | supervise <exe> [args]\n");
+    return 2;
+}

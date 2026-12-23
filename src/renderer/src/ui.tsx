@@ -1,0 +1,54 @@
+import { useEffect, useRef, type ReactNode } from 'react'
+import { useT } from './store'
+
+export function Switch({ on, onChange, label, disabled }: { on: boolean; onChange(v: boolean): void; label: string; disabled?: boolean }) {
+  return (
+    <button role="switch" aria-checked={on} aria-label={label} className="switch" disabled={disabled} onClick={() => onChange(!on)}>
+      <span />
+    </button>
+  )
+}
+
+export function Segmented<V extends string>({ value, options, onChange, label }: {
+  value: V
+  options: { value: V; label: string }[]
+  onChange(v: V): void
+  label: string
+}) {
+  return (
+    <div className="segmented" role="radiogroup" aria-label={label}>
+      {options.map((o) => (
+        <button key={o.value} role="radio" aria-checked={o.value === value} onClick={() => onChange(o.value)}>
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export function Row({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="row">
+      <div className="row-text">
+        <div>{label}</div>
+        {hint && <p>{hint}</p>}
+      </div>
+      <div className="row-control">{children}</div>
+    </div>
+  )
+}
+
+export function Confirm({ text, action, onYes, onNo }: { text: string; action: string; onYes(): void; onNo(): void }) {
+  const t = useT()
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => ref.current?.showModal(), [])
+  return (
+    <dialog ref={ref} className="confirm" onClose={onNo}>
+      <p>{text}</p>
+      <div className="actions">
+        <button className="btn" autoFocus onClick={onNo}>{t('cancel')}</button>
+        <button className="btn danger" onClick={onYes}>{action}</button>
+      </div>
+    </dialog>
+  )
+}

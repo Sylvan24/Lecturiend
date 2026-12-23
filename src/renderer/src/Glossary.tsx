@@ -1,0 +1,106 @@
+import { FileUp, Languages, Plus, Trash2, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import type { Glossary } from '../../shared/types'
+import { api, useT } from './store'
+import { Confirm, Switch } from './ui'
+
+const blank = (name = ''): Glossary => ({ id: '', name, enabled: true, builtin: false, terms: [{ src: '', tgt: '' }] })
+
+export function GlossaryView() {
+  const t = useT()
+  const [all, setAll] = useState<Glossary[]>([])
+  const [edit, setEdit] = useState<{ g: Glossary; note?: string } | null>(null)
+  const [message, setMessage] = useState('')
+  const load = (): void => void api.glossaries().then(setAll)
+  useEffect(load, [])
+
+  const toggle = async (g: Glossary, enabled: boolean): Promise<void> => {
+    setAll((x) => x.map((y) => (y.id === g.id ? { ...y, enabled } : y)))
+    await api.saveGlossary({ ...g, enabled })
+  }
+  const importFile = async (): Promise<void> => {
+    setMessage('')
+    const r = await api.importTerms()
+    if (!r) return
+    if (!r.terms.length) return setMessage(t('noTermsFound'))
+    setEdit({ g: { ...blank(r.name), terms: r.terms }, note: r.kind === 'material' ? t('reviewMaterial', { n: r.terms.length }) : undefined })
+  }
+
+  if (edit) return <Editor initial={edit.g} note={edit.note} close={() => { setEdit(null); load() }} />
+  const own = all.filter((g) => !g.builtin)
+  const active = all.filter((g) => g.enabled).reduce((a, g) => a + g.terms.length, 0)
+  const list = (items: Glossary[]) => (
+    <ul className="glossaries">
+      {items.map((g) => (
+        <li key={g.id}>
+          <button className="name" disabled={g.builtin} onClick={() => setEdit({ g })}>
+            <strong>{g.name}</strong>
+            <span className="num">{t('terms', { n: g.terms.length })}</span>
+          </button>
+          <Switch label={`${t('enabled')} ${g.name}`} on={g.enabled} onChange={(v) => void toggle(g, v)} />
+        </li>
+      ))}
+    </ul>
+  )
+  return (
+    <section className="page">
+      <h1>{t('glossary')}</h1>
+      <p className="hint wide">{t('importHint')}</p>
+      <div className="actions">
+        <button className="btn primary" onClick={() => void importFile()}><FileUp size={16} /> {t('importFile')}</button>
+        <button className="btn" onClick={() => setEdit({ g: blank() })}><Plus size={16} /> {t('newGlossary')}</button>
+      </div>
+      {message && <p className="warn" role="status">{message}</p>}
+      <h2>{t('own')}</h2>
+      {own.length ? list(own) : <p className="hint">{t('noOwn')}</p>}
+      <h2>{t('builtin')}</h2>
+      {active > 120 && <p className="hint">{t('tooMany')}</p>}
+      {list(all.filter((g) => g.builtin))}
+    </section>
+  )
+}
+
+function Editor({ initial, note, close }: { initial: Glossary; note?: string; close(): void }) {
+  const t = useT()
+  const [g, setG] = useState(initial)
+  const [busy, setBusy] = useState(false)
+  const [confirm, setConfirm] = useState(false)
+  const set = (i: number, p: Partial<{ src: string; tgt: string }>): void => setG({ ...g, terms: g.terms.map((x, k) => (k === i ? { ...x, ...p } : x)) })
+  const fill = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      const terms = await api.translateTerms(g.terms.filter((x) => x.src.trim()))
+      setG((c) => ({ ...c, terms }))
+    } catch { /* models are not available; the list stays as it is */ } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="page editor">
+      <header>
+        <input className="title" autoFocus={!initial.name} aria-label={t('name')} placeholder={t('name')} value={g.name} onChange={(e) => setG({ ...g, name: e.target.value })} />
+        <button className="btn" disabled={busy || !g.terms.some((x) => x.src && !x.tgt)} onClick={() => void fill()}><Languages size={16} /> {t(busy ? 'filling' : 'fillTranslations')}</button>
+        <button className="btn" onClick={close}>{t('cancel')}</button>
+        <button className="btn primary" disabled={busy || !g.name.trim()} onClick={() => void api.saveGlossary(g).then(close)}>{t('save')}</button>
+        {g.id && <button className="icon" aria-label={t('delete')} title={t('delete')} onClick={() => setConfirm(true)}><Trash2 size={17} /></button>}
+      </header>
+      {note && <p className="hint wide">{note}</p>}
+      <div className="scroll">
+        <table className="terms">
+          <thead><tr><th>{t('termSrc')}</th><th>{t('termTgt')}</th><th /></tr></thead>
+          <tbody>
+            {g.terms.map((x, i) => (
+              <tr key={i}>
+                <td><input aria-label={t('termSrc')} value={x.src} onChange={(e) => set(i, { src: e.target.value })} /></td>
+                <td><input aria-label={t('termTgt')} value={x.tgt} onChange={(e) => set(i, { tgt: e.target.value })} /></td>
+                <td><button className="icon" aria-label={t('remove')} title={t('remove')} onClick={() => setG({ ...g, terms: g.terms.filter((_, k) => k !== i) })}><X size={15} /></button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <button className="btn" onClick={() => setG({ ...g, terms: [...g.terms, { src: '', tgt: '' }] })}><Plus size={16} /> {t('addTerm')}</button>
+      </div>
+      {confirm && <Confirm text={t('deleteGlossary', { name: g.name })} action={t('delete')} onNo={() => setConfirm(false)} onYes={() => void api.deleteGlossary(g.id).then(close)} />}
+    </section>
+  )
+}

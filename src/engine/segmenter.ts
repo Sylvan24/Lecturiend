@@ -1,0 +1,191 @@
+/**
+ * Decides where a continuous stream of recognised tokens is cut into captions.
+ * Pure logic with no I/O: feed it tokens and voice activity, it returns cuts.
+ *
+ * Preference order: end of sentence > pause > (when too long) clause > widest gap.
+ */
+export interface Tok {
+  text: string
+  /** Milliseconds on the session clock. */
+  t0: number
+  t1: number
+}
+
+export interface Cut {
+  text: string
+  t0: number
+  t1: number
+  /** Start of the last spoken (non-punctuation) token. */
+  lastT0: number
+  /** Start of the next token when it is already known; bounds the audio slice. */
+  nextT0: number | null
+  reason: 'sentence' | 'pause' | 'length' | 'flush' | 'probe'
+}
+
+export interface SegmenterOptions {
+  minSentenceMs: number
+  pauseMs: number
+  maxMs: number
+  minClauseMs: number
+}
+
+export const DEFAULT_SEGMENTER: SegmenterOptions = {
+  minSentenceMs: 1400,
+  pauseMs: 640,
+  maxMs: 12000,
+  minClauseMs: 3500
+}
+
+const SENTENCE_END = /[.?!。？！؟।]["'”’)]*$/
+const CLAUSE_END = /[,;:，；：、،]$/
+const ABBREVIATION =
+  /(?:^|\s)(?:mr|mrs|ms|dr|prof|st|vs|etc|e\.g|i\.e|eq|fig|no|vol|al|approx|dept|sec|ch|[a-z])\.$/i
+const CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/
+
+export const joinTokens = (t: Tok[]): string => t.map((x) => x.text).join('').replace(/\s+/g, ' ').trim()
+
+export class Segmenter {
+  private toks: Tok[] = []
+
+  constructor(private readonly opt: SegmenterOptions = DEFAULT_SEGMENTER) {}
+
+  push(tokens: Tok[]): void {
+    this.toks.push(...tokens)
+  }
+
+  get pending(): Tok[] {
+    return this.toks
+  }
+
+  get text(): string {
+    return joinTokens(this.toks)
+  }
+
+  /**
+   * @param decodedMs how far the recogniser has listened
+   * @param silenceMs length of the silence that ends at decodedMs
+   */
+  next(decodedMs: number, silenceMs: number): Cut | null {
+    if (this.toks.length === 0) return null
+    const start = this.toks[0].t0
+
+    for (let i = 0; i < this.toks.length - 1; i++) {
+      if (this.toks[i].t1 - start < this.opt.minSentenceMs) continue
+      if (this.isSentenceEnd(i)) return this.cut(i, 'sentence')
+    }
+
+    const last = this.toks[this.toks.length - 1]
+    const quiet = Math.min(silenceMs, decodedMs - last.t1)
+    const complete = SENTENCE_END.test(this.text)
+    if (quiet >= (complete ? this.opt.pauseMs * 0.6 : this.opt.pauseMs)) {
+      return this.cut(this.toks.length - 1, 'pause')
+    }
+
+    if (last.t1 - start > this.opt.maxMs) return this.cut(this.bestBreak(start), 'length')
+    return null
+  }
+
+  /** Cut after token i, a boundary found by other means. */
+  cutAfter(i: number): Cut | null {
+    return i >= 0 && i < this.toks.length - 1 ? this.cut(i, 'probe') : null
+  }
+
+  flush(): Cut | null {
+    return this.toks.length ? this.cut(this.toks.length - 1, 'flush') : null
+  }
+
+  /** Whether a word starts at token i, so cutting before it does not split a word. */
+  private startsWord(i: number): boolean {
+    const t = this.toks[i]?.text ?? ' '
+    return /^\s/.test(t) || CJK.test(t[0] ?? '') || CJK.test(this.toks[i - 1]?.text.slice(-1) ?? '')
+  }
+
+  private isSentenceEnd(i: number): boolean {
+    if (!SENTENCE_END.test(this.toks[i].text.trimEnd()) || !this.startsWord(i + 1)) return false
+    const before = joinTokens(this.toks.slice(Math.max(0, i - 6), i + 1))
+    return !ABBREVIATION.test(before)
+  }
+
+  private bestBreak(start: number): number {
+    let clause = -1
+    let gapAt = -1
+    let gap = -1
+    for (let i = 0; i < this.toks.length - 1; i++) {
+      if (this.toks[i].t1 - start < this.opt.minClauseMs || !this.startsWord(i + 1)) continue
+      if (CLAUSE_END.test(this.toks[i].text.trimEnd())) clause = i
+      const g = this.toks[i + 1].t0 - this.toks[i].t1
+      if (g >= gap) {
+        gap = g
+        gapAt = i
+      }
+    }
+    if (clause >= 0) return clause
+    return gapAt >= 0 ? gapAt : this.toks.length - 1
+  }
+
+  private cut(i: number, reason: Cut['reason']): Cut {
+    const head = this.toks.slice(0, i + 1)
+    this.toks = this.toks.slice(i + 1)
+    return {
+      text: joinTokens(head),
+      t0: head[0].t0,
+      t1: head[head.length - 1].t1,
+      lastT0: (head.findLast((t) => /[\p{L}\p{N}]/u.test(t.text)) ?? head[0]).t0,
+      nextT0: this.toks[0]?.t0 ?? null,
+      reason
+    }
+  }
+}
+
+/** Position just after the last sentence end that is followed by more text, or -1. */
+export function lastInnerSentenceEnd(text: string): number {
+  let found = -1
+  for (const m of text.matchAll(/[.?!。？！؟।]["'”’)]*(?=\s|[\u3040-\u30ff\u3400-\u9fff])/gu)) {
+    const end = m.index + m[0].length
+    if (end < text.trimEnd().length && !ABBREVIATION.test(text.slice(0, end))) found = end
+  }
+  return found
+}
+
+/**
+ * Find the token after which the stream should be cut so that it matches a
+ * sentence end seen in another transcript of the same audio. The words on both
+ * sides of the boundary must agree, otherwise the result is -1.
+ */
+export function locateBoundary(toks: Tok[], head: string, tail: string): number {
+  const words: { w: string; tok: number }[] = []
+  let joined = ''
+  const owner: number[] = []
+  toks.forEach((t, i) => {
+    joined += t.text
+    for (let k = 0; k < t.text.length; k++) owner.push(i)
+  })
+  for (const m of joined.matchAll(/[\u3040-\u30ff\u3400-\u9fff]|[^\P{L}\u3040-\u30ff\u3400-\u9fff]+|\p{N}+/gu)) {
+    words.push({ w: m[0].toLowerCase(), tok: owner[m.index + m[0].length - 1] })
+  }
+  const split = (s: string): string[] =>
+    [...s.matchAll(/[\u3040-\u30ff\u3400-\u9fff]|[^\P{L}\u3040-\u30ff\u3400-\u9fff]+|\p{N}+/gu)].map((m) => m[0].toLowerCase())
+  const h = split(head)
+  const t = split(tail)
+  if (h.length < 3 || t.length < 2) return -1
+  let best = -1
+  let bestScore = 0
+  for (let k = 1; k < words.length; k++) {
+    // Allow the two transcripts to drift apart by a few words.
+    const drift = Math.abs(k - h.length)
+    if (drift > 3 + h.length * 0.2) continue
+    let score = 0
+    for (let n = 1; n <= 3; n++) if (h[h.length - n] !== undefined && words[k - n]?.w === h[h.length - n]) score += n === 1 ? 2 : 1
+    for (let n = 0; n < 3; n++) if (t[n] !== undefined && words[k + n]?.w === t[n]) score += n === 0 ? 2 : 1
+    score -= drift * 0.1
+    if (score > bestScore) {
+      bestScore = score
+      best = k
+    }
+  }
+  if (bestScore < 3.2) return -1
+  // Keep punctuation tokens that follow the last word on this side of the cut.
+  let i = words[best - 1].tok
+  while (i + 1 < words[best].tok && !/[\p{L}\p{N}]/u.test(toks[i + 1].text)) i++
+  return i < words[best].tok ? i : -1
+}

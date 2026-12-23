@@ -1,0 +1,14 @@
+node_modules/
+out/
+dist/
+release/
+.dev/
+resources/bin/
+resources/licenses/
+*.gguf
+*.log
+.env*
+.claude/settings.local.json
+coverage/
+test-results/
+resources/llama/

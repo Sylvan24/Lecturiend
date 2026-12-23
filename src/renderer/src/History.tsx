@@ -1,0 +1,189 @@
+import { ArrowLeft, Download, Pause, Play, Search, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import type { CaptionMode, ExportFormat, Segment, SessionInfo } from '../../shared/types'
+import { api, clock, useStore, useT } from './store'
+import { Confirm, Segmented } from './ui'
+
+function mark(text: string, q: string): ReactNode {
+  const w = q.trim().toLowerCase()
+  if (!w) return text
+  const out: ReactNode[] = []
+  const low = text.toLowerCase()
+  let from = 0
+  for (let i = low.indexOf(w); i >= 0; i = low.indexOf(w, from)) {
+    out.push(text.slice(from, i), <mark key={i}>{text.slice(i, i + w.length)}</mark>)
+    from = i + w.length
+  }
+  return out.length ? [...out, text.slice(from)] : text
+}
+
+export function HistoryView() {
+  const [open, setOpen] = useState<SessionInfo | null>(null)
+  const [query, setQuery] = useState('')
+  return open ? <Transcript info={open} query={query} back={() => setOpen(null)} /> : <SessionList query={query} setQuery={setQuery} open={setOpen} />
+}
+
+function SessionList({ query, setQuery, open }: { query: string; setQuery(q: string): void; open(s: SessionInfo): void }) {
+  const t = useT()
+  const lang = useStore((s) => s.settings.uiLang)
+  const current = useStore((s) => s.sessionId)
+  const [list, setList] = useState<SessionInfo[] | null>(null)
+  useEffect(() => {
+    const h = setTimeout(() => void api.sessions(query).then(setList), query ? 180 : 0)
+    return () => clearTimeout(h)
+  }, [query, current])
+  return (
+    <section className="page">
+      <h1>{t('history')}</h1>
+      <label className="search">
+        <Search size={16} />
+        <input type="search" placeholder={t('search')} value={query} onChange={(e) => setQuery(e.target.value)} />
+      </label>
+      {list && list.length === 0 && <p className="hint">{query ? t('noMatch', { q: query }) : t('noHistory')}</p>}
+      <ul className="sessions">
+        {list?.map((s) => (
+          <li key={s.id}>
+            <button onClick={() => open(s)}>
+              <strong>{s.title}</strong>
+              <span>{new Date(s.startedAt).toLocaleString(lang === 'zh' ? 'zh-CN' : 'en', { dateStyle: 'medium', timeStyle: 'short' })}</span>
+              <span className="num">{clock(s.durationMs)}</span>
+              <span className="num">{t('captionsN', { n: s.segmentCount })}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function Editable({ value, onSave, className, query }: { value: string; onSave(v: string): void; className: string; query: string }) {
+  const [edit, setEdit] = useState(false)
+  if (!edit) {
+    return (
+      <p className={className} tabIndex={0} onDoubleClick={() => setEdit(true)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), setEdit(true))}>
+        {mark(value, query)}
+      </p>
+    )
+  }
+  const done = (v: string): void => {
+    setEdit(false)
+    if (v.trim() !== value) onSave(v.trim())
+  }
+  return (
+    <textarea
+      className={className}
+      autoFocus
+      defaultValue={value}
+      ref={(el) => { if (el) { el.style.height = '0'; el.style.height = `${el.scrollHeight}px` } }}
+      onBlur={(e) => done(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return
+        if (e.key === 'Enter' && !e.shiftKey) e.currentTarget.blur()
+        if (e.key === 'Escape') setEdit(false)
+      }}
+    />
+  )
+}
+
+function Transcript({ info, query, back }: { info: SessionInfo; query: string; back(): void }) {
+  const t = useT()
+  const current = useStore((s) => s.sessionId)
+  const [title, setTitle] = useState(info.title)
+  const [segs, setSegs] = useState<Segment[]>([])
+  const [mode, setMode] = useState<CaptionMode>('both')
+  const [find, setFind] = useState(query)
+  const [now, setNow] = useState(-1)
+  const [playing, setPlaying] = useState(false)
+  const [pos, setPos] = useState(0)
+  const [confirm, setConfirm] = useState(false)
+  const [menu, setMenu] = useState(false)
+  const [exported, setExported] = useState<string | null>(null)
+  const audio = useRef<HTMLAudioElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+
+  useEffect(() => void api.segments(info.id).then(setSegs), [info.id])
+  const shown = useMemo(() => {
+    const q = find.trim().toLowerCase()
+    return q ? segs.filter((s) => s.src.toLowerCase().includes(q) || s.tgt.toLowerCase().includes(q)) : segs
+  }, [segs, find])
+
+  const save = (s: Segment): void => {
+    setSegs((all) => all.map((x) => (x.id === s.id ? s : x)))
+    void api.saveSegment(info.id, s)
+  }
+  const seek = (ms: number): void => {
+    if (!audio.current) return
+    audio.current.currentTime = ms / 1000
+    void audio.current.play()
+  }
+  const tick = (): void => {
+    const ms = (audio.current?.currentTime ?? 0) * 1000
+    setPos(ms)
+    const s = segs.findLast((x) => x.t0 <= ms + 50)
+    if (s && s.id !== now) {
+      setNow(s.id)
+      list.current?.querySelector(`[data-id="${s.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    }
+  }
+  const doExport = async (f: ExportFormat): Promise<void> => {
+    setMenu(false)
+    setExported(await api.exportSession(info.id, f, mode))
+  }
+
+  return (
+    <section className="page transcript">
+      <header>
+        <button className="icon" aria-label={t('back')} title={t('back')} onClick={back}><ArrowLeft size={18} /></button>
+        <input className="title" aria-label={t('name')} value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => title.trim() && void api.renameSession(info.id, title.trim())} />
+        <div className="menu-wrap" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setMenu(false)}>
+          <button className="btn" aria-expanded={menu} onClick={() => setMenu(!menu)}><Download size={16} /> {t('export')}</button>
+          {menu && (
+            <div className="menu">
+              {(['srt', 'vtt', 'docx', 'txt', 'md', 'csv', 'json'] as const).map((f) => (
+                <button key={f} onClick={() => void doExport(f)}>{{ srt: 'SRT', vtt: 'WebVTT', docx: 'Word', txt: 'TXT', md: 'Markdown', csv: 'CSV', json: 'JSON' }[f]}</button>
+              ))}
+            </div>
+          )}
+        </div>
+        {info.id !== current && <button className="icon" aria-label={t('delete')} title={t('delete')} onClick={() => setConfirm(true)}><Trash2 size={17} /></button>}
+      </header>
+      <div className="tools">
+        <label className="search"><Search size={16} /><input type="search" placeholder={t('find')} value={find} onChange={(e) => setFind(e.target.value)} /></label>
+        <Segmented<CaptionMode> label={t('live')} value={mode} onChange={setMode} options={[{ value: 'both', label: t('both') }, { value: 'target', label: t('target') }, { value: 'source', label: t('source') }]} />
+        <span className="hint">{t('editHint')}</span>
+      </div>
+      {exported && (
+        <div className="notice" role="status">
+          <span>{t('exported')}</span>
+          <button className="btn small" onClick={() => void api.revealFile(exported)}>{t('showFile')}</button>
+          <button className="btn small" onClick={() => setExported(null)}>{t('close')}</button>
+        </div>
+      )}
+      <div className="scroll captions" ref={list}>
+        {shown.map((s) => (
+          <article key={s.id} data-id={s.id} className={`caption${s.id === now && playing ? ' now' : ''}`}>
+            <button className="stamp" disabled={!info.hasAudio} onClick={() => seek(s.t0)}>{clock(s.t0)}</button>
+            <div>
+              {mode !== 'target' && <Editable className="src" query={find} value={s.src} onSave={(src) => save({ ...s, src })} />}
+              {mode !== 'source' && (s.tgt || info.srcLang !== info.tgtLang) && <Editable className="tgt" query={find} value={s.tgt} onSave={(tgt) => save({ ...s, tgt })} />}
+            </div>
+          </article>
+        ))}
+      </div>
+      {info.hasAudio ? (
+        <div className="player">
+          <audio ref={audio} src={`recording://local/${info.id}`} preload="metadata" onTimeUpdate={tick} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />
+          <button className="icon" aria-label={t(playing ? 'pauseAudio' : 'play')} onClick={() => void (playing ? audio.current?.pause() : audio.current?.play())}>
+            {playing ? <Pause size={18} /> : <Play size={18} />}
+          </button>
+          <span className="num">{clock(pos)}</span>
+          <input type="range" aria-label={t('play')} min={0} max={Math.max(1, info.durationMs)} value={pos} onChange={(e) => { if (audio.current) audio.current.currentTime = Number(e.target.value) / 1000 }} />
+          <span className="num">{clock(info.durationMs)}</span>
+        </div>
+      ) : <p className="hint player">{t('noAudio')}</p>}
+      {confirm && (
+        <Confirm text={t('deleteConfirm', { name: title })} action={t('delete')} onNo={() => setConfirm(false)} onYes={() => void api.deleteSession(info.id).then(back)} />
+      )}
+    </section>
+  )
+}

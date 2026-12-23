@@ -1,0 +1,169 @@
+import {
+  getAvailableBackendsAsync,
+  TranscribeModel,
+  type BackendInfo,
+  type Session,
+  type Stream,
+  type VadSession
+} from 'transcribe-cpp'
+import { language } from '../shared/languages'
+import type { Tok } from './segmenter'
+
+export async function findGpu(uuid: string | null): Promise<BackendInfo | null> {
+  if (!uuid) return null
+  const all = await getAvailableBackendsAsync()
+  return all.find((d) => d.deviceUuid === uuid) ?? all.find((d) => d.deviceType === 'gpu') ?? null
+}
+
+const cpuDevice = async (): Promise<BackendInfo | undefined> =>
+  (await getAvailableBackendsAsync()).find((d) => d.deviceType === 'cpu')
+
+/** Cache-aware streaming recogniser. Output only ever grows; words are never taken back. */
+export class StreamRecognizer {
+  private stream: Stream | null = null
+  private seen = 0
+  private baseMs = 0
+  private fedMs = 0
+  vocabulary: string[] = []
+
+  private constructor(
+    private readonly model: TranscribeModel,
+    private readonly session: Session,
+    private readonly lang: string,
+    private readonly right: number
+  ) {}
+
+  static async load(path: string, gpu: BackendInfo | null, lang: string, threads: number): Promise<StreamRecognizer> {
+    const model = await TranscribeModel.load(path, { device: gpu ?? (await cpuDevice()) })
+    const session = model.createSession(gpu ? {} : { nThreads: threads })
+    // 3 frames of look-ahead (320 ms steps) on GPU; 6 (560 ms) costs less CPU.
+    return new StreamRecognizer(model, session, language(lang).stream, gpu ? 3 : 6)
+  }
+
+  /** Smallest amount of audio that makes the encoder advance. */
+  get stepMs(): number {
+    return (this.right + 1) * 80
+  }
+
+  get active(): boolean {
+    return this.stream !== null
+  }
+
+  get ageMs(): number {
+    return this.fedMs
+  }
+
+  /** Session time up to which speech has been turned into tokens. */
+  get decodedMs(): number {
+    return this.baseMs + Math.max(0, this.fedMs - this.stepMs)
+  }
+
+  async begin(baseMs: number): Promise<void> {
+    this.stream = await this.session.stream({
+      language: this.lang,
+      timestamps: 'token',
+      vocabulary: this.vocabulary.length ? this.vocabulary : undefined,
+      family: { kind: 'parakeet', attContextRight: this.right }
+    })
+    this.seen = 0
+    this.baseMs = baseMs
+    this.fedMs = 0
+  }
+
+  async feed(pcm: Float32Array): Promise<Tok[]> {
+    if (!this.stream) return []
+    this.fedMs += pcm.length / 16
+    const u = await this.stream.feed(pcm)
+    return u.resultChanged ? this.take() : []
+  }
+
+  /** Flush the look-ahead and close the stream. */
+  async end(): Promise<Tok[]> {
+    if (!this.stream) return []
+    await this.stream.finalize()
+    const t = this.take()
+    this.stream.reset()
+    this.stream = null
+    return t
+  }
+
+  private take(): Tok[] {
+    const all = this.stream!.snapshot.tokens
+    const fresh = all.slice(this.seen)
+    this.seen = all.length
+    return fresh.map((t) => ({ text: t.text, t0: this.baseMs + t.t0Ms, t1: this.baseMs + t.t1Ms }))
+  }
+
+  dispose(): void {
+    this.stream?.reset()
+    this.stream = null
+    this.model.dispose()
+  }
+}
+
+/** Offline recogniser that decodes each finished sentence again with full context. */
+export class Refiner {
+  vocabulary: string[] = []
+
+  private constructor(
+    private readonly model: TranscribeModel,
+    private readonly session: Session,
+    private readonly lang: string | null
+  ) {}
+
+  static async load(path: string, gpu: BackendInfo | null, lang: string): Promise<Refiner> {
+    const model = await TranscribeModel.load(path, { device: gpu ?? (await cpuDevice()) })
+    const r = new Refiner(model, model.createSession(), language(lang).asr)
+    await r.run(new Float32Array(16000)) // compile GPU pipelines before the first sentence
+    return r
+  }
+
+  async run(pcm: Float32Array): Promise<string> {
+    const r = await this.session.run(pcm, {
+      language: this.lang ?? undefined,
+      timestamps: 'none',
+      vocabulary: this.vocabulary.length ? this.vocabulary : undefined
+    })
+    return r.text.trim()
+  }
+
+  dispose(): void {
+    this.model.dispose()
+  }
+}
+
+/** Voice activity tracker built on Silero VAD with start/stop hysteresis. */
+export class Vad {
+  speech = false
+  silenceMs = 0
+  private speechMs = 0
+
+  private constructor(
+    private readonly model: TranscribeModel,
+    private readonly session: VadSession
+  ) {}
+
+  static async load(path: string): Promise<Vad> {
+    const model = await TranscribeModel.load(path, { device: await cpuDevice() })
+    return new Vad(model, model.createVadSession({ nThreads: 1 }))
+  }
+
+  async feed(pcm: Float32Array): Promise<void> {
+    const { probs } = await this.session.streamFeed(pcm)
+    for (const p of probs) {
+      if (p >= (this.speech ? 0.3 : 0.45)) {
+        this.speechMs += 32
+        this.silenceMs = 0
+        if (this.speechMs >= 64) this.speech = true
+      } else {
+        this.silenceMs += 32
+        this.speechMs = 0
+        if (this.silenceMs >= 160) this.speech = false
+      }
+    }
+  }
+
+  dispose(): void {
+    this.model.dispose()
+  }
+}

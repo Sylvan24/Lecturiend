@@ -1,0 +1,155 @@
+import { useEffect, useState } from 'react'
+import { TIERS } from '../../shared/catalog'
+import type { UpdateResult } from '../../shared/api'
+import type { HardwareInfo, ModelStatus, TierId } from '../../shared/types'
+import type { Key } from './i18n'
+import { api, gb, patch, setSettings, useStore, useT } from './store'
+import { Row, Segmented, Switch } from './ui'
+
+const TIER_IDS: TierId[] = ['quality', 'balanced', 'light', 'cpu']
+const tierKey = (t: TierId): Key => ({ quality: 'tierQuality', balanced: 'tierBalanced', light: 'tierLight', cpu: 'tierCpu' })[t] as Key
+
+export function useModels(): { models: ModelStatus[]; missing: ModelStatus[]; reload(): void } {
+  const [models, setModels] = useState<ModelStatus[]>([])
+  const phase = useStore((s) => s.download?.phase)
+  const dir = useStore((s) => s.settings.dataDir)
+  const tier = useStore((s) => s.tier)
+  const reload = (): void => void api.modelStatus().then(setModels)
+  useEffect(reload, [phase, dir])
+  return { models, missing: models.filter((m) => !m.installed && m.usedBy.includes(tier)), reload }
+}
+
+function duration(seconds: number, zh: boolean): string {
+  if (!Number.isFinite(seconds)) return '…'
+  const m = Math.ceil(seconds / 60)
+  return m >= 60 ? (zh ? `${Math.floor(m / 60)} 小时 ${m % 60} 分` : `${Math.floor(m / 60)} h ${m % 60} min`) : zh ? `${m} 分钟` : `${m} min`
+}
+
+export function DownloadPanel({ missing }: { missing: ModelStatus[] }) {
+  const t = useT()
+  const tier = useStore((s) => s.tier)
+  const d = useStore((s) => s.download)
+  const s = useStore((x) => x.settings)
+  const [running, setRunning] = useState(d?.phase === 'downloading' || d?.phase === 'verifying')
+  const go = (): void => {
+    setRunning(true)
+    patch({ download: null })
+    void api.downloadModels(tier).finally(() => setRunning(false))
+  }
+  const total = missing.reduce((a, m) => a + m.bytes, 0)
+  const failed = !running && d?.phase === 'error'
+  return (
+    <div className="download">
+      {running ? (
+        <>
+          <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={d ? Math.round((d.overallReceived / d.overallTotal) * 100) : 0}>
+            <span style={{ transform: `scaleX(${d ? d.overallReceived / d.overallTotal : 0})` }} />
+          </div>
+          <p className="num">
+            {d ? `${t(d.phase === 'verifying' ? 'verifying' : 'downloading')} ${d.name}，${gb(d.overallReceived)} / ${gb(d.overallTotal)}` : t('downloading')}
+            {d && d.bytesPerSecond > 0 && `，${gb(d.bytesPerSecond)}/s，${t('remaining', { t: duration((d.overallTotal - d.overallReceived) / d.bytesPerSecond, s.uiLang === 'zh') })}`}
+          </p>
+          <button className="btn" onClick={() => void api.cancelDownload()}>{t('pause')}</button>
+        </>
+      ) : (
+        <>
+          <p>{t('needModels', { size: gb(total) })}</p>
+          {failed && <p className="warn">{t(d?.error === 'disk-full' ? 'diskFull' : 'downloadFailed')}</p>}
+          <div className="actions">
+            <button className="btn primary" onClick={go}>{failed ? t('retry') : t('downloadAll', { size: gb(total) })}</button>
+            <label className="check"><input type="checkbox" checked={s.useMirror} onChange={(e) => void setSettings({ useMirror: e.target.checked })} /> {t('mirror')}</label>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+export function DataFolder() {
+  const t = useT()
+  const s = useStore((x) => x.settings)
+  const [moving, setMoving] = useState(false)
+  const engine = useStore((x) => x.engine)
+  return (
+    <Row label={t('dataDir')} hint={<>{t('dataDirHint')}<br /><code>{s.dataDir}</code></>}>
+      <button className="btn" disabled={moving || engine !== 'idle' && engine !== 'error'} onClick={() => { setMoving(true); void api.chooseDataDir().catch(() => {}).finally(() => setMoving(false)) }}>{t(moving ? 'moving' : 'change')}</button>
+    </Row>
+  )
+}
+
+export function SettingsView() {
+  const t = useT()
+  const s = useStore((x) => x.settings)
+  const version = useStore((x) => x.version)
+  const tier = useStore((x) => x.tier)
+  const running = useStore((x) => x.sessionId !== null)
+  const { models, missing, reload } = useModels()
+  const [hw, setHw] = useState<HardwareInfo | null>(null)
+  const [update, setUpdate] = useState<UpdateResult | null>(null)
+  useEffect(() => void api.hardware().then(setHw), [])
+  const gpu = hw?.gpus.find((g) => !g.integrated)
+  const o = s.overlay
+  const setOverlay = (p: Partial<typeof o>): void => void setSettings({ overlay: { ...o, ...p } })
+
+  return (
+    <section className="page settings">
+      <h1>{t('settings')}</h1>
+
+      <h2>{t('performance')}</h2>
+      <Row
+        label={t('performance')}
+        hint={<>{hw && (gpu ? t('detected', { gpu: gpu.name, tier: t(tierKey(hw.recommended)) }) : t('detectedCpu', { tier: t(tierKey(hw.recommended)) }))} {running && t('lockedWhileRunning')}</>}
+      >
+        <select aria-label={t('performance')} disabled={running} value={s.tier} onChange={(e) => void setSettings({ tier: e.target.value as typeof s.tier })}>
+          <option value="auto">{t('perfAuto')}</option>
+          {TIER_IDS.map((x) => (
+            <option key={x} value={x} disabled={TIERS[x].gpu && hw !== null && !gpu}>{t(tierKey(x))}（{t(`${tierKey(x)}D` as Key)}）</option>
+          ))}
+        </select>
+      </Row>
+      {missing.length > 0 && <DownloadPanel missing={missing} />}
+      <table className="models">
+        <tbody>
+          {models.map((m) => (
+            <tr key={m.id} className={m.usedBy.includes(tier) ? '' : 'unused'}>
+              <td>{m.name}</td>
+              <td className="num">{gb(m.bytes)}</td>
+              <td>{m.license}</td>
+              <td>{t(m.installed ? 'installed' : 'notInstalled')}</td>
+              <td>{m.installed && !running && <button className="link" onClick={() => void api.removeModel(m.id).then(reload)}>{t('remove')}</button>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <h2>{t('storage')}</h2>
+      <DataFolder />
+      <Row label={t('record')} hint={t('recordHint')}><Switch label={t('record')} on={s.recordAudio} onChange={(recordAudio) => void setSettings({ recordAudio })} /></Row>
+
+      <h2>{t('overlay')}</h2>
+      <Row label={t('live')}>
+        <Segmented label={t('overlay')} value={o.mode} onChange={(mode) => setOverlay({ mode })} options={[{ value: 'both', label: t('both') }, { value: 'target', label: t('target') }, { value: 'source', label: t('source') }]} />
+      </Row>
+      <Row label={t('textSize')}><input type="range" aria-label={t('textSize')} min={16} max={64} step={2} value={o.fontSize} onChange={(e) => setOverlay({ fontSize: Number(e.target.value) })} /><output className="num">{o.fontSize}</output></Row>
+      <Row label={t('opacity')}><input type="range" aria-label={t('opacity')} min={0} max={1} step={0.05} value={o.opacity} onChange={(e) => setOverlay({ opacity: Number(e.target.value) })} /><output className="num">{Math.round(o.opacity * 100)}%</output></Row>
+      <Row label={t('lines')}><Segmented label={t('lines')} value={String(o.lines)} onChange={(v) => setOverlay({ lines: Number(v) })} options={['1', '2', '3', '4'].map((v) => ({ value: v, label: v }))} /></Row>
+      <Row label={t('textColor')}><input type="color" aria-label={t('textColor')} value={o.textColor} onChange={(e) => setOverlay({ textColor: e.target.value })} /></Row>
+      <Row label={t('clickThrough')} hint={t('clickThroughHint')}><Switch label={t('clickThrough')} on={o.clickThrough} onChange={(clickThrough) => setOverlay({ clickThrough })} /></Row>
+
+      <h2>{t('appearance')}</h2>
+      <Row label={t('uiLang')}><Segmented label={t('uiLang')} value={s.uiLang} onChange={(uiLang) => void setSettings({ uiLang })} options={[{ value: 'zh', label: '中文' }, { value: 'en', label: 'English' }]} /></Row>
+      <Row label={t('theme')}><Segmented label={t('theme')} value={s.theme} onChange={(theme) => void setSettings({ theme })} options={[{ value: 'system', label: t('system') }, { value: 'light', label: t('light') }, { value: 'dark', label: t('dark') }]} /></Row>
+
+      <h2>{t('about')}</h2>
+      <Row
+        label={t('version', { v: version })}
+        hint={update && t(({ latest: 'upToDate', available: 'newVersion', error: 'updateFailed' } as const)[update.status], { v: update.version ?? '' })}
+      >
+        {update?.status === 'available'
+          ? <button className="btn" onClick={() => void api.openLink('https://github.com/Sylvan24/Lecturiend/releases/latest')}>{t('openRelease')}</button>
+          : <button className="btn" onClick={() => void api.checkUpdate().then(setUpdate)}>{t('checkUpdate')}</button>}
+        <button className="btn" onClick={() => void api.openLink('https://github.com/Sylvan24/Lecturiend')}>{t('sourceCode')}</button>
+      </Row>
+    </section>
+  )
+}
