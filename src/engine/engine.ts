@@ -253,11 +253,13 @@ export class Engine {
     try {
       const d = await Diarizer.load({
         modelPath,
+        voicePath: this.cfg.models.voice,
         gpu,
         threads: Math.min(threads, 2),
         startMs,
-        voices: this.cfg.voices.map((v) => ({ id: v.id, pcm: toFloat(v.pcm), score: v.pcm.length / 16 })),
+        voices: this.cfg.voices.map((v) => ({ id: v.id, pcm: toFloat(v.pcm), score: v.pcm.length / 16, enrolled: v.enrolled })),
         slice: (a, b) => this.reader.slice(a, b),
+        onMerge: (from, into) => this.emit({ type: 'same-voice', from, into }),
         onSample: (s) => this.emit({ type: 'voice', id: s.id, pcm: Int16Array.from(s.pcm, (v) => Math.max(-32768, Math.min(32767, v * 32768))) })
       })
       this.diarizer = d

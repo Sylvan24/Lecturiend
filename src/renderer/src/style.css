@@ -166,7 +166,7 @@ option::checkmark { display: none; }
 .speaker { display: inline-flex; align-items: baseline; gap: 8px; padding: 0; font-size: calc(var(--cap) * 0.68); font-weight: 600; line-height: 1.6; opacity: 1 !important; }
 .speaker:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
 .speaker small { font-weight: 400; color: var(--soft); }
-.speaker-editor { position: fixed; inset: auto; margin: 0; width: 290px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--popup); color: var(--ink); box-shadow: 0 10px 28px rgb(0 0 0 / 0.26); }
+.speaker-editor { position: fixed; inset: auto; margin: 0; width: 290px !important; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--popup); color: var(--ink); box-shadow: 0 10px 28px rgb(0 0 0 / 0.26); }
 .speaker-editor:popover-open { display: grid; gap: 10px; animation: flyout 0.28s var(--out); }
 .speaker-editor .hint { font-size: 12px; }
 .roles { display: flex; gap: 6px; }

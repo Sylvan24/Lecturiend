@@ -1,15 +1,13 @@
 import { TranscribeModel, type BackendInfo, type DiarizeSession, type DiarizeStream } from 'transcribe-cpp'
 import { cpuDevice } from './recognizer'
-import { matchSpeakers, SpeakerTracker, soloParts, cutSample, type SpeakerSample, type Turn } from './speakers'
+import { SpeakerTracker, type SpeakerSample, type Turn } from './speakers'
+import { Voiceprint } from './voiceprint'
 
 /** New audio per step on the CPU. Longer is cheaper and later. */
 const CPU_HOP_MS = 10_000
 const CPU_CONTEXT_MS = 3000
 /** The live model advances in steps of 0.72 s; smaller pieces gain nothing. */
 const GPU_STEP_MS = 720
-const GAP_MS = 400
-const SAMPLE_MS = 8000
-const NEW_SPEAKER_MS = 1200
 /** Turns older than this are settled and no longer needed. */
 const KEEP_MS = 120_000
 
@@ -17,6 +15,8 @@ type Slice = (t0Ms: number, t1Ms: number) => Promise<Float32Array>
 
 export interface DiarizerOptions {
   modelPath: string
+  /** Model that compares voices; optional. */
+  voicePath: string | null
   gpu: BackendInfo | null
   threads: number
   startMs: number
@@ -25,61 +25,71 @@ export interface DiarizerOptions {
   /** Reads earlier audio of this recording. */
   slice: Slice
   onSample(s: SpeakerSample): void
+  onMerge(from: number, into: number): void
 }
 
 /**
- * Who spoke when, in session time. With a GPU the model listens live. Its live
- * mode needs 1.8 CPU cores, so without a GPU the tracker works in blocks, which
- * takes 0.06 cores and names the speaker up to ten seconds later.
+ * Who spoke when, in session time.
+ *
+ * The block tracker decides who somebody is. It needs 0.06 CPU cores but answers
+ * up to ten seconds late. With a GPU the model also listens live (on a CPU that
+ * would take 1.8 cores) and answers after a second; its channels get their
+ * identity from the tracker. The live mode alone must not name anyone: given
+ * samples of absent people it put their names on strangers.
  */
 export class Diarizer {
   /** Everything before this time has been attributed. */
   throughMs: number
-  turns: Turn[] = []
+  /** Everything before this time has been checked by the tracker. */
+  settledMs: number
+  private blocks: Turn[] = []
+  private channels: Turn[] = []
   private readonly tracker: SpeakerTracker
   private stream: DiarizeStream | null = null
-  private headMs = 0
-  private spans: { id: number; a: number; b: number }[] = []
-  private readonly names = new Map<number, number>()
-  private samples: SpeakerSample[]
-  private nextId: number
+  private streamStart: number
+  private epoch = 0
+  /** Shared talking time of live channels and tracked speakers. */
+  private readonly shared = new Map<number, Map<number, number>>()
   private buffer: Float32Array[] = []
   private bufferedMs = 0
   private endMs: number
+  private blockStart: number
   private speechInBlock = false
-  private lastLearn = 0
-  /** Session time at which the current stream began. */
-  private base: number
 
   private constructor(
-    private readonly model: TranscribeModel,
+    private readonly models: TranscribeModel[],
     private readonly session: DiarizeSession,
+    private readonly live: DiarizeSession | null,
     private readonly opt: DiarizerOptions
   ) {
-    this.throughMs = this.endMs = this.base = opt.startMs
-    this.samples = [...opt.voices]
-    this.nextId = Math.max(0, ...opt.voices.map((v) => v.id)) + 1
-    this.tracker = new SpeakerTracker((p) => this.session.run(p), undefined, (s) => opt.onSample(s))
+    this.throughMs = this.settledMs = this.endMs = this.blockStart = this.streamStart = opt.startMs
+    const print = opt.voicePath ? new Voiceprint(opt.voicePath) : null
+    this.tracker = new SpeakerTracker((p) => this.session.run(p), undefined, (s) => opt.onSample(s), print && ((pcm) => print.embed(pcm)), opt.onMerge)
     this.tracker.seed(opt.voices)
   }
 
   static async load(opt: DiarizerOptions): Promise<Diarizer> {
-    const model = await TranscribeModel.load(opt.modelPath, { device: opt.gpu ?? (await cpuDevice()) })
-    const d = new Diarizer(model, model.createDiarizeSession({ nThreads: opt.gpu ? 2 : opt.threads }), opt)
-    if (opt.gpu) await d.begin()
+    const device = opt.gpu ?? (await cpuDevice())
+    const model = await TranscribeModel.load(opt.modelPath, { device })
+    // A live stream occupies its model, so the tracker gets one of its own.
+    const live = opt.gpu ? await TranscribeModel.load(opt.modelPath, { device }) : null
+    const nThreads = opt.gpu ? 2 : opt.threads
+    const d = new Diarizer(live ? [model, live] : [model], model.createDiarizeSession({ nThreads }), live?.createDiarizeSession({ nThreads }) ?? null, opt)
+    await d.restart()
     return d
   }
 
-  /** Play the known voices first, so their numbers carry over into the stream. */
-  private async begin(): Promise<void> {
-    this.stream = await this.session.stream({ family: { kind: 'nemotron3_diar_diarize', preset: 'low_latency' } })
-    const gap = new Float32Array(GAP_MS * 16)
-    for (const s of this.samples) {
-      await this.stream.feed(s.pcm)
-      await this.stream.feed(gap)
-      this.spans.push({ id: s.id, a: this.headMs, b: this.headMs + s.pcm.length / 16 })
-      this.headMs += s.pcm.length / 16 + GAP_MS
+  /** Turns in session time. Speaker 0 is a voice that cannot be named (yet). */
+  get turns(): Turn[] {
+    if (!this.live) return this.blocks.map((t) => ({ ...t, speakerId: this.tracker.current(t.speakerId) }))
+    const names = new Map<number, number>()
+    for (const [channel, by] of this.shared) {
+      const total = new Map<number, number>()
+      for (const [id, n] of by) total.set(this.tracker.current(id), (total.get(this.tracker.current(id)) ?? 0) + n)
+      const [best] = [...total].sort((a, b) => b[1] - a[1])
+      if (best) names.set(channel, best[0])
     }
+    return this.channels.map((t) => ({ ...t, speakerId: names.get(t.speakerId) ?? 0 }))
   }
 
   /** Returns true when new turns are available. */
@@ -88,104 +98,83 @@ export class Diarizer {
     this.bufferedMs += pcm.length / 16
     this.endMs += pcm.length / 16
     this.speechInBlock ||= speech
-    if (this.bufferedMs < (this.stream ? GPU_STEP_MS : CPU_HOP_MS)) return false
-    await this.step()
-    return true
+    let news = false
+    if (this.stream && this.bufferedMs >= GPU_STEP_MS) {
+      const u = await this.stream.feed(this.takeBuffer())
+      this.hear(u.segments)
+      this.throughMs = this.streamStart + u.processedMs
+      news = true
+    }
+    if (this.endMs - this.blockStart >= CPU_HOP_MS) {
+      await this.track()
+      news = true
+    }
+    return news
   }
 
   /** Attribute everything heard so far, for example at a pause. */
   async flush(): Promise<void> {
     if (this.stream) {
-      const u = await this.stream.flush()
-      this.take(u.segments, u.processedMs)
-      this.throughMs = this.endMs
-      await this.learn()
+      await this.stream.feed(this.takeBuffer())
+      this.hear((await this.stream.flush()).segments)
       this.stream = null
-      this.spans = []
-      this.headMs = 0
-      this.names.clear()
-      this.buffer = []
-      this.bufferedMs = 0
-    } else if (this.bufferedMs) await this.step()
+    }
+    await this.track()
+    this.throughMs = this.endMs
   }
 
   /** Continue after flush(). */
   async restart(): Promise<void> {
-    if (!this.opt.gpu || this.stream) return
-    this.base = this.endMs
-    await this.begin()
+    if (!this.live || this.stream) return
+    this.stream = await this.live.stream({ family: { kind: 'nemotron3_diar_diarize', preset: 'low_latency' } })
+    this.streamStart = this.endMs
+    this.epoch++
   }
 
-  private async step(): Promise<void> {
+  private takeBuffer(): Float32Array {
     const pcm = concat(this.buffer)
     this.buffer = []
     this.bufferedMs = 0
-    if (this.stream) {
-      const u = await this.stream.feed(pcm)
-      this.take(u.segments, u.processedMs)
-      if (this.endMs - this.lastLearn > 5000) await this.learn()
-      return
-    }
-    const fresh = this.endMs - pcm.length / 16
-    if (this.speechInBlock) {
-      const from = Math.max(0, fresh - CPU_CONTEXT_MS)
-      this.turns.push(...(await this.tracker.track(await this.opt.slice(from, this.endMs), from, fresh)))
-    }
-    this.speechInBlock = false
-    this.throughMs = this.endMs
-    this.turns = this.turns.filter((t) => t.t1Ms > this.endMs - KEEP_MS)
+    return pcm
   }
 
-  /** Translate the live model's numbering and times into ours. */
-  private take(segments: Turn[], processedMs: number): void {
-    const start = this.base
-    if (!this.names.size && this.spans.length && processedMs > this.headMs) {
-      for (const [local, id] of matchSpeakers(segments, this.spans)) this.names.set(local, id)
-    }
-    const here = segments.filter((t) => t.t1Ms > this.headMs)
-    for (const local of new Set(here.map((t) => t.speakerId))) {
-      if (this.names.has(local)) continue
-      const alone = soloParts(here, local).reduce((n, p) => n + p.t1Ms - p.t0Ms, 0)
-      if (alone >= NEW_SPEAKER_MS) this.names.set(local, this.nextId++)
-    }
+  private hear(segments: Turn[]): void {
     const old = this.endMs - KEEP_MS
-    this.turns = [
-      ...this.turns.filter((t) => t.t1Ms <= start && t.t1Ms > old),
-      ...here
-        .map((t) => ({
-          t0Ms: Math.max(t.t0Ms, this.headMs) - this.headMs + start,
-          t1Ms: t.t1Ms - this.headMs + start,
-          speakerId: this.names.get(t.speakerId) ?? 0
-        }))
+    this.channels = [
+      ...this.channels.filter((t) => t.t1Ms <= this.streamStart && t.t1Ms > old),
+      ...segments
+        .map((t) => ({ t0Ms: t.t0Ms + this.streamStart, t1Ms: t.t1Ms + this.streamStart, speakerId: this.epoch * 100 + t.speakerId }))
         .filter((t) => t.t1Ms > old)
     ]
-    this.throughMs = Math.max(this.throughMs, processedMs - this.headMs + start)
   }
 
-  /** Collect a clean sample of every voice; it restores the numbering after a restart. */
-  private async learn(): Promise<void> {
-    this.lastLearn = this.endMs
-    const from = Math.max(this.base, this.endMs - 60_000)
-    const recent = this.turns.filter((t) => t.t0Ms >= from)
-    for (const id of new Set(recent.map((t) => t.speakerId))) {
-      const known = this.samples.find((s) => s.id === id)
-      if (!id || (known && known.score >= SAMPLE_MS)) continue
-      const solo = soloParts(recent, id).sort((a, b) => b.t1Ms - b.t0Ms - (a.t1Ms - a.t0Ms))
-      const chunks: Float32Array[] = []
-      for (const p of solo.slice(0, 6)) chunks.push(await this.opt.slice(p.t0Ms, p.t1Ms))
-      let at = 0
-      const parts = chunks.map((c) => ({ t0Ms: at, t1Ms: (at += c.length / 16) }))
-      const pcm = cutSample(concat(chunks), parts, SAMPLE_MS)
-      const score = pcm.length / 16
-      if (score < Math.max(1500, (known?.score ?? 0) + 500)) continue
-      const sample = { id, pcm, score }
-      this.samples = [...this.samples.filter((s) => s.id !== id), sample]
-      this.opt.onSample(sample)
+  private async track(): Promise<void> {
+    const fresh = this.blockStart
+    if (!this.live) this.takeBuffer()
+    if (this.speechInBlock && this.endMs > fresh) {
+      const from = Math.max(0, fresh - CPU_CONTEXT_MS)
+      const turns = await this.tracker.track(await this.opt.slice(from, this.endMs), from, fresh)
+      this.blocks = [...this.blocks.filter((t) => t.t1Ms > this.endMs - KEEP_MS), ...turns]
+      this.compare(turns)
+    }
+    this.speechInBlock = false
+    this.blockStart = this.settledMs = this.endMs
+    if (!this.live) this.throughMs = this.endMs
+  }
+
+  private compare(turns: Turn[]): void {
+    for (const c of this.channels) {
+      for (const t of turns) {
+        const n = Math.min(c.t1Ms, t.t1Ms) - Math.max(c.t0Ms, t.t0Ms)
+        if (n <= 0 || !t.speakerId) continue
+        const by = this.shared.get(c.speakerId) ?? new Map<number, number>()
+        this.shared.set(c.speakerId, by.set(t.speakerId, (by.get(t.speakerId) ?? 0) + n))
+      }
     }
   }
 
   dispose(): void {
-    this.model.dispose()
+    this.models.forEach((m) => m.dispose())
   }
 }
 

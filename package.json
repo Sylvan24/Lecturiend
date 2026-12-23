@@ -26,6 +26,7 @@
   "dependencies": {
     "fflate": "^0.8.4",
     "pdfjs-dist": "^6.5.438",
+    "sherpa-onnx-node": "^2.0.4",
     "transcribe-cpp": "^0.6.0"
   },
   "devDependencies": {

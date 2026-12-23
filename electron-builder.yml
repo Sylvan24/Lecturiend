@@ -19,6 +19,7 @@ asarUnpack:
   - node_modules/@transcribe-cpp/**
   - node_modules/@koromix/**
   - node_modules/koffi/**
+  - node_modules/sherpa-onnx-*/**
 extraResources:
   - { from: resources/bin, to: bin }
   - { from: resources/llama, to: llama }

@@ -148,6 +148,8 @@ export type EngineEvent =
   | { type: 'progress'; posMs: number; endMs: number }
   /** A better sample of a voice, 16 kHz mono. */
   | { type: 'voice'; id: number; pcm: Int16Array }
+  /** Two speaker numbers turned out to be the same person. */
+  | { type: 'same-voice'; from: number; into: number }
   | { type: 'stats'; stats: EngineStats }
   | { type: 'notice'; code: ErrorCode; detail?: string }
 
@@ -170,7 +172,7 @@ export type ErrorCode =
 export interface EngineStart {
   helperPath: string
   llamaServerPath: string
-  models: { vad: string; stream: string; refine: string | null; mt: string | null; diar: string | null }
+  models: { vad: string; stream: string; refine: string | null; mt: string | null; diar: string | null; voice: string | null }
   gpuUuid: string | null
   srcLang: string
   tgtLang: string
@@ -183,7 +185,7 @@ export interface EngineStart {
   firstSegmentId: number
   /** Captions an earlier engine recognised but did not finish. */
   unfinished: Segment[]
-  voices: { id: number; pcm: Int16Array }[]
+  voices: { id: number; pcm: Int16Array; enrolled: boolean }[]
 }
 
 export type EngineCommand =
@@ -211,7 +213,7 @@ export interface SessionInfo {
 export interface ModelStatus {
   id: string
   name: string
-  role: 'vad' | 'stream' | 'refine' | 'mt' | 'diar'
+  role: 'vad' | 'stream' | 'refine' | 'mt' | 'diar' | 'voice'
   bytes: number
   installed: boolean
   license: string

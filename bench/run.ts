@@ -58,7 +58,8 @@ await engine.start({
     stream: path(tier.models.stream)!,
     refine: a.norefine ? null : path(tier.models.refine),
     mt: path(tier.models.mt),
-    diar: a.nospeakers ? null : path('diar')
+    diar: a.nospeakers ? null : path('diar'),
+    voice: path('voice')
   },
   gpuUuid: tier.gpu ? (gpu?.deviceUuid ?? null) : null,
   srcLang: a.src!,

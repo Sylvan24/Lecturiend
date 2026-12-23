@@ -124,7 +124,8 @@ export class SessionRunner {
         stream: modelPath(dirs.models, models.stream),
         refine: models.refine && modelPath(dirs.models, models.refine),
         mt: modelPath(dirs.models, models.mt),
-        diar: s.speakers && isInstalled(dirs.models, model(models.diar)) ? modelPath(dirs.models, models.diar) : null
+        diar: s.speakers && isInstalled(dirs.models, model(models.diar)) ? modelPath(dirs.models, models.diar) : null,
+        voice: isInstalled(dirs.models, model(models.voice)) ? modelPath(dirs.models, models.voice) : null
       },
       gpuUuid: gpu ? (hw.gpus.find((g) => !g.integrated)?.uuid ?? null) : null,
       srcLang: s.srcLang,
@@ -198,18 +199,18 @@ export class SessionRunner {
     this.engine = proc
     proc.on('message', (e: EngineEvent) => this.engine === proc && this.onEngine(e))
     proc.on('exit', (code) => this.onEngineExit(proc, code))
-    const voices = new Map<number, Int16Array>()
+    const voices = new Map<number, { pcm: Int16Array; enrolled: boolean }>()
     for (const [n, person] of this.known) {
       const pcm = store.personSample(person)
-      if (pcm) voices.set(n, pcm)
+      if (pcm) voices.set(n, { pcm, enrolled: true })
     }
-    for (const v of store.samples(id)) voices.set(v.id, v.pcm)
+    for (const v of store.samples(id)) voices.set(v.id, { pcm: v.pcm, enrolled: false })
     const config: EngineStart = {
       ...this.setup!,
       startOffsetMs: startMs,
       firstSegmentId: nextId,
       unfinished,
-      voices: [...voices].map(([n, pcm]) => ({ id: n, pcm }))
+      voices: [...voices].map(([n, v]) => ({ id: n, ...v }))
     }
     this.send({ type: 'start', config })
     if (this.finishing) this.send({ type: 'finish' })
@@ -243,7 +244,8 @@ export class SessionRunner {
       this.emit({ type: 'segment', segment: s })
     } else if (e.type === 'voice') {
       if (!this.aliases.has(e.id)) this.store().saveSample(id, e.id, e.pcm)
-    } else if (e.type === 'progress') {
+    } else if (e.type === 'same-voice') this.unite(id, e.from, e.into)
+    else if (e.type === 'progress') {
       this.store().setProgress(id, e.posMs, Math.max(this.recordedMs, e.endMs))
       if (this.completing) this.push.completion({ id, posMs: e.posMs, endMs: e.endMs })
       this.emit(e)
@@ -348,6 +350,18 @@ export class SessionRunner {
     if (!this.setup) return
     this.setup.terms = this.store().activeTerms()
     this.send({ type: 'set-terms', terms: this.setup.terms })
+  }
+
+  /** The engine noticed that two numbers are one person. What the user entered wins. */
+  private unite(id: string, from: number, into: number): void {
+    const store = this.store()
+    store.ensureSpeaker(id, into, this.known.get(into) ?? null)
+    const [a, b] = [from, into].map((n) => store.speakers(id).find((s) => s.id === n))
+    if (a && b && a.name && b.name && a.name !== b.name) return
+    if (a && b && a.name && !b.name) store.saveSpeaker(id, { id: into, name: a.name, role: a.role })
+    store.mergeSpeakers(id, from, into)
+    this.merge(from, into)
+    this.sendSpeakers()
   }
 
   merge(from: number, into: number): void {

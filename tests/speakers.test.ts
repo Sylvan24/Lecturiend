@@ -42,6 +42,26 @@ describe('speaker tracking', () => {
     t.seed([{ id: 3, pcm: say([0.7, 4000]), score: 4000 }])
     expect((await t.track(say([0.5, 3000], [0.7, 3000]), 0, 0)).map((x) => x.speakerId)).toEqual([4, 3])
   })
+  it('never gives a remembered name on the word of one model alone', async () => {
+    // The voice model hears a difference that the diarizer does not.
+    const voices: Record<string, number[]> = { '0.7': [1, 0], '0.5': [0, 1] }
+    const embed = (p: Float32Array): Float32Array => Float32Array.from(voices[p[0].toFixed(1)])
+    const fooled = async (p: Float32Array): Promise<Turn[]> => (await model(p)).map((x) => ({ ...x, speakerId: 1 }))
+    const t = new SpeakerTracker(fooled, undefined, undefined, embed)
+    t.seed([{ id: 1, pcm: say([0.7, 4000]), score: 4000, enrolled: true }])
+    expect((await t.track(say([0.5, 5000]), 0, 0)).map((x) => x.speakerId)).toEqual([2])
+  })
+  it('unites two numbers once better samples show the same voice', async () => {
+    const merges: number[][] = []
+    // Short samples are unlike anything, longer ones are recognised.
+    const embed = (p: Float32Array): Float32Array => Float32Array.from(p.length < 48_000 ? [0, 1] : [1, 0])
+    const t = new SpeakerTracker(model, undefined, undefined, embed, (a, b) => merges.push([a, b]))
+    t.seed([{ id: 1, pcm: say([0.7, 4000]), score: 4000, enrolled: true }])
+    expect((await t.track(say([0.5, 2500]), 0, 0)).map((x) => x.speakerId)).toEqual([2])
+    await t.track(say([0.5, 5000]), 2500, 2500)
+    expect(merges).toEqual([[2, 1]])
+    expect(t.current(2)).toBe(1)
+  })
   it('finds undisturbed speech', () => {
     expect(soloParts([turn(0, 1000, 1), turn(400, 600, 2)], 1)).toEqual([{ t0Ms: 0, t1Ms: 400 }, { t0Ms: 600, t1Ms: 1000 }])
   })
