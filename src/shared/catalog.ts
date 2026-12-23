@@ -133,7 +133,7 @@ export const TIERS: Record<TierId, Tier> = {
     gpu: true,
     liveTranslation: true,
     minVramMiB: 11000,
-    leanVramMiB: 8300
+    leanVramMiB: 7800
   },
   balanced: {
     id: 'balanced',
@@ -141,15 +141,15 @@ export const TIERS: Record<TierId, Tier> = {
     gpu: true,
     liveTranslation: true,
     minVramMiB: 7500,
-    leanVramMiB: 5000
+    leanVramMiB: 4400
   },
   light: {
     id: 'light',
     models: { vad: 'vad', stream: 'stream', refine: 'refine-s', mt: 'mt-s', diar: 'diar', voice: 'voice' },
     gpu: true,
     liveTranslation: true,
-    minVramMiB: 3900,
-    leanVramMiB: 3000
+    minVramMiB: 4800,
+    leanVramMiB: 3400
   },
   cpu: {
     id: 'cpu',
@@ -186,7 +186,9 @@ const AUTO_QUALITY_MIB = 15000
 /** Pick a tier from the largest dedicated GPU. Integrated GPUs share slow memory, so they use the CPU tier. */
 export function recommendTier(dedicatedVramMiB: number): TierId {
   for (const id of ['quality', 'balanced', 'light'] as const) {
-    if (dedicatedVramMiB >= (id === 'quality' ? AUTO_QUALITY_MIB : TIERS[id].minVramMiB)) return id
+    // A 4 GB card runs the light tier without its second pass, still far faster than the processor.
+    const need = { quality: AUTO_QUALITY_MIB, balanced: TIERS.balanced.minVramMiB, light: TIERS.light.leanVramMiB }[id]
+    if (dedicatedVramMiB >= need) return id
   }
   return 'cpu'
 }

@@ -7,7 +7,7 @@ import { findGpu, Refiner, StreamRecognizer, Vad } from './recognizer'
 import { RecordingReader, toFloat } from './recording'
 import { lastInnerSentenceEnd, locateBoundary, Segmenter, type Cut } from './segmenter'
 import { chooseTranscript, commonPrefix, dropOpenWord, maskTail, matchTerms, stripFillers, units } from './text'
-import { Translator } from './translator'
+import { Translator, type Turn } from './translator'
 
 const VAD_BLOCK = 512
 /** Silence after which the recogniser is put to sleep. */
@@ -40,9 +40,10 @@ const REST_CPU = 1
 const REST_ECO = 2
 /** On a processor, live translation waits while recognition is behind by more than this. */
 const CPU_LIVE_LAG_MS = 1000
-/** Context for translation grows to this many characters, then only the end is kept. */
-const CONTEXT_MAX = 700
-const CONTEXT_KEEP = 200
+/** Context for translation grows to this many sentences, then only the last few are kept. */
+const CONTEXT_MAX = 16
+const CONTEXT_KEEP = 4
+const CONTEXT_MAX_CHARS = 5000
 /** With more finished sentences waiting than this, the newest is translated first. */
 const TRANSLATE_NEWEST_FROM = 4
 const IDLE_POLL_MS = 20
@@ -115,8 +116,7 @@ export class Engine {
   private live = { id: 0, src: '', translated: '', hypothesis: '', stable: '' }
   private liveAgain = 0
   private onGpu = false
-  private contextFrom = 1
-  private sources = new Map<number, string>()
+  private conversation: (Turn & { id: number })[] = []
   private unlabelled: Segment[] = []
   private labelled: Segment[] = []
   private speechAt: number[] = []
@@ -158,7 +158,6 @@ export class Engine {
       this.keptUpAt = performance.now()
       this.emit({ type: 'state', state: 'running' })
       for (const segment of cfg.unfinished) {
-        this.sources.set(segment.id, segment.src)
         if (segment.spk === undefined) this.unlabelled.push(segment)
         if (!segment.done) this.toRefine.push({ segment, refineFrom: segment.t0, refined: null, endedAt: performance.now() })
       }
@@ -182,6 +181,7 @@ export class Engine {
         threads: gpu ? 2 : threads,
         srcLang: cfg.srcLang,
         tgtLang: cfg.tgtLang,
+        terse: !gpu,
         onRestart: (d) => this.emit({ type: 'notice', code: 'translator-restart', detail: d }),
         onFatal: (d) => this.emit({ type: 'notice', code: 'translator-start', detail: d })
       })
@@ -501,8 +501,6 @@ export class Engine {
       refined,
       endedAt: performance.now()
     }
-    this.sources.set(segment.id, segment.src)
-    this.sources.delete(segment.id - 400)
     if (this.cfg.models.diar) this.unlabelled.push(segment)
     this.toRefine.push(job)
     void this.refineLoop()
@@ -526,7 +524,6 @@ export class Engine {
       }
       if (job.refined !== null) {
         job.segment.src = chooseTranscript(job.segment.src, job.refined)
-        this.sources.set(job.segment.id, job.segment.src)
         this.emit({ type: 'segment', segment: { ...job.segment } })
       }
       this.toTranslate.push(job)
@@ -552,21 +549,24 @@ export class Engine {
   }
 
   /**
-   * The sentences before a caption, for context. The window grows at its end and
-   * is only cut now and then: as long as its start stays the same, the translator
-   * does not have to read it again.
+   * Sentences translated before a caption, for context. The list grows at its
+   * end and is only cut now and then: as long as its start stays the same, the
+   * translator does not have to read it again.
    */
-  private background(id: number): string {
-    const from = (first: number): string => {
-      const parts: string[] = []
-      for (let k = first; k < id; k++) parts.push(stripFillers(this.sources.get(k) ?? ''))
-      return parts.filter(Boolean).join(' ')
-    }
-    if (id <= this.contextFrom || id - this.contextFrom > 60) this.contextFrom = Math.max(1, id - 4)
-    if (from(this.contextFrom).length > CONTEXT_MAX) {
-      while (this.contextFrom < id - 1 && from(this.contextFrom).length > CONTEXT_KEEP) this.contextFrom++
-    }
-    return from(this.contextFrom)
+  private context(id: number): Turn[] {
+    const c = this.conversation
+    const last = c[c.length - 1]
+    // A caption that was put off belongs further back.
+    if (last && last.id >= id) return c.filter((t) => t.id < id).slice(-CONTEXT_KEEP)
+    return c
+  }
+
+  private remember(id: number, src: string, tgt: string): void {
+    const c = this.conversation
+    if (!tgt || (c.length && c[c.length - 1].id >= id)) return
+    c.push({ id, src, tgt })
+    const size = c.reduce((n, t) => n + t.src.length + t.tgt.length, 0)
+    if (c.length > CONTEXT_MAX || size > CONTEXT_MAX_CHARS) c.splice(0, c.length - CONTEXT_KEEP)
   }
 
   private async translateFinal(job: Pending): Promise<void> {
@@ -578,9 +578,11 @@ export class Engine {
       try {
         segment.tgt = await this.mt.translate({
           text,
-          background: this.background(segment.id),
+          background: '',
+          history: this.context(segment.id),
           terms: matchTerms(text, this.cfg.terms)
         })
+        this.remember(segment.id, text, segment.tgt)
       } catch (e) {
         this.emit({ type: 'notice', code: 'translator-restart', detail: (e as Error).message })
       }
@@ -639,7 +641,8 @@ export class Engine {
     try {
       const out = await this.mt.translate({
         text,
-        background: this.background(live.id),
+        background: '',
+        history: this.context(live.id),
         terms: matchTerms(text, this.cfg.terms),
         prefix: live.stable,
         signal: ac.signal

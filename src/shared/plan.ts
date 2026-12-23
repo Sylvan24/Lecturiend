@@ -52,7 +52,8 @@ export function planSession(c: Conditions): Plan {
     if (!gpu) return plan(tier, true, reason)
     const slow = c.slow.includes(tier)
     if (!slow && fits(minVramMiB)) return plan(tier, true, reason)
-    reason ??= slow ? 'was-slow' : 'low-vram'
+    // On a card that is simply small this is the normal way to run, not news.
+    if (slow || c.vramTotalMiB >= minVramMiB) reason ??= slow ? 'was-slow' : 'low-vram'
     // Without the second pass a tier needs far less memory and computing time.
     if (fits(leanVramMiB)) return plan(tier, false, reason)
   }

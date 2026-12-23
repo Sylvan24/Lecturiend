@@ -11,11 +11,13 @@ describe('session plan', () => {
   it('uses the full tier when the card is free', () => expect(run({})).toEqual(['balanced', true, false, null]))
   it('drops the second pass when a game holds part of the memory', () => expect(run({ vramFreeMiB: 6000 })).toEqual(['balanced', false, false, 'low-vram']))
   it('takes a smaller installed tier when even that does not fit', () => {
-    expect(run({ vramFreeMiB: 4000, installed: ['balanced', 'light'] })).toEqual(['light', true, false, 'low-vram'])
+    expect(run({ vramFreeMiB: 4000, installed: ['balanced', 'light'] })).toEqual(['light', false, false, 'low-vram'])
     expect(run({ vramFreeMiB: 1000 })).toEqual(['cpu', true, false, 'low-vram'])
   })
   it('runs what is there when nothing smaller is installed', () => expect(run({ vramFreeMiB: 1000, installed: ['balanced'] })).toEqual(['balanced', false, false, 'low-vram']))
   it('remembers that a tier was too slow', () => expect(run({ slow: ['balanced'] })).toEqual(['balanced', false, false, 'was-slow']))
+  it('runs a 4 GB card without the second pass and without complaint', () =>
+    expect(run({ vramTotalMiB: 4096, vramFreeMiB: 3700, installed: ['light'] })).toEqual(['light', false, false, null]))
   it('respects a manual choice', () => expect(run({ chosen: 'balanced', vramFreeMiB: 100, slow: ['balanced'] })).toEqual(['balanced', true, false, null]))
   it('translates afterwards when memory is short', () => {
     expect(run({ vramTotalMiB: 0, vramFreeMiB: 0, ramFreeMiB: 3000 })).toEqual(['cpu', true, true, 'low-memory'])

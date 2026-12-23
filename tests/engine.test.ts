@@ -25,11 +25,18 @@ describe('translation loop', () => {
   })
   it('keeps the start of the context until it is long, so the translator can reuse it', () => {
     const e = bare()
-    for (let i = 1; i <= 40; i++) e.sources.set(i, `Sentence number ${i} about something of ordinary length.`)
-    const seen = Array.from({ length: 40 }, (_, i) => e.background(i + 1) as string)
-    const reused = seen.filter((s, i) => i > 0 && s.startsWith(seen[i - 1])).length
-    expect(reused).toBeGreaterThanOrEqual(34)
-    expect(Math.max(...seen.map((s) => s.length))).toBeLessThanOrEqual(700)
-    expect(seen[39]).toContain('Sentence number 39 ')
+    let reused = 0
+    let before: { id: number }[] = []
+    for (let id = 1; id <= 60; id++) {
+      const now = [...e.context(id)]
+      if (before.every((t, i) => now[i]?.id === t.id)) reused++
+      expect(now.length).toBeLessThanOrEqual(16)
+      if (id > 1) expect(now[now.length - 1].id).toBe(id - 1)
+      before = now
+      e.remember(id, `Sentence ${id}.`, `第${id}句。`)
+    }
+    expect(reused).toBeGreaterThanOrEqual(55)
+    // A caption that was put off only sees what came before it.
+    expect(e.context(58).map((t: { id: number }) => t.id).every((id: number) => id < 58)).toBe(true)
   })
 })

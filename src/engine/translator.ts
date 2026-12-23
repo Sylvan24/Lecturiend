@@ -14,13 +14,23 @@ export interface TranslatorOptions {
   threads: number
   srcLang: string
   tgtLang: string
+  /** Give the instruction only once per conversation: fewer tokens to read, slightly less accurate. */
+  terse?: boolean
   onRestart(detail: string): void
   onFatal(detail: string): void
+}
+
+/** A sentence and its translation. */
+export interface Turn {
+  src: string
+  tgt: string
 }
 
 export interface TranslateRequest {
   text: string
   background: string
+  /** Sentences translated before this one. */
+  history?: Turn[]
   terms: GlossaryTerm[]
   /** Text the output must start with; used to keep live captions steady. */
   prefix?: string
@@ -78,7 +88,8 @@ export class Translator {
   private closed = false
   private restarts = 0
   private ready: Promise<void> = Promise.resolve()
-  private template: [string, string] | null = null
+  /** Text before a question, between question and answer, and between answer and next question. */
+  private template: { head: string; ask: string; next: string } | null = null
 
   constructor(private readonly opt: TranslatorOptions) {}
 
@@ -142,17 +153,32 @@ export class Translator {
     }
     this.template = await this.fetchTemplate()
     // The first request compiles GPU pipelines; do it before the user speaks.
-    await this.complete('Hello.', '', 8)
+    await this.complete(this.conversation({ text: 'Hello.', background: '', terms: [] }, [], ''), '', 8)
   }
 
   /** Learn the chat template once so output can be continued from a prefix. */
-  private async fetchTemplate(): Promise<[string, string]> {
+  private async fetchTemplate(): Promise<{ head: string; ask: string; next: string }> {
     const mark = '\u241ELECTURIEND\u241E'
-    const r = await this.post('/apply-template', { messages: [{ role: 'user', content: mark }] })
-    const { prompt } = (await r.json()) as { prompt: string }
-    const i = prompt.indexOf(mark)
-    if (i < 0) throw new Error('unexpected chat template')
-    return [prompt.slice(0, i), prompt.slice(i + mark.length)]
+    const messages = ['user', 'assistant', 'user'].map((role) => ({ role, content: mark }))
+    const { prompt } = (await (await this.post('/apply-template', { messages })).json()) as { prompt: string }
+    const parts = prompt.split(mark)
+    if (parts.length !== 4) throw new Error('unexpected chat template')
+    return { head: parts[0], ask: parts[3], next: parts[2] }
+  }
+
+  /**
+   * Earlier sentences are given as a conversation that already took place. The
+   * server still has it in its cache, so only the new sentence has to be read,
+   * and the model sees how it translated names and terms before.
+   */
+  private conversation(r: TranslateRequest, history: Turn[], background: string): string {
+    const { head, ask, next } = this.template!
+    const { tgtLang, terse } = this.opt
+    const question = (text: string, first: boolean, extra: Pick<TranslateRequest, 'background' | 'terms'>): string =>
+      terse && !first && !extra.terms.length ? text : buildPrompt({ text, ...extra }, tgtLang)
+    const plain = { background: '', terms: [] }
+    const past = history.map((t, i) => question(t.src, i === 0, plain) + ask + t.tgt + next).join('')
+    return head + past + question(r.text, !history.length, { background, terms: r.terms }) + ask
   }
 
   private async post(path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
@@ -167,17 +193,16 @@ export class Translator {
   }
 
   private async complete(
-    content: string,
+    prompt: string,
     prefix: string,
     maxTokens: number,
     signal?: AbortSignal,
     onToken?: (s: string) => void
   ): Promise<string> {
-    const [head, tail] = this.template!
     const r = await this.post(
       '/completion',
       {
-        prompt: head + content + tail + prefix,
+        prompt: prompt + prefix,
         n_predict: maxTokens,
         temperature: 0,
         repeat_penalty: 1.05,
@@ -208,9 +233,9 @@ export class Translator {
   async translate(r: TranslateRequest): Promise<string> {
     await this.ready
     const max = 48 + r.text.length
-    const run = async (background: string): Promise<string> => {
+    const run = async (history: Turn[], background: string): Promise<string> => {
       const s = await this.complete(
-        buildPrompt({ ...r, background }, this.opt.tgtLang),
+        this.conversation(r, history, background),
         r.prefix ?? '',
         max,
         r.signal,
@@ -218,10 +243,11 @@ export class Translator {
       )
       return s.replace(/\s*\n\s*/g, this.opt.tgtLang === 'zh' ? '' : ' ').trim()
     }
-    const out = await run(r.background)
+    const history = r.history ?? []
+    const out = await run(history, r.background)
     // Context occasionally leaks into the output of small models; retry without it.
     const suspicious = !out || LEAK.test(out) || isLooping(out) || out.length > r.text.length * 3 + 40
-    if (suspicious && r.background && !r.signal?.aborted) return run('')
+    if (suspicious && (r.background || history.length) && !r.signal?.aborted) return run([], '')
     this.restarts = 0
     return out
   }
