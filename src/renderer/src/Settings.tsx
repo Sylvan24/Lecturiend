@@ -69,10 +69,11 @@ export function DataFolder() {
   const t = useT()
   const s = useStore((x) => x.settings)
   const [moving, setMoving] = useState(false)
+  const [failed, setFailed] = useState(false)
   const engine = useStore((x) => x.engine)
   return (
-    <Row label={t('dataDir')} hint={<>{t('dataDirHint')}<br /><code>{s.dataDir}</code></>}>
-      <button className="btn" disabled={moving || engine !== 'idle' && engine !== 'error'} onClick={() => { setMoving(true); void api.chooseDataDir().catch(() => {}).finally(() => setMoving(false)) }}>{t(moving ? 'moving' : 'change')}</button>
+    <Row label={t('dataDir')} hint={<>{t('dataDirHint')}<br /><code>{s.dataDir}</code>{failed && <span className="warn" role="alert"><br />{t('moveFailed')}</span>}</>}>
+      <button className="btn" disabled={moving || engine !== 'idle' && engine !== 'error'} onClick={() => { setMoving(true); setFailed(false); void api.chooseDataDir().catch(() => setFailed(true)).finally(() => setMoving(false)) }}>{t(moving ? 'moving' : 'change')}</button>
     </Row>
   )
 }

@@ -21,7 +21,8 @@ export function GlossaryView() {
   }
   const importFile = async (): Promise<void> => {
     setMessage('')
-    const r = await api.importTerms()
+    const r = await api.importTerms().catch(() => undefined)
+    if (r === undefined) return setMessage(t('readFailed'))
     if (!r) return
     if (!r.terms.length) return setMessage(t('noTermsFound'))
     setEdit({ g: { ...blank(r.name), terms: r.terms }, note: r.kind === 'material' ? t('reviewMaterial', { n: r.terms.length }) : undefined })

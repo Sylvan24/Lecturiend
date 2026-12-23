@@ -31,7 +31,7 @@ const zh = {
   about: '关于', version: '版本 {v}', checkUpdate: '检查更新', upToDate: '已是最新版本', newVersion: '有新版本 {v}', updateFailed: '无法连接更新服务器', openRelease: '前往下载',
   sourceCode: '源代码', licenses: '模型与许可', audio: '声音', lockedWhileRunning: '听课过程中不能更改。',
   welcome: '听懂每一堂课', welcomeSub: '实时识别讲话并翻译成你的语言。全部在这台电脑上运行，免费，不限时长。',
-  setupLang: '课堂用什么语言？', setupModels: '下载离线模型', glass: '液态玻璃', glassHint: '控制栏使用透明折射效果。无独立显卡档位会自动关闭。', modelsReady: '模型已就绪，可以离线使用。', level: '运行档位', begin: '开始使用', overlayWaiting: '字幕会显示在这里', retry: '重试', diskFull: '磁盘空间不足。请在下方更换数据文件夹。',
+  setupLang: '课堂用什么语言？', setupModels: '下载离线模型', glass: '液态玻璃', glassHint: '控制栏使用透明折射效果。无独立显卡档位会自动关闭。', moveFailed: '没有移动：目标文件夹里已有其他录音，或无法写入。原来的数据没有改动。', readFailed: '无法读取这个文件。请确认它没有损坏或加密。', exportFailed: '导出失败。请确认文件没有被其他程序打开。', modelsReady: '模型已就绪，可以离线使用。', level: '运行档位', begin: '开始使用', overlayWaiting: '字幕会显示在这里', retry: '重试', diskFull: '磁盘空间不足。请在下方更换数据文件夹。',
   downloadFailed: '下载中断。已下载的部分会保留，重试时继续。', copy: '复制', copied: '已复制', close: '关闭', undoHint: '', recordingOn: '录音中'
 }
 
@@ -66,7 +66,7 @@ const en: typeof zh = {
   about: 'About', version: 'Version {v}', checkUpdate: 'Check for updates', upToDate: 'You have the latest version', newVersion: 'Version {v} is available', updateFailed: 'Could not reach the update server', openRelease: 'Go to download',
   sourceCode: 'Source code', licenses: 'Models and licences', audio: 'Audio', lockedWhileRunning: 'Cannot be changed while listening.',
   welcome: 'Follow every lecture', welcomeSub: 'Live speech recognition and translation into your language. Runs entirely on this computer, free, with no time limit.',
-  setupLang: 'Which language is spoken in class?', setupModels: 'Download offline models', glass: 'Liquid glass', glassHint: 'Controls refract what is behind them. Always off without a graphics card.', modelsReady: 'The models are ready to use offline.', level: 'Performance level', begin: 'Get started', overlayWaiting: 'Captions appear here', retry: 'Try again', diskFull: 'Not enough disk space. Choose another data folder below.',
+  setupLang: 'Which language is spoken in class?', setupModels: 'Download offline models', glass: 'Liquid glass', glassHint: 'Controls refract what is behind them. Always off without a graphics card.', moveFailed: 'Nothing was moved: the folder already holds other recordings or cannot be written to. Your data is unchanged.', readFailed: 'This file could not be read. Check that it is not damaged or encrypted.', exportFailed: 'Export failed. Check that the file is not open in another program.', modelsReady: 'The models are ready to use offline.', level: 'Performance level', begin: 'Get started', overlayWaiting: 'Captions appear here', retry: 'Try again', diskFull: 'Not enough disk space. Choose another data folder below.',
   downloadFailed: 'The download was interrupted. What you have is kept and continues when you try again.', copy: 'Copy', copied: 'Copied', close: 'Close', undoHint: '', recordingOn: 'Recording'
 }
 

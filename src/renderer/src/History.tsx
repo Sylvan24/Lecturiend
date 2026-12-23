@@ -98,6 +98,7 @@ function Transcript({ info, query, back }: { info: SessionInfo; query: string; b
   const [pos, setPos] = useState(0)
   const [confirm, setConfirm] = useState(false)
   const [menu, setMenu] = useState(false)
+  const [failed, setFailed] = useState(false)
   const [exported, setExported] = useState<string | null>(null)
   const audio = useRef<HTMLAudioElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -128,7 +129,13 @@ function Transcript({ info, query, back }: { info: SessionInfo; query: string; b
   }
   const doExport = async (f: ExportFormat): Promise<void> => {
     setMenu(false)
-    setExported(await api.exportSession(info.id, f, mode))
+    setFailed(false)
+    try {
+      setExported(await api.exportSession(info.id, f, mode))
+    } catch {
+      setExported(null)
+      setFailed(true)
+    }
   }
 
   return (
@@ -153,6 +160,7 @@ function Transcript({ info, query, back }: { info: SessionInfo; query: string; b
         <Segmented<CaptionMode> label={t('live')} value={mode} onChange={setMode} options={[{ value: 'both', label: t('both') }, { value: 'target', label: t('target') }, { value: 'source', label: t('source') }]} />
         <span className="hint">{t('editHint')}</span>
       </div>
+      {failed && <p className="warn" role="alert">{t('exportFailed')}</p>}
       {exported && (
         <div className="notice" role="status">
           <span>{t('exported')}</span>
