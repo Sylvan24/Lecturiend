@@ -2,11 +2,12 @@
  * End-to-end benchmark: plays a WAV through the real engine and records every event.
  *   node bench/run.mjs --wav x.wav --tier quality --speed 1 --seconds 180 --out result.json
  */
-import { writeFileSync } from 'node:fs'
+import { rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { getAvailableBackendsAsync } from 'transcribe-cpp'
 import { Engine } from '../src/engine/engine'
+import { Recorder } from '../src/engine/recorder'
 import { model, TIERS } from '../src/shared/catalog'
 import type { EngineEvent, TierId } from '../src/shared/types'
 
@@ -22,7 +23,8 @@ const { values: a } = parseArgs({
     src: { type: 'string', default: 'en' },
     tgt: { type: 'string', default: 'zh' },
     terms: { type: 'string', default: '' },
-    norefine: { type: 'boolean', default: false }
+    norefine: { type: 'boolean', default: false },
+    nospeakers: { type: 'boolean', default: false }
   }
 })
 const tier = TIERS[a.tier as TierId]
@@ -35,36 +37,47 @@ let done!: () => void
 const finished = new Promise<void>((r) => (done = r))
 const engine = new Engine(
   (e) => {
-    if (e.type === 'state' && e.state === 'running') t0 = performance.now()
     if (e.type === 'state' || e.type === 'notice') console.error(JSON.stringify(e))
-    if (e.type !== 'level') events.push({ at: performance.now() - t0, e })
+    if (e.type !== 'voice') events.push({ at: performance.now() - t0, e })
     peakRss = Math.max(peakRss, process.memoryUsage().rss)
-  },
-  () => done()
+  }
 )
+// The recorder writes the file that the engine follows, exactly as in the app.
+const audio = { kind: 'file', path: resolve(a.wav!), speed: Number(a.speed) } as const
+const wavPath = resolve(a.out! + '.wav')
+rmSync(wavPath, { force: true })
+const helperPath = resolve('resources/bin/lecturiend-helper.exe')
+const recorder = new Recorder(helperPath, audio, (e) => e.type === 'ended' && done())
+await recorder.open(wavPath)
 const loadStart = performance.now()
 await engine.start({
-  helperPath: resolve('resources/bin/lecturiend-helper.exe'),
+  helperPath,
   llamaServerPath: resolve(a.llama!),
   models: {
     vad: path(tier.models.vad)!,
     stream: path(tier.models.stream)!,
     refine: a.norefine ? null : path(tier.models.refine),
-    mt: path(tier.models.mt)
+    mt: path(tier.models.mt),
+    diar: a.nospeakers ? null : path('diar')
   },
   gpuUuid: tier.gpu ? (gpu?.deviceUuid ?? null) : null,
-  audio: { kind: 'file', path: resolve(a.wav!), speed: Number(a.speed) },
   srcLang: a.src!,
   tgtLang: a.tgt!,
   terms: a.terms ? a.terms.split('|').map((x) => ({ src: x.split('=')[0], tgt: x.split('=')[1] ?? '' })) : [],
   liveTranslation: tier.liveTranslation,
-  wavPath: null,
+  wavPath,
   startOffsetMs: 0,
-  firstSegmentId: 1
+  firstSegmentId: 1,
+  unfinished: [],
+  voices: []
 })
 const loadMs = performance.now() - loadStart
+t0 = performance.now()
+recorder.resume()
 await Promise.race([finished, ...(Number(a.seconds) ? [new Promise((r) => setTimeout(r, Number(a.seconds) * 1000))] : [])])
-await engine.stop()
+await recorder.close()
+await engine.finish()
+rmSync(wavPath, { force: true })
 writeFileSync(a.out!, JSON.stringify({ args: a, gpu: gpu?.description, loadMs, peakRss, events }))
 console.error(`load ${loadMs | 0} ms, events ${events.length}, rss ${(peakRss / 1e6) | 0} MB`)
 process.exit(0)

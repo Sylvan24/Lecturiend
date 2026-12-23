@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type { Api, Look, PushEvents } from '../../shared/api'
-import type { DownloadProgress, EngineState, EngineStats, ErrorCode, LiveCaption, Segment, Settings, TierId } from '../../shared/types'
+import type { DownloadProgress, EngineState, EngineStats, ErrorCode, LiveCaption, Segment, Settings, Speaker, TierId } from '../../shared/types'
 import { translator, type T } from './i18n'
 
 declare global {
@@ -18,9 +18,14 @@ export interface UiState {
   overlay: boolean
   engine: EngineState
   segments: Segment[]
+  speakers: Speaker[]
+  /** An interrupted session that is being completed in the background. */
+  completion: { id: string; posMs: number; endMs: number } | null
   live: LiveCaption | null
   elapsedMs: number
   speech: boolean
+  /** Recorded sound that has not been transcribed yet, in ms. */
+  backlog: number
   stats: EngineStats | null
   notice: { code: ErrorCode; detail?: string; sticky: boolean } | null
   download: DownloadProgress | null
@@ -72,7 +77,8 @@ export async function initStore(): Promise<void> {
   state = {
     settings: snap.settings, version: snap.version, tier: snap.tier, sessionId: snap.sessionId, overlay: snap.overlayVisible,
     engine: snap.sessionId ? 'running' : 'idle', segments: snap.sessionId ? await api.segments(snap.sessionId) : [],
-    live: null, elapsedMs: 0, speech: false, stats: null, notice: null, download: null
+    speakers: snap.sessionId ? await api.speakers(snap.sessionId) : [], completion: null,
+    live: null, elapsedMs: 0, speech: false, backlog: 0, stats: null, notice: null, download: null
   }
   applyLook(snap.look)
   api.on('look', applyLook)
@@ -83,15 +89,24 @@ export async function initStore(): Promise<void> {
   api.on('overlay', (overlay) => patch({ overlay }))
   api.on('download', (download) => patch({ download }))
   api.on('session', (sessionId) => {
-    if (sessionId) patch({ sessionId, segments: [], live: null, elapsedMs: 0, stats: null })
+    if (sessionId) patch({ sessionId, segments: [], speakers: [], live: null, elapsedMs: 0, backlog: 0, stats: null })
     else patch({ sessionId: null, live: null })
+  })
+  api.on('completion', (completion) => patch({ completion }))
+  api.on('speakers', ({ id, speakers }) => {
+    if (id !== getState().sessionId) return
+    const known = new Set(speakers.map((s) => s.id))
+    const stale = getState().segments.some((s) => s.spk && !known.has(s.spk))
+    patch({ speakers })
+    // Captions of a merged speaker now belong to someone else.
+    if (stale) void api.segments(id).then((segments) => patch({ segments }))
   })
   api.on('engine', (e) => {
     switch (e.type) {
       case 'state':
         patch({ engine: e.state, ...(e.state === 'idle' || e.state === 'error' ? { live: null } : {}) })
         if (e.state === 'error' && e.code) notify(e.code, e.detail, true)
-        if (e.state === 'loading') notify(null)
+        if (e.state === 'loading' && !getState().elapsedMs) notify(null)
         break
       case 'live':
         patch({ live: e.caption })
@@ -108,10 +123,10 @@ export async function initStore(): Promise<void> {
         }
         break
       case 'stats':
-        patch({ stats: e.stats })
+        patch({ stats: e.stats, backlog: e.stats.asrLagMs })
         break
       case 'notice':
-        notify(e.code, e.detail)
+        notify(e.code, e.detail, e.code === 'recording-only')
         break
     }
   })

@@ -1,8 +1,10 @@
 import os from 'node:os'
 import { initialize, type BackendInfo } from 'transcribe-cpp'
 import type { EngineEvent, EngineStart, ErrorCode, GlossaryTerm, Segment } from '../shared/types'
-import { AudioHistory, AudioSource, SAMPLE_RATE, WavWriter } from './audio'
+import { AudioHistory } from './audio'
+import { Diarizer, speakerOf } from './diarizer'
 import { findGpu, Refiner, StreamRecognizer, Vad } from './recognizer'
+import { RecordingReader, toFloat } from './recording'
 import { lastInnerSentenceEnd, locateBoundary, Segmenter, type Cut } from './segmenter'
 import { chooseTranscript, commonPrefix, dropOpenWord, maskTail, matchTerms, stripFillers, units } from './text'
 import { Translator } from './translator'
@@ -26,10 +28,20 @@ const TOKEN_DELAY_MAX_MS = 850
 /** Look for a sentence end inside unfinished speech from this length on, and how often. */
 const PROBE_FROM_MS = 4500
 const PROBE_EVERY_MS = 2000
+/** Further behind than this, optional work is dropped until recognition has caught up. */
+const SHED_MS = 8000
+/** With more finished sentences waiting than this, the newest is translated first. */
+const TRANSLATE_NEWEST_FROM = 4
+const IDLE_POLL_MS = 20
+/** Behind for this long means the computer is too slow. */
+const SLOW_AFTER_MS = 40_000
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 interface Pending {
   segment: Segment
-  audio: Float32Array | null
+  /** Where in the recording the second recognition pass starts, or null for none. */
+  refineFrom: number | null
   refined: string | null
   endedAt: number
 }
@@ -51,27 +63,30 @@ const coded = <T>(code: ErrorCode, p: Promise<T>): Promise<T> =>
 /**
  * The live pipeline:
  *
- *   audio -> VAD -> streaming ASR -> segmenter -> refiner -> translator
- *                        |                                       ^
- *                        +---------- live translation -----------+
+ *   recording -> VAD -> streaming ASR -> segmenter -> refiner -> translator
+ *       |                    |                                      ^
+ *       |                    +--------- live translation -----------+
+ *       +-> speakers
  *
- * Recognition, refinement and translation run as three independent loops, so a
- * slow stage delays its own output but never the captions in front of it.
+ * The engine follows a recording that another process writes. Recognition,
+ * refinement, translation and speaker tracking are independent loops, so a slow
+ * stage delays its own output but never the captions in front of it, and work
+ * that is waiting costs disk space, not memory.
  */
 export class Engine {
   private cfg!: EngineStart
-  private audio: AudioSource | null = null
+  private reader!: RecordingReader
   private vad!: Vad
   private asr!: StreamRecognizer
   private refiner: Refiner | null = null
   private mt: Translator | null = null
-  private wav: WavWriter | null = null
+  private diarizer: Diarizer | null = null
   private history = new AudioHistory(90)
   private segmenter = new Segmenter()
 
-  private inbox: Int16Array[] = []
-  private inboxSamples = 0
-  private pumping: Promise<void> | null = null
+  private lagMs = 0
+  private starting: Promise<void> | null = null
+  private following: Promise<void> | null = null
   private vadRest = new Float32Array(0)
   private asrRest: Float32Array[] = []
   private asrRestMs = 0
@@ -83,27 +98,32 @@ export class Engine {
   private translating = false
   private liveAbort: AbortController | null = null
   private live = { id: 0, src: '', translated: '', hypothesis: '', stable: '' }
-  private recent: string[] = []
+  private sources = new Map<number, string>()
+  private unlabelled: Segment[] = []
+  private speechAt: number[] = []
+  private tracking = false
+  private speakersFlushed: (() => void) | null = null
 
   private nextId = 1
   private lastCutEnd = 0
-  private capturing = false
+  /** The recording is complete, so quality matters more than speed. */
+  private finishing = false
+  private settling = false
   private stopped = false
+  private speaking = false
   private latencies: number[] = []
-  private dropped = 0
-  private lastLevel = 0
   private lastStats = 0
-  private peakSinceStart = 0
-  private warnedSilent = false
   private warnedSlow = false
+  private keptUpAt = performance.now()
   private idle: (() => void)[] = []
 
-  constructor(
-    private readonly emit: (e: EngineEvent) => void,
-    private readonly onSourceEnd?: () => void
-  ) {}
+  constructor(private readonly emit: (e: EngineEvent) => void) {}
 
-  async start(cfg: EngineStart): Promise<void> {
+  start(cfg: EngineStart): Promise<void> {
+    return (this.starting = this.load(cfg))
+  }
+
+  private async load(cfg: EngineStart): Promise<void> {
     this.cfg = cfg
     this.nextId = cfg.firstSegmentId
     this.emit({ type: 'state', state: 'loading' })
@@ -113,14 +133,18 @@ export class Engine {
       const threads = Math.max(2, Math.min(8, Math.floor(os.availableParallelism() / 3)))
       await this.loadModels(cfg, gpu, threads)
       this.setTerms(cfg.terms)
-      if (cfg.wavPath) {
-        this.wav = await coded(
-          'disk-write',
-          WavWriter.create(cfg.wavPath, (e) => this.emit({ type: 'notice', code: 'disk-write', detail: e.message }))
-        )
-      }
+      this.reader = await RecordingReader.open(cfg.wavPath, cfg.startOffsetMs)
       if (this.stopped) return
-      this.resume()
+      this.keptUpAt = performance.now()
+      this.emit({ type: 'state', state: 'running' })
+      for (const segment of cfg.unfinished) {
+        this.sources.set(segment.id, segment.src)
+        if (segment.spk === undefined) this.unlabelled.push(segment)
+        if (!segment.done) this.toRefine.push({ segment, refineFrom: segment.t0, refined: null, endedAt: performance.now() })
+      }
+      void this.refineLoop()
+      if (cfg.models.diar) void this.followSpeakers(cfg.models.diar, gpu, threads)
+      this.following = this.follow()
     } catch (e) {
       const err = e as EngineError
       this.emit({ type: 'state', state: 'error', code: err.code ?? 'model-load', detail: err.message })
@@ -162,56 +186,121 @@ export class Engine {
     if (this.refiner) this.refiner.vocabulary = vocab
   }
 
-  setAudio(audio: EngineStart['audio']): void {
-    this.cfg.audio = audio
-    this.audio?.switchTo(audio)
+  /** Complete the open sentence as soon as everything recorded so far has been read. */
+  settle(): void {
+    this.settling = true
   }
 
-  resume(): void {
-    if (this.stopped || this.capturing) return
-    this.capturing = true
-    this.audio = new AudioSource(this.cfg.helperPath, this.cfg.audio, {
-      onPcm: (p) => this.onPcm(p),
-      onNotice: (code, detail) => this.emit({ type: 'notice', code, detail }),
-      onDropped: (n) => (this.dropped = n),
-      onEnd: () => this.onSourceEnd?.()
-    })
-    this.audio.start()
-    this.emit({ type: 'state', state: 'running' })
-  }
-
-  async pause(): Promise<void> {
-    if (!this.capturing) return
-    this.capturing = false
-    this.audio?.stop()
-    this.audio = null
-    await this.drain()
-    this.emit({ type: 'state', state: 'paused' })
-  }
-
-  /** Finish everything already heard, then release all resources. */
-  async stop(): Promise<void> {
-    if (this.stopped) return
-    this.stopped = true
-    this.emit({ type: 'state', state: 'stopping' })
-    this.capturing = false
-    this.audio?.stop()
-    if (this.asr) await this.drain()
+  /** Process the rest of the recording, then release all resources. */
+  async finish(): Promise<void> {
+    this.finishing = true
+    await this.starting
+    await this.following
     await this.dispose()
     this.emit({ type: 'state', state: 'idle' })
   }
 
-  private async drain(): Promise<void> {
-    while (this.pumping) await this.pumping
+  private async follow(): Promise<void> {
+    while (!this.stopped) {
+      const last = this.finishing
+      const pcm = await this.reader.next(this.lagMs > 1000 ? 640 : 160)
+      this.lagMs = (await this.reader.endMs()) - this.reader.posMs
+      if (!pcm.length) {
+        if (last) break
+        if (this.settling) {
+          this.settling = false
+          await this.closeSentence()
+        }
+        this.report()
+        await sleep(IDLE_POLL_MS)
+        continue
+      }
+      const f = toFloat(pcm)
+      this.history.push(f)
+      try {
+        await this.process(f)
+      } catch (e) {
+        this.emit({ type: 'notice', code: 'engine-crash', detail: (e as Error).message })
+        if (this.asr.active) await this.asr.end().catch(() => {})
+      }
+      this.report()
+      // Nobody is waiting for live text any more: let the second pass keep up.
+      while (this.finishing && this.refining && !this.stopped) await sleep(5)
+    }
+    if (this.stopped) return
+    await this.closeSentence()
+    await new Promise<void>((r) => {
+      this.idle.push(r)
+      this.checkIdle()
+    })
+    this.lastStats = 0
+    this.report()
+  }
+
+  private async closeSentence(): Promise<void> {
     await this.feedAsr(true)
     this.accept(await this.asr.end())
     for (let c = this.segmenter.flush(); c; c = this.segmenter.flush()) this.finishSentence(c)
     this.clearLive()
-    const settled = new Promise<void>((r) => {
-      this.idle.push(r)
-      this.checkIdle()
-    })
-    await Promise.race([settled, new Promise((r) => setTimeout(r, 30_000))])
+    if (this.tracking) await new Promise<void>((r) => (this.speakersFlushed = r))
+  }
+
+  /** Speaker tracking reads the recording by itself, always behind recognition. */
+  private async followSpeakers(modelPath: string, gpu: BackendInfo | null, threads: number): Promise<void> {
+    const startMs = Math.max(0, Math.min(this.cfg.startOffsetMs, ...this.unlabelled.map((s) => s.t0)))
+    let reader: RecordingReader | null = null
+    this.tracking = true
+    try {
+      const d = await Diarizer.load({
+        modelPath,
+        gpu,
+        threads: Math.min(threads, 2),
+        startMs,
+        voices: this.cfg.voices.map((v) => ({ id: v.id, pcm: toFloat(v.pcm), score: v.pcm.length / 16 })),
+        slice: (a, b) => this.reader.slice(a, b),
+        onSample: (s) => this.emit({ type: 'voice', id: s.id, pcm: Int16Array.from(s.pcm, (v) => Math.max(-32768, Math.min(32767, v * 32768))) })
+      })
+      this.diarizer = d
+      reader = await RecordingReader.open(this.cfg.wavPath, startMs)
+      while (!this.stopped) {
+        const room = this.reader.posMs - reader.posMs
+        if (room < 160) {
+          if (this.speakersFlushed) {
+            await d.flush()
+            this.label(Infinity)
+            this.speakersFlushed()
+            this.speakersFlushed = null
+            if (!this.finishing) await d.restart()
+          } else await sleep(60)
+          continue
+        }
+        const from = reader.posMs
+        const pcm = await reader.next(Math.min(room, 720))
+        const speech = from < this.cfg.startOffsetMs || this.speechAt.some((t) => t >= from && t <= reader!.posMs + 100)
+        if (await d.feed(toFloat(pcm), speech)) this.label(d.throughMs)
+        this.speechAt = this.speechAt.filter((t) => t > from - 1000)
+      }
+    } catch (e) {
+      if (!this.stopped) this.emit({ type: 'notice', code: 'speakers-failed', detail: (e as Error).message })
+    } finally {
+      this.tracking = false
+      this.diarizer?.dispose()
+      this.diarizer = null
+      this.speakersFlushed?.()
+      this.speakersFlushed = null
+      await reader?.close().catch(() => {})
+    }
+  }
+
+  /** Name the speaker of every caption that speaker tracking has passed. */
+  private label(throughMs: number): void {
+    const ready = this.unlabelled.filter((s) => s.t1 <= throughMs)
+    if (!ready.length || !this.diarizer) return
+    this.unlabelled = this.unlabelled.filter((s) => s.t1 > throughMs)
+    for (const s of ready) {
+      Object.assign(s, speakerOf(this.diarizer.turns, s.t0, s.t1))
+      this.emit({ type: 'segment', segment: { ...s } })
+    }
   }
 
   private checkIdle(): void {
@@ -219,11 +308,11 @@ export class Engine {
     this.idle.splice(0).forEach((f) => f())
   }
 
-  private async dispose(): Promise<void> {
+  async dispose(): Promise<void> {
     this.stopped = true
     this.liveAbort?.abort()
     this.mt?.stop()
-    await this.wav?.close().catch(() => {})
+    await this.reader?.close().catch(() => {})
     this.asr?.dispose()
     this.refiner?.dispose()
     this.vad?.dispose()
@@ -235,36 +324,6 @@ export class Engine {
 
   // ---- audio -> tokens ----------------------------------------------------
 
-  private onPcm(pcm: Int16Array): void {
-    if (!this.capturing) return
-    this.wav?.write(pcm)
-    this.inbox.push(pcm)
-    this.inboxSamples += pcm.length
-    this.pumping ??= this.pump().finally(() => (this.pumping = null))
-  }
-
-  private async pump(): Promise<void> {
-    while (this.inbox.length) {
-      const pcm = this.inbox.shift()!
-      this.inboxSamples -= pcm.length
-      const f = new Float32Array(pcm.length)
-      let sum = 0
-      for (let i = 0; i < f.length; i++) {
-        f[i] = pcm[i] / 32768
-        sum += f[i] * f[i]
-      }
-      const rms = Math.sqrt(sum / Math.max(1, f.length))
-      this.history.push(f)
-      try {
-        await this.process(f)
-      } catch (e) {
-        this.emit({ type: 'notice', code: 'engine-crash', detail: (e as Error).message })
-        if (this.asr.active) await this.asr.end().catch(() => {})
-      }
-      this.report(rms)
-    }
-  }
-
   private async process(f: Float32Array): Promise<void> {
     const joined = new Float32Array(this.vadRest.length + f.length)
     joined.set(this.vadRest)
@@ -272,6 +331,11 @@ export class Engine {
     const whole = joined.length - (joined.length % VAD_BLOCK)
     if (whole) await this.vad.feed(joined.subarray(0, whole))
     this.vadRest = joined.slice(whole)
+    if (this.vad.speech) this.speechAt.push(this.reader.posMs)
+    if (this.vad.speech !== this.speaking) {
+      this.speaking = this.vad.speech
+      this.emit({ type: 'speech', speech: this.speaking })
+    }
 
     if (!this.asr.active) {
       if (!this.vad.speech) return
@@ -290,7 +354,7 @@ export class Engine {
 
   private async feedAsr(force: boolean): Promise<void> {
     // While behind, decode bigger blocks: fewer calls catch up faster.
-    const block = this.inboxSamples > SAMPLE_RATE ? 640 : 80
+    const block = this.lagMs > 1000 ? 640 : 80
     if (!this.asrRest.length || !this.asr.active || (!force && this.asrRestMs < block)) return
     const n = this.asrRest.reduce((a, b) => a + b.length, 0)
     const all = new Float32Array(n)
@@ -324,7 +388,7 @@ export class Engine {
     const p = this.segmenter.pending
     return (
       this.refiner !== null &&
-      this.capturing &&
+      (this.finishing || this.lagMs < SHED_MS) &&
       p.length > 0 &&
       p[p.length - 1].t1 - p[0].t0 >= PROBE_FROM_MS &&
       this.nowMs - this.lastProbe >= PROBE_EVERY_MS
@@ -392,10 +456,13 @@ export class Engine {
     this.emit({ type: 'segment', segment: { ...segment } })
     const job: Pending = {
       segment,
-      audio: this.refiner && refined === null ? this.history.slice(from, to) : null,
+      refineFrom: refined === null ? this.cfg.startOffsetMs + from : null,
       refined,
       endedAt: performance.now()
     }
+    this.sources.set(segment.id, segment.src)
+    this.sources.delete(segment.id - 400)
+    if (this.cfg.models.diar) this.unlabelled.push(segment)
     this.toRefine.push(job)
     void this.refineLoop()
   }
@@ -411,15 +478,16 @@ export class Engine {
         continue
       }
       // Skip refinement when the machine cannot keep up; the draft text is usable.
-      const behind = this.toRefine.length > 3
-      if (this.refiner && job.audio && job.audio.length > 4000 && !behind) {
-        job.refined = await this.refiner.run(job.audio).catch(() => null)
+      const behind = !this.finishing && (this.toRefine.length > 3 || this.lagMs > SHED_MS)
+      if (this.refiner && job.refineFrom !== null && !behind) {
+        const audio = await this.reader.slice(job.refineFrom, job.segment.t1)
+        if (audio.length > 4000) job.refined = await this.refiner.run(audio).catch(() => null)
       }
       if (job.refined !== null) {
         job.segment.src = chooseTranscript(job.segment.src, job.refined)
+        this.sources.set(job.segment.id, job.segment.src)
         this.emit({ type: 'segment', segment: { ...job.segment } })
       }
-      job.audio = null
       this.toTranslate.push(job)
       this.liveAbort?.abort()
       void this.translateLoop()
@@ -432,7 +500,8 @@ export class Engine {
     if (this.translating) return
     this.translating = true
     for (;;) {
-      const job = this.toTranslate.shift()
+      const newest = !this.finishing && this.toTranslate.length > TRANSLATE_NEWEST_FROM
+      const job = newest ? this.toTranslate.pop() : this.toTranslate.shift()
       if (job) await this.translateFinal(job)
       else if (!(await this.translateLive())) break
     }
@@ -440,11 +509,13 @@ export class Engine {
     this.checkIdle()
   }
 
-  private get background(): string {
+  /** The sentences before a caption, for context. */
+  private background(id: number): string {
     let s = ''
-    for (const r of [...this.recent].reverse()) {
+    for (let k = id - 1; k >= id - 4; k--) {
+      const r = stripFillers(this.sources.get(k) ?? '')
       if (s.length + r.length > 420) break
-      s = r + ' ' + s
+      if (r) s = r + ' ' + s
     }
     return s.trim()
   }
@@ -458,14 +529,13 @@ export class Engine {
       try {
         segment.tgt = await this.mt.translate({
           text,
-          background: this.background,
+          background: this.background(segment.id),
           terms: matchTerms(text, this.cfg.terms)
         })
       } catch (e) {
         this.emit({ type: 'notice', code: 'translator-restart', detail: (e as Error).message })
       }
     }
-    if (units(text).length) this.recent = [...this.recent.slice(-3), text]
     segment.done = true
     this.emit({ type: 'segment', segment: { ...segment } })
     this.latencies = [...this.latencies.slice(-20), performance.now() - job.endedAt]
@@ -510,7 +580,7 @@ export class Engine {
    */
   private async translateLive(): Promise<boolean> {
     const live = this.live
-    if (!this.mt || !this.cfg.liveTranslation || !this.capturing) return false
+    if (!this.mt || !this.cfg.liveTranslation || this.finishing || this.lagMs > SHED_MS) return false
     const text = stripFillers(dropOpenWord(live.src))
     const grown = units(text).length - units(live.translated).length
     if (units(text).length < 3 || grown < 2) return false
@@ -518,7 +588,7 @@ export class Engine {
     try {
       const out = await this.mt.translate({
         text,
-        background: this.background,
+        background: this.background(live.id),
         terms: matchTerms(text, this.cfg.terms),
         prefix: live.stable,
         signal: ac.signal
@@ -541,20 +611,18 @@ export class Engine {
 
   // ---- reporting ----------------------------------------------------------
 
-  private report(rms: number): void {
+  private report(): void {
     const now = performance.now()
-    this.peakSinceStart = Math.max(this.peakSinceStart, rms)
-    if (now - this.lastLevel > 80) {
-      this.lastLevel = now
-      this.emit({ type: 'level', rms, speech: this.vad.speech, elapsedMs: this.cfg.startOffsetMs + this.nowMs })
-    }
-    if (!this.warnedSilent && this.nowMs > 12_000 && this.peakSinceStart < 0.0006) {
-      this.warnedSilent = true
-      this.emit({ type: 'notice', code: 'silent-input' })
-    }
     if (now - this.lastStats < 1000) return
     this.lastStats = now
-    const lag = (this.inboxSamples / SAMPLE_RATE) * 1000
+    const lag = this.lagMs
+    // Text that is not a caption yet would be lost in a crash, so continue before it.
+    const open = this.segmenter.pending.length > 0 || this.asr.active
+    this.emit({
+      type: 'progress',
+      posMs: Math.round(open ? this.cfg.startOffsetMs + this.lastCutEnd : this.reader.posMs),
+      endMs: Math.round(this.reader.posMs + lag)
+    })
     const sorted = [...this.latencies].sort((a, b) => a - b)
     const queue = this.toRefine.length + this.toTranslate.length
     this.emit({
@@ -562,11 +630,12 @@ export class Engine {
       stats: {
         asrLagMs: Math.round(lag),
         finalLatencyMs: Math.round(sorted[sorted.length >> 1] ?? 0),
-        queue,
-        droppedFrames: this.dropped
+        queue
       }
     })
-    if (!this.warnedSlow && (lag > 5000 || queue > 6)) {
+    // A backlog is normal after loading or a restart; it only means trouble when it stays.
+    if (lag < 3000 && queue < 4) this.keptUpAt = now
+    if (!this.warnedSlow && !this.finishing && now - this.keptUpAt > SLOW_AFTER_MS) {
       this.warnedSlow = true
       this.emit({ type: 'notice', code: 'slow-hardware' })
     }

@@ -2,7 +2,7 @@ import { createHash, type Hash } from 'node:crypto'
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import { mkdir, open, rename, rm, statfs } from 'node:fs/promises'
 import { join } from 'node:path'
-import { model, MODELS, modelUrls, TIERS, tierModels, type ModelSpec } from '../shared/catalog'
+import { isOptional, model, MODELS, modelUrls, TIERS, tierModels, type ModelSpec } from '../shared/catalog'
 import type { DownloadProgress, ModelStatus, TierId } from '../shared/types'
 
 export const modelPath = (dir: string, id: string): string => join(dir, model(id).file)
@@ -25,7 +25,8 @@ export const modelStatus = (dir: string): ModelStatus[] =>
     usedBy: (Object.keys(TIERS) as TierId[]).filter((t) => tierModels(t).some((x) => x.id === m.id))
   }))
 
-export const missingFor = (dir: string, tier: TierId): ModelSpec[] => tierModels(tier).filter((m) => !isInstalled(dir, m))
+export const missingFor = (dir: string, tier: TierId, optional = false): ModelSpec[] =>
+  tierModels(tier).filter((m) => !isInstalled(dir, m) && (optional || !isOptional(m)))
 
 export async function removeModel(dir: string, id: string): Promise<void> {
   await rm(modelPath(dir, id), { force: true })

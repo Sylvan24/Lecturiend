@@ -13,21 +13,14 @@ port.on('message', ({ data }: { data: EngineCommand }) => {
     case 'start':
       void engine.start(data.config)
       break
-    case 'pause':
-      void engine.pause()
-      break
-    case 'resume':
-      engine.resume()
-      break
-    case 'set-audio':
-      engine.setAudio(data.audio)
+    case 'settle':
+      engine.settle()
       break
     case 'set-terms':
       engine.setTerms(data.terms)
       break
-    case 'stop':
-    case 'shutdown':
-      void engine.stop().finally(() => setTimeout(() => process.exit(0), 50))
+    case 'finish':
+      void engine.finish().finally(() => setTimeout(() => process.exit(0), 50))
       break
   }
 })

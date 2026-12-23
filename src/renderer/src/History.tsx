@@ -1,8 +1,9 @@
 import { ArrowLeft, Download, Pause, Play, Search, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { CaptionMode, ExportFormat, Segment, SessionInfo } from '../../shared/types'
+import type { CaptionMode, ExportFormat, Segment, SessionInfo, Speaker } from '../../shared/types'
 import { api, clock, useStore, useT } from './store'
 import { morph } from './motion'
+import { SpeakerEditor, SpeakerTag, SpeakerTimeline, startsTurn } from './speakers'
 import { Confirm, Segmented } from './ui'
 
 function mark(text: string, q: string): ReactNode {
@@ -28,11 +29,12 @@ function SessionList({ query, setQuery, open }: { query: string; setQuery(q: str
   const t = useT()
   const lang = useStore((s) => s.settings.uiLang)
   const current = useStore((s) => s.sessionId)
+  const completing = useStore((s) => s.completion?.id)
   const [list, setList] = useState<SessionInfo[] | null>(null)
   useEffect(() => {
     const h = setTimeout(() => void api.sessions(query).then(setList), query ? 180 : 0)
     return () => clearTimeout(h)
-  }, [query, current])
+  }, [query, current, completing])
   return (
     <section className="page">
       <h1>{t('history')}</h1>
@@ -45,7 +47,7 @@ function SessionList({ query, setQuery, open }: { query: string; setQuery(q: str
         {list?.map((s) => (
           <li key={s.id}>
             <button onClick={() => open(s)}>
-              <strong>{s.title}</strong>
+              <strong>{s.title}{s.incomplete && s.id !== current && <em>{t('incomplete')}</em>}</strong>
               <span>{new Date(s.startedAt).toLocaleString(lang === 'zh' ? 'zh-CN' : 'en', { dateStyle: 'medium', timeStyle: 'short' })}</span>
               <span className="num">{clock(s.durationMs)}</span>
               <span className="num">{t('captionsN', { n: s.segmentCount })}</span>
@@ -86,9 +88,14 @@ function Editable({ value, onSave, className, query }: { value: string; onSave(v
   )
 }
 
-function Transcript({ info, query, back }: { info: SessionInfo; query: string; back(): void }) {
+function Transcript({ info: opened, query, back }: { info: SessionInfo; query: string; back(): void }) {
   const t = useT()
   const current = useStore((s) => s.sessionId)
+  const [info, setInfo] = useState(opened)
+  const completion = useStore((s) => s.completion)
+  const [speakers, setSpeakers] = useState<Speaker[]>([])
+  const [only, setOnly] = useState<number | null>(null)
+  const [editing, setEditing] = useState<{ id: number; anchor: HTMLElement } | null>(null)
   const [title, setTitle] = useState(info.title)
   const [segs, setSegs] = useState<Segment[]>([])
   const [mode, setMode] = useState<CaptionMode>('both')
@@ -103,11 +110,20 @@ function Transcript({ info, query, back }: { info: SessionInfo; query: string; b
   const audio = useRef<HTMLAudioElement>(null)
   const list = useRef<HTMLDivElement>(null)
 
-  useEffect(() => void api.segments(info.id).then(setSegs), [info.id])
+  const load = (): void => {
+    void api.segments(info.id).then(setSegs)
+    void api.speakers(info.id).then(setSpeakers)
+  }
+  const mine = completion?.id === info.id
+  useEffect(load, [info.id, mine])
+  useEffect(() => api.on('speakers', (x) => x.id === info.id && setSpeakers(x.speakers)), [info.id])
+  useEffect(() => {
+    if (!mine) void api.sessions('').then((all) => setInfo((i) => all.find((x) => x.id === i.id) ?? i))
+  }, [mine])
   const shown = useMemo(() => {
     const q = find.trim().toLowerCase()
-    return q ? segs.filter((s) => s.src.toLowerCase().includes(q) || s.tgt.toLowerCase().includes(q)) : segs
-  }, [segs, find])
+    return segs.filter((s) => (only === null || s.spk === only) && (!q || s.src.toLowerCase().includes(q) || s.tgt.toLowerCase().includes(q)))
+  }, [segs, find, only])
 
   const save = (s: Segment): void => {
     setSegs((all) => all.map((x) => (x.id === s.id ? s : x)))
@@ -153,7 +169,7 @@ function Transcript({ info, query, back }: { info: SessionInfo; query: string; b
             </div>
           )}
         </div>
-        {info.id !== current && <button className="icon" aria-label={t('delete')} title={t('delete')} onClick={() => setConfirm(true)}><Trash2 size={17} /></button>}
+        {info.id !== current && !mine && <button className="icon" aria-label={t('delete')} title={t('delete')} onClick={() => setConfirm(true)}><Trash2 size={17} /></button>}
       </header>
       <div className="tools">
         <label className="search"><Search size={16} /><input type="search" placeholder={t('find')} value={find} onChange={(e) => setFind(e.target.value)} /></label>
@@ -168,11 +184,22 @@ function Transcript({ info, query, back }: { info: SessionInfo; query: string; b
           <button className="btn small" onClick={() => setExported(null)}>{t('close')}</button>
         </div>
       )}
+      {info.incomplete && info.id !== current && (
+        <div className="notice" role="status">
+          <span>{mine ? t('completing', { p: Math.round((completion.posMs / Math.max(1, completion.endMs)) * 100) }) : t('incompleteHint', { t: clock(info.durationMs - Math.max(info.processedMs, segs.at(-1)?.t1 ?? 0)) })}</span>
+          {mine
+            ? <button className="btn small" onClick={() => void api.deferSession()}>{t('pause')}</button>
+            : <button className="btn small" disabled={current !== null || completion !== null} onClick={() => void api.completeSession(info.id)}>{t('completeNow')}</button>}
+        </div>
+      )}
+      <SpeakerTimeline segments={segs} speakers={speakers} durationMs={info.durationMs} posMs={pos} only={only} onOnly={setOnly} onSeek={seek} onOpen={(id, anchor) => setEditing({ id, anchor })} />
+      {editing && <SpeakerEditor key={editing.id} sessionId={info.id} {...editing} speakers={speakers} segments={segs} onClose={() => setEditing(null)} onChange={load} />}
       <div className="scroll captions" ref={list}>
-        {shown.map((s) => (
+        {shown.map((s, i) => (
           <article key={s.id} data-id={s.id} className={`caption${s.id === now && playing ? ' now' : ''}`}>
             <button className="stamp" disabled={!info.hasAudio} onClick={() => seek(s.t0)}>{clock(s.t0)}</button>
             <div>
+              {startsTurn(s, shown[i - 1]) && <SpeakerTag s={s} speakers={speakers} onOpen={(id, anchor) => setEditing({ id, anchor })} />}
               {mode !== 'target' && <Editable className="src" query={find} value={s.src} onSave={(src) => save({ ...s, src })} />}
               {mode !== 'source' && (s.tgt || info.srcLang !== info.tgtLang) && <Editable className="tgt" query={find} value={s.tgt} onSave={(tgt) => save({ ...s, tgt })} />}
             </div>

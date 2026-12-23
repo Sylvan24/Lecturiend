@@ -36,6 +36,8 @@ export interface Settings {
   tgtLang: string
   tier: 'auto' | TierId
   recordAudio: boolean
+  /** Tell speakers apart. */
+  speakers: boolean
   captionMode: CaptionMode
   fontSize: number
   overlay: OverlaySettings
@@ -83,7 +85,37 @@ export interface Segment {
   tgt: string
   /** False while refinement or translation is still running. */
   done: boolean
+  /** Speaker number; 0 = not clear who, missing = not known yet. */
+  spk?: number
+  /** Several people talk during this caption. */
+  mixed?: boolean
 }
+
+export type Role = 'teacher' | 'student' | 'other'
+
+/** A voice within one session. */
+export interface Speaker {
+  id: number
+  /** Order of first appearance; used to number voices without a name. */
+  no: number
+  name: string
+  role: Role | null
+  /** Set when the voice belongs to an enrolled person. */
+  personId: string | null
+  /** A sample exists, so the voice can be enrolled. */
+  hasSample: boolean
+}
+
+/** A voice the user chose to keep, to be recognised in later lectures. */
+export interface Person {
+  id: string
+  name: string
+  role: Role | null
+  enabled: boolean
+  createdAt: number
+}
+
+export type AudioConfig = { kind: AudioKind; deviceId: string } | { kind: 'file'; path: string; speed: number }
 
 export interface LiveCaption {
   /** Segment id this live text will become. */
@@ -103,7 +135,6 @@ export interface EngineStats {
   /** Median time from the end of a sentence to its finished translation. */
   finalLatencyMs: number
   queue: number
-  droppedFrames: number
 }
 
 export type EngineEvent =
@@ -111,6 +142,12 @@ export type EngineEvent =
   | { type: 'live'; caption: LiveCaption | null }
   | { type: 'segment'; segment: Segment }
   | { type: 'level'; rms: number; speech: boolean; elapsedMs: number }
+  /** Voice activity changed. */
+  | { type: 'speech'; speech: boolean }
+  /** How far recognition has got; a new engine can continue from here. */
+  | { type: 'progress'; posMs: number; endMs: number }
+  /** A better sample of a voice, 16 kHz mono. */
+  | { type: 'voice'; id: number; pcm: Int16Array }
   | { type: 'stats'; stats: EngineStats }
   | { type: 'notice'; code: ErrorCode; detail?: string }
 
@@ -125,31 +162,37 @@ export type ErrorCode =
   | 'slow-hardware'
   | 'disk-write'
   | 'silent-input'
+  | 'speakers-failed'
+  | 'recording-only'
+  | 'recorder-restart'
+  | 'cpu-fallback'
 
 export interface EngineStart {
   helperPath: string
   llamaServerPath: string
-  models: { vad: string; stream: string; refine: string | null; mt: string | null }
+  models: { vad: string; stream: string; refine: string | null; mt: string | null; diar: string | null }
   gpuUuid: string | null
-  audio: { kind: AudioKind; deviceId: string } | { kind: 'file'; path: string; speed: number }
   srcLang: string
   tgtLang: string
   terms: GlossaryTerm[]
   /** Live translation while the sentence is still being spoken. */
   liveTranslation: boolean
-  wavPath: string | null
+  /** The recording to follow. */
+  wavPath: string
   startOffsetMs: number
   firstSegmentId: number
+  /** Captions an earlier engine recognised but did not finish. */
+  unfinished: Segment[]
+  voices: { id: number; pcm: Int16Array }[]
 }
 
 export type EngineCommand =
   | { type: 'start'; config: EngineStart }
-  | { type: 'pause' }
-  | { type: 'resume' }
-  | { type: 'stop' }
-  | { type: 'set-audio'; audio: EngineStart['audio'] }
+  /** Complete the open sentence once the recording has been read. */
+  | { type: 'settle' }
+  /** The recording is complete: process the rest, then exit. */
+  | { type: 'finish' }
   | { type: 'set-terms'; terms: GlossaryTerm[] }
-  | { type: 'shutdown' }
 
 export interface SessionInfo {
   id: string
@@ -160,12 +203,15 @@ export interface SessionInfo {
   tgtLang: string
   hasAudio: boolean
   segmentCount: number
+  /** Recording up to this point has been transcribed; less than durationMs after an interruption. */
+  processedMs: number
+  incomplete: boolean
 }
 
 export interface ModelStatus {
   id: string
   name: string
-  role: 'vad' | 'stream' | 'refine' | 'mt'
+  role: 'vad' | 'stream' | 'refine' | 'mt' | 'diar'
   bytes: number
   installed: boolean
   license: string

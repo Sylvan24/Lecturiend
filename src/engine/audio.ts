@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { open, readFile, type FileHandle } from 'node:fs/promises'
-import type { EngineStart, ErrorCode } from '../shared/types'
+import type { AudioConfig, ErrorCode } from '../shared/types'
 
 export const SAMPLE_RATE = 16000
 
@@ -11,8 +11,6 @@ export interface AudioCallbacks {
   /** Only file sources end by themselves. */
   onEnd?(): void
 }
-
-type AudioConfig = EngineStart['audio']
 
 /** Captures 16 kHz mono PCM through the native helper and reconnects by itself. */
 export class AudioSource {
@@ -112,6 +110,7 @@ export class AudioSource {
     for (let i = 0; i < pcm.length && !this.closed; i += step) {
       const due = i / 16 / speed - (performance.now() - t0)
       if (due > 1) await new Promise((r) => setTimeout(r, due))
+      if (this.closed) return
       this.cb.onPcm(pcm.slice(i, i + step))
     }
     if (!this.closed) this.cb.onEnd?.()

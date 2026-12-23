@@ -13,7 +13,9 @@ erased = shown = 0; prev = (None, "")
 for x in d["events"]:
     e, at = x["e"], x["at"]
     if e["type"] == "segment":
-        s = e["segment"]; draft.setdefault(s["id"], (at, s)); final[s["id"]] = (at, s)
+        s = e["segment"]; draft.setdefault(s["id"], (at, s))
+        # Speaker labels arrive later and do not change when the text was final.
+        final[s["id"]] = (final[s["id"]][0] if final.get(s["id"], (0, {}))[1].get("done") else at, s)
     elif e["type"] == "live" and e["caption"]:
         c = e["caption"]; t = c["tgtStable"] + c["tgtTentative"]
         firstsrc.setdefault(c["id"], at)

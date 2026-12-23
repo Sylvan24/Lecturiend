@@ -1,5 +1,6 @@
 import { strToU8, zipSync } from 'fflate'
-import type { ExportFormat, Segment, SessionInfo } from '../shared/types'
+import { speakerLabel } from '../shared/speakers'
+import type { ExportFormat, Segment, SessionInfo, Speaker, UiLang } from '../shared/types'
 
 type Mode = 'both' | 'source' | 'target'
 
@@ -23,7 +24,7 @@ const csv = (s: string): string => {
   return `"${safe.replace(/"/g, '""')}"`
 }
 
-function docx(info: SessionInfo, segs: Segment[], mode: Mode): Uint8Array {
+function docx(info: SessionInfo, segs: Segment[], mode: Mode, who: (s: Segment) => string): Uint8Array {
   const run = (t: string, props = ''): string => `<w:r><w:rPr>${props}</w:rPr><w:t xml:space="preserve">${xml(t)}</w:t></w:r>`
   const para = (inner: string, after = 60): string => `<w:p><w:pPr><w:spacing w:after="${after}"/></w:pPr>${inner}</w:p>`
   const grey = '<w:color w:val="6B7A76"/><w:sz w:val="17"/>'
@@ -34,7 +35,7 @@ function docx(info: SessionInfo, segs: Segment[], mode: Mode): Uint8Array {
       const l = lines(s, mode)
       return l.map((t, i) =>
         para(
-          (i === 0 ? run(clock(s.t0) + '  ', grey) : '') + run(t, i === 0 && mode === 'both' ? '<w:color w:val="4A5A56"/><w:sz w:val="20"/>' : '<w:sz w:val="23"/>'),
+          (i === 0 ? run(clock(s.t0) + '  ', grey) + (who(s) ? run(who(s) + '  ', '<w:b/><w:sz w:val="20"/>') : '') : '') + run(t, i === 0 && mode === 'both' ? '<w:color w:val="4A5A56"/><w:sz w:val="20"/>' : '<w:sz w:val="23"/>'),
           i === l.length - 1 ? 200 : 40
         )
       )
@@ -61,30 +62,45 @@ function docx(info: SessionInfo, segs: Segment[], mode: Mode): Uint8Array {
   })
 }
 
-export function render(format: ExportFormat, info: SessionInfo, all: Segment[], mode: Mode): string | Uint8Array {
+export function render(
+  format: ExportFormat, info: SessionInfo, all: Segment[], mode: Mode, speakers: Speaker[] = [], lang: UiLang = 'zh'
+): string | Uint8Array {
   const segs = all.filter((s) => s.src.trim() || s.tgt.trim())
+  // One nameless voice tells the reader nothing.
+  const shown = speakers.length > 1 || speakers.some((s) => s.name || s.role)
+  const who = (s: Segment): string => (shown ? speakerLabel(speakers, s.spk, lang) : '')
+  const colon = lang === 'zh' ? '：' : ': '
+  const text = (s: Segment, map = (x: string): string => x): string[] =>
+    lines(s, mode).map((l, i) => (i === 0 && who(s) ? map(who(s)) + colon : '') + map(l))
+  const end = (s: Segment): number => Math.max(s.t1, s.t0 + 300)
   switch (format) {
     case 'srt':
-      return segs
-        .map((s, i) => `${i + 1}\r\n${clock(s.t0, ',')} --> ${clock(Math.max(s.t1, s.t0 + 300), ',')}\r\n${lines(s, mode).join('\r\n')}\r\n`)
-        .join('\r\n')
-    case 'vtt':
-      return (
-        'WEBVTT\n\n' +
-        segs
-          .map((s) => `${clock(s.t0, '.')} --> ${clock(Math.max(s.t1, s.t0 + 300), '.')}\n${lines(s, mode).map(xml).join('\n')}\n`)
-          .join('\n')
-      )
+      return segs.map((s, i) => `${i + 1}\r\n${clock(s.t0, ',')} --> ${clock(end(s), ',')}\r\n${text(s).join('\r\n')}\r\n`).join('\r\n')
+    case 'vtt': {
+      const voice = (s: Segment): string => (who(s) ? `<v ${xml(who(s))}>` : '')
+      return 'WEBVTT\n\n' + segs.map((s) => `${clock(s.t0, '.')} --> ${clock(end(s), '.')}\n${voice(s)}${lines(s, mode).map(xml).join('\n')}\n`).join('\n')
+    }
     case 'txt':
-      return `${info.title}\n\n` + segs.map((s) => `[${clock(s.t0)}] ${lines(s, mode).join('\n')}\n`).join('\n')
+      return `${info.title}\n\n` + segs.map((s) => `[${clock(s.t0)}] ${text(s).join('\n')}\n`).join('\n')
     case 'md':
-      return `# ${info.title}\n\n` + segs.map((s) => `**${clock(s.t0)}** ${lines(s, mode).join('  \n')}\n`).join('\n')
+      return `# ${info.title}\n\n` + segs.map((s) => `**${[clock(s.t0), who(s)].filter(Boolean).join(' ')}** ${lines(s, mode).join('  \n')}\n`).join('\n')
     case 'csv':
       // The byte-order mark makes Excel read Chinese correctly.
-      return '\ufeffstart,end,source,translation\r\n' + segs.map((s) => [clock(s.t0, '.'), clock(s.t1, '.'), csv(s.src), csv(s.tgt)].join(',')).join('\r\n')
+      return (
+        `\ufeffstart,end,${shown ? 'speaker,' : ''}source,translation\r\n` +
+        segs.map((s) => [clock(s.t0, '.'), clock(s.t1, '.'), ...(shown ? [csv(who(s))] : []), csv(s.src), csv(s.tgt)].join(',')).join('\r\n')
+      )
     case 'json':
-      return JSON.stringify({ ...info, segments: segs.map(({ id, t0, t1, src, tgt }) => ({ id, t0, t1, src, tgt })) }, null, 2)
+      return JSON.stringify(
+        {
+          ...info,
+          speakers: speakers.map((s) => ({ id: s.id, label: speakerLabel(speakers, s.id, lang), name: s.name, role: s.role })),
+          segments: segs.map(({ id, t0, t1, src, tgt, spk, mixed }) => ({ id, t0, t1, speaker: spk ?? null, severalSpeakers: mixed ?? false, src, tgt }))
+        },
+        null,
+        2
+      )
     case 'docx':
-      return docx(info, segs, mode)
+      return docx(info, segs, mode, who)
   }
 }

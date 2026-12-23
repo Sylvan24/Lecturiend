@@ -2,6 +2,8 @@ import { X } from 'lucide-react'
 import { useLayoutEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Ink } from './motion'
+import { speakerLabel } from '../../shared/speakers'
+import { speakerColor } from './speakers'
 import { api, initStore, useStore, useT } from './store'
 import './style.css'
 
@@ -10,10 +12,12 @@ function Overlay() {
   const o = useStore((s) => s.settings.overlay)
   const segments = useStore((s) => s.segments)
   const live = useStore((s) => s.live)
+  const speakers = useStore((s) => s.speakers)
+  const lang = useStore((s) => s.settings.uiLang)
   const box = useRef<HTMLDivElement>(null)
   const items = [
-    ...segments.slice(-o.lines - 1).map((s) => ({ id: s.id, src: s.src, tgt: s.tgt, rest: '', live: false })),
-    ...(live ? [{ id: live.id, src: live.src, tgt: live.tgtStable, rest: live.tgtTentative, live: true }] : [])
+    ...segments.slice(-o.lines - 1).map((s) => ({ id: s.id, src: s.src, tgt: s.tgt, rest: '', live: false, spk: s.spk })),
+    ...(live ? [{ id: live.id, src: live.src, tgt: live.tgtStable, rest: live.tgtTentative, live: true, spk: undefined }] : [])
   ].slice(-o.lines)
   useLayoutEffect(() => {
     box.current?.scrollTo({ top: box.current.scrollHeight, behavior: 'smooth' })
@@ -25,6 +29,7 @@ function Overlay() {
         {items.length === 0 && <p className="tgt">{t('overlayWaiting')}</p>}
         {items.map((x) => (
           <div key={x.id}>
+            {speakers.length > 1 && !!x.spk && <b style={{ color: speakerColor(speakers, x.spk), colorScheme: 'dark' }}>{speakerLabel(speakers, x.spk, lang)}</b>}
             {(o.mode !== 'target' || !(x.tgt || x.rest)) && <p className="src">{x.live ? <Ink text={x.src} /> : x.src}</p>}
             {o.mode !== 'source' && <p className="tgt">{x.live ? <Ink text={x.tgt} /> : x.tgt}<span className="tentative"><Ink text={x.rest} /></span></p>}
           </div>

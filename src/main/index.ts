@@ -8,7 +8,7 @@ import { Readable } from 'node:stream'
 import { promisify } from 'node:util'
 import type { Api } from '../shared/api'
 import { TIERS } from '../shared/catalog'
-import type { AudioDevice, GlossaryTerm } from '../shared/types'
+import type { AudioDevice, GlossaryTerm, Speaker } from '../shared/types'
 import { Translator } from '../engine/translator'
 import { render } from './exporters'
 import { detectHardware } from './hardware'
@@ -33,11 +33,17 @@ const openStore = (): void => {
   store = new Store(d.db, d.audio)
 }
 const downloader = new Downloader()
-const runner = new SessionRunner(
-  () => store,
-  (e) => push('engine', e),
-  (id) => push('session', id)
-)
+const runner = new SessionRunner(() => store, {
+  engine: (e) => push('engine', e),
+  session: (id) => push('session', id),
+  speakers: (id, speakers) => push('speakers', { id, speakers }),
+  completion: (c) => push('completion', c)
+})
+const changed = (id: string): Speaker[] => {
+  const speakers = store.speakers(id)
+  push('speakers', { id, speakers })
+  return speakers
+}
 
 /** Move everything to a new folder. The old copy is only removed after the new one is complete. */
 async function moveData(from: string, to: string): Promise<void> {
@@ -97,7 +103,7 @@ const api: Api = {
     return {
       settings,
       version: app.getVersion(),
-      sessionId: runner.sessionId,
+      sessionId: runner.completing ? null : runner.sessionId,
       overlayVisible: overlayVisible(),
       look: look(),
       tier: await resolveTier(settings)
@@ -146,7 +152,7 @@ const api: Api = {
   },
   async downloadModels(tier) {
     const { models } = ensureDataDirs()
-    return downloader.run(models, missingFor(models, tier), getSettings().useMirror, (p) => push('download', p))
+    return downloader.run(models, missingFor(models, tier, true), getSettings().useMirror, (p) => push('download', p))
   },
   async cancelDownload() {
     downloader.cancel()
@@ -162,6 +168,8 @@ const api: Api = {
     runner.resume()
   },
   stopSession: () => runner.stop(),
+  deferSession: () => runner.defer(),
+  completeSession: (id) => runner.complete(id),
   async sessions(query) {
     return store.sessions(String(query))
   },
@@ -177,6 +185,32 @@ const api: Api = {
   async saveSegment(id, s) {
     store.saveSegment(id, s)
   },
+  async speakers(id) {
+    return store.speakers(id)
+  },
+  async saveSpeaker(id, s) {
+    store.saveSpeaker(id, s)
+    return changed(id)
+  },
+  async mergeSpeakers(id, from, into) {
+    store.mergeSpeakers(id, from, into)
+    if (id === runner.sessionId) runner.merge(from, into)
+    return changed(id)
+  },
+  async enrolSpeaker(id, speaker) {
+    const p = store.enrol(id, speaker)
+    changed(id)
+    return p
+  },
+  async people() {
+    return store.people()
+  },
+  async savePerson(p) {
+    store.savePerson(p)
+  },
+  async deletePerson(id) {
+    store.deletePerson(id)
+  },
   async exportSession(id, format, mode) {
     const info = store.session(id)
     if (!info) return null
@@ -186,7 +220,7 @@ const api: Api = {
       filters: [{ name: format.toUpperCase(), extensions: [format] }]
     })
     if (r.canceled || !r.filePath) return null
-    await writeFile(r.filePath, render(format, info, store.segments(id), mode))
+    await writeFile(r.filePath, render(format, info, store.segments(id), mode, store.speakers(id), getSettings().uiLang))
     return r.filePath
   },
   async glossaries() {
@@ -294,8 +328,11 @@ app.on('before-quit', (e) => {
   if (runner.sessionId && !quitting) {
     e.preventDefault()
     quitting = true
-    // Finish the last sentence and close the recording before leaving.
-    void runner.stop().finally(() => app.quit())
+    // Finish the last sentence if that is quick; otherwise the session can be completed next time.
+    const late = new Promise<void>((r) => setTimeout(r, 12_000))
+    void Promise.race([runner.completing ? runner.defer() : runner.stop(), late])
+      .then(() => runner.defer())
+      .finally(() => app.quit())
   }
 })
 app.on('window-all-closed', () => app.quit())

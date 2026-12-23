@@ -22,7 +22,7 @@ export async function findGpu(uuid: string | null): Promise<BackendInfo | null> 
  */
 const GPU_HOST_THREADS = 2
 
-const cpuDevice = async (): Promise<BackendInfo | undefined> =>
+export const cpuDevice = async (): Promise<BackendInfo | undefined> =>
   (await getAvailableBackendsAsync()).find((d) => d.deviceType === 'cpu')
 
 /** Cache-aware streaming recogniser. Output only ever grows; words are never taken back. */

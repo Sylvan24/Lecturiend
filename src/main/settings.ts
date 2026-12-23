@@ -44,6 +44,7 @@ export const defaults = (): Settings => ({
   tgtLang: 'zh',
   tier: 'auto',
   recordAudio: true,
+  speakers: true,
   captionMode: 'both',
   fontSize: 22,
   overlay: {

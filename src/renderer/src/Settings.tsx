@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { TIERS } from '../../shared/catalog'
 import type { UpdateResult } from '../../shared/api'
-import type { HardwareInfo, ModelStatus, TierId } from '../../shared/types'
+import type { HardwareInfo, ModelStatus, Person, TierId } from '../../shared/types'
 import type { Key } from './i18n'
 import { api, gb, patch, setSettings, useStore, useT } from './store'
-import { Row, Segmented, Switch } from './ui'
+import { Confirm, Row, Segmented, Switch } from './ui'
 
 const TIER_IDS: TierId[] = ['quality', 'balanced', 'light', 'cpu']
 const tierKey = (t: TierId): Key => ({ quality: 'tierQuality', balanced: 'tierBalanced', light: 'tierLight', cpu: 'tierCpu' })[t] as Key
@@ -78,6 +78,39 @@ export function DataFolder() {
   )
 }
 
+/** Voices the user chose to keep. */
+function People() {
+  const t = useT()
+  const [people, setPeople] = useState<Person[]>([])
+  const [remove, setRemove] = useState<Person | null>(null)
+  const load = (): void => void api.people().then(setPeople)
+  useEffect(load, [])
+  const save = (p: Person): void => {
+    setPeople((all) => all.map((x) => (x.id === p.id ? p : x)))
+    void api.savePerson(p)
+  }
+  if (!people.length) return <p className="hint">{t('noPeople')}</p>
+  return (
+    <>
+      <p className="hint">{t('peopleHint')}</p>
+      <ul className="people">
+        {people.map((p) => (
+          <li key={p.id}>
+            <input aria-label={t('name')} defaultValue={p.name} onBlur={(e) => e.target.value.trim() && save({ ...p, name: e.target.value.trim() })} />
+            <select aria-label={t('role')} value={p.role ?? ''} onChange={(e) => save({ ...p, role: (e.target.value || null) as Person['role'] })}>
+              <option value="">{t('noRole')}</option>
+              {(['teacher', 'student', 'other'] as const).map((r) => <option key={r} value={r}>{t(r)}</option>)}
+            </select>
+            <Switch label={t('recognise', { name: p.name })} on={p.enabled} onChange={(enabled) => save({ ...p, enabled })} />
+            <button className="link" onClick={() => setRemove(p)}>{t('delete')}</button>
+          </li>
+        ))}
+      </ul>
+      {remove && <Confirm text={t('deletePerson', { name: remove.name })} action={t('delete')} onNo={() => setRemove(null)} onYes={() => void api.deletePerson(remove.id).then(() => { setRemove(null); load() })} />}
+    </>
+  )
+}
+
 export function SettingsView() {
   const t = useT()
   const s = useStore((x) => x.settings)
@@ -126,6 +159,10 @@ export function SettingsView() {
       <h2>{t('storage')}</h2>
       <DataFolder />
       <Row label={t('record')} hint={t('recordHint')}><Switch label={t('record')} on={s.recordAudio} onChange={(recordAudio) => void setSettings({ recordAudio })} /></Row>
+
+      <h2>{t('speakers')}</h2>
+      <Row label={t('tellApart')} hint={t('tellApartHint')}><Switch label={t('tellApart')} disabled={running} on={s.speakers} onChange={(speakers) => void setSettings({ speakers })} /></Row>
+      <People />
 
       <h2>{t('overlay')}</h2>
       <Row label={t('live')}>

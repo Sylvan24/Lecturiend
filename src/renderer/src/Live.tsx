@@ -1,18 +1,20 @@
 import { ArrowDown, ArrowLeftRight, Mic, MonitorSpeaker, Pause, PictureInPicture2, Play, Square } from 'lucide-react'
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { LANGUAGES } from '../../shared/languages'
-import type { AudioDevice, CaptionMode, Segment } from '../../shared/types'
+import type { AudioDevice, CaptionMode, Segment, Speaker } from '../../shared/types'
 import { errorText } from './i18n'
 import { api, clock, notify, setSettings, useStore, useT } from './store'
 import { Panel } from './glass'
 import { Ink, useVoice, VoiceLight } from './motion'
+import { SpeakerEditor, SpeakerTag, startsTurn } from './speakers'
 import { Segmented } from './ui'
 
-const Caption = memo(function Caption({ s, mode }: { s: Segment; mode: CaptionMode }) {
+const Caption = memo(function Caption({ s, mode, named, speakers, onSpeaker }: { s: Segment; mode: CaptionMode; named: boolean; speakers: Speaker[]; onSpeaker(id: number, anchor: HTMLElement): void }) {
   return (
     <article className={`caption${s.done ? '' : ' draft'}`}>
       <time>{clock(s.t0)}</time>
       <div>
+        {named && <SpeakerTag s={s} speakers={speakers} onOpen={onSpeaker} />}
         {mode !== 'target' && <p className="src">{s.src}</p>}
         {mode !== 'source' && s.tgt && <p className="tgt">{s.tgt}</p>}
         {mode === 'target' && !s.tgt && <p className="src">{s.src}</p>}
@@ -113,6 +115,8 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
   const s = useStore((x) => x.settings)
   const engine = useStore((x) => x.engine)
   const segments = useStore((x) => x.segments)
+  const speakers = useStore((x) => x.speakers)
+  const sessionId = useStore((x) => x.sessionId)
   const live = useStore((x) => x.live)
   const elapsed = useStore((x) => x.elapsedMs)
   const speech = useStore((x) => x.speech)
@@ -121,6 +125,9 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
   const overlay = useStore((x) => x.overlay)
   const box = useRef<HTMLDivElement>(null)
   const [follow, setFollow] = useState(true)
+  const [editing, setEditing] = useState<{ id: number; anchor: HTMLElement } | null>(null)
+  const openSpeaker = useCallback((id: number, anchor: HTMLElement) => setEditing({ id, anchor }), [])
+  const pos = useStore((x) => x.backlog)
   const active = engine === 'running' || engine === 'paused'
   const busy = engine === 'loading' || engine === 'stopping'
 
@@ -188,12 +195,13 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
         {segments.length === 0 && !live ? (
           <div className="empty">
             <h1>{busy ? t(engine === 'loading' ? 'loading' : 'stopping') : active ? '…' : t('emptyTitle')}</h1>
+            {engine === 'loading' && sessionId && <p>{t('alreadyRecording')}</p>}
             <p>{t(s.audioKind === 'mic' ? 'emptyMic' : 'emptyLoopback')}</p>
             <p>{t('emptyOffline')}</p>
           </div>
         ) : (
           <div className={`captions mode-${s.captionMode}`}>
-            {segments.map((x) => <Caption key={x.id} s={x} mode={s.captionMode} />)}
+            {segments.map((x, i) => <Caption key={x.id} s={x} mode={s.captionMode} named={startsTurn(x, segments[i - 1])} speakers={speakers} onSpeaker={openSpeaker} />)}
             <LiveLine mode={s.captionMode} />
           </div>
         )}
@@ -214,20 +222,24 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
         </div>
       )}
 
+      {editing && sessionId && <SpeakerEditor key={editing.id} sessionId={sessionId} {...editing} speakers={speakers} segments={segments} onClose={() => setEditing(null)} />}
+
       <Panel className="desk">
         <SourcePicker />
         <div className="transport">
-          {active || engine === 'stopping' ? (
+          {sessionId && (active || busy) ? (
             <>
               <span className={`clock${speech && engine === 'running' ? ' speaking' : ''}`}>{clock(elapsed)}</span>
               <Meter />
-              <button className="btn" disabled={busy} onClick={() => void (engine === 'paused' ? api.resumeSession() : api.pauseSession())}>
+              <button className="btn" disabled={engine === 'stopping'} onClick={() => void (engine === 'paused' ? api.resumeSession() : api.pauseSession())}>
                 {engine === 'paused' ? <Play size={16} /> : <Pause size={16} />}
                 {t(engine === 'paused' ? 'resume' : 'pause')}
               </button>
-              <button className="btn stop" disabled={busy} onClick={() => void api.stopSession()}>
-                <Square size={14} fill="currentColor" /> {t(engine === 'stopping' ? 'stopping' : 'stop')}
-              </button>
+              {engine === 'stopping' ? (
+                <button className="btn" title={t('laterHint')} onClick={() => void api.deferSession()}>{t('later')}</button>
+              ) : (
+                <button className="btn stop" onClick={() => void api.stopSession()}><Square size={14} fill="currentColor" /> {t('stop')}</button>
+              )}
             </>
           ) : (
             <button className="btn primary" disabled={busy} onClick={start}>
@@ -237,7 +249,9 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
           )}
         </div>
         <div className="desk-end">
-          {active && stats && stats.finalLatencyMs > 0 && (
+          {engine === 'loading' && sessionId && <span className="stat">{t('loading')}</span>}
+          {(engine === 'stopping' || (active && pos > 6000)) && <span className="stat">{t('catchingUp', { t: clock(pos) })}</span>}
+          {active && pos <= 6000 && stats && stats.finalLatencyMs > 0 && (
             <span className="stat">{stats.queue > 2 ? t('behind', { n: stats.queue }) : `${t('lag')} ${(stats.finalLatencyMs / 1000).toFixed(1)} s`}</span>
           )}
           <button className={`btn${overlay ? ' on' : ''}`} onClick={() => void api.toggleOverlay()}>

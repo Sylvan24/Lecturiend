@@ -3,7 +3,7 @@ import type { TierId } from './types'
 export interface ModelSpec {
   id: string
   name: string
-  role: 'vad' | 'stream' | 'refine' | 'mt'
+  role: 'vad' | 'stream' | 'refine' | 'mt' | 'diar'
   repo: string
   revision: string
   file: string
@@ -90,12 +90,23 @@ export const MODELS: ModelSpec[] = [
     bytes: 1348432160,
     sha256: 'bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942',
     license: 'Apache-2.0'
+  },
+  {
+    id: 'diar',
+    name: 'Nemotron 3 Diarization',
+    role: 'diar',
+    repo: 'handy-computer/Nemotron-3-Diarization-gguf',
+    revision: 'dfb4385f5adcd8a108821404b787dbf3835b4590',
+    file: 'Nemotron-3-Diarization-Q8_0.gguf',
+    bytes: 108664384,
+    sha256: '8bb6dbb3de10c94f2b413e83e0219f6a7c4a86e3a9be3074e2b46e17b9770028',
+    license: 'OpenMDW-1.1'
   }
 ]
 
 export interface Tier {
   id: TierId
-  models: { vad: string; stream: string; refine: string | null; mt: string }
+  models: { vad: string; stream: string; refine: string | null; mt: string; diar: string }
   gpu: boolean
   liveTranslation: boolean
   /** Dedicated video memory needed, in MiB, including working buffers. */
@@ -105,28 +116,28 @@ export interface Tier {
 export const TIERS: Record<TierId, Tier> = {
   quality: {
     id: 'quality',
-    models: { vad: 'vad', stream: 'stream', refine: 'refine-l', mt: 'mt-l' },
+    models: { vad: 'vad', stream: 'stream', refine: 'refine-l', mt: 'mt-l', diar: 'diar' },
     gpu: true,
     liveTranslation: true,
     minVramMiB: 11000
   },
   balanced: {
     id: 'balanced',
-    models: { vad: 'vad', stream: 'stream', refine: 'refine-l', mt: 'mt-m' },
+    models: { vad: 'vad', stream: 'stream', refine: 'refine-l', mt: 'mt-m', diar: 'diar' },
     gpu: true,
     liveTranslation: true,
     minVramMiB: 7500
   },
   light: {
     id: 'light',
-    models: { vad: 'vad', stream: 'stream', refine: 'refine-s', mt: 'mt-s' },
+    models: { vad: 'vad', stream: 'stream', refine: 'refine-s', mt: 'mt-s', diar: 'diar' },
     gpu: true,
     liveTranslation: true,
     minVramMiB: 3900
   },
   cpu: {
     id: 'cpu',
-    models: { vad: 'vad', stream: 'stream', refine: null, mt: 'mt-s' },
+    models: { vad: 'vad', stream: 'stream', refine: null, mt: 'mt-s', diar: 'diar' },
     gpu: false,
     liveTranslation: false,
     minVramMiB: 0
@@ -138,6 +149,9 @@ export const model = (id: string): ModelSpec => {
   if (!m) throw new Error(`unknown model ${id}`)
   return m
 }
+
+/** Models a session can do without. */
+export const isOptional = (m: ModelSpec): boolean => m.role === 'diar'
 
 export const tierModels = (t: TierId): ModelSpec[] =>
   Object.values(TIERS[t].models)

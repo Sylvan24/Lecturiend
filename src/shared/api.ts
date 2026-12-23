@@ -1,6 +1,6 @@
 import type {
   AudioDevice, CaptionMode, DownloadProgress, EngineEvent, ExportFormat, Glossary, GlossaryTerm,
-  HardwareInfo, ModelStatus, Segment, SessionInfo, Settings, TierId
+  HardwareInfo, ModelStatus, Person, Segment, SessionInfo, Settings, Speaker, TierId
 } from './types'
 
 export interface ImportResult {
@@ -46,11 +46,23 @@ export interface Api {
   pauseSession(): Promise<void>
   resumeSession(): Promise<void>
   stopSession(): Promise<void>
+  /** Stop now and complete the transcript later from the recording. */
+  deferSession(): Promise<void>
+  /** Transcribe the rest of an interrupted session. */
+  completeSession(id: string): Promise<boolean>
   sessions(query: string): Promise<SessionInfo[]>
   segments(id: string): Promise<Segment[]>
   renameSession(id: string, title: string): Promise<void>
   deleteSession(id: string): Promise<void>
   saveSegment(id: string, s: Segment): Promise<void>
+  speakers(id: string): Promise<Speaker[]>
+  saveSpeaker(id: string, s: Pick<Speaker, 'id' | 'name' | 'role'>): Promise<Speaker[]>
+  mergeSpeakers(id: string, from: number, into: number): Promise<Speaker[]>
+  /** Keep this voice so later sessions recognise it. */
+  enrolSpeaker(id: string, speaker: number): Promise<Person | null>
+  people(): Promise<Person[]>
+  savePerson(p: Pick<Person, 'id' | 'name' | 'role' | 'enabled'>): Promise<void>
+  deletePerson(id: string): Promise<void>
   exportSession(id: string, format: ExportFormat, mode: CaptionMode): Promise<string | null>
   glossaries(): Promise<Glossary[]>
   saveGlossary(g: Glossary): Promise<void>
@@ -65,8 +77,9 @@ export interface Api {
 
 export const API_METHODS = [
   'snapshot', 'setSettings', 'devices', 'hardware', 'chooseDataDir', 'modelStatus', 'downloadModels', 'cancelDownload',
-  'removeModel', 'startSession', 'pauseSession', 'resumeSession', 'stopSession', 'sessions', 'segments', 'renameSession',
-  'deleteSession', 'saveSegment', 'exportSession', 'glossaries', 'saveGlossary', 'deleteGlossary', 'importTerms',
+  'removeModel', 'startSession', 'pauseSession', 'resumeSession', 'stopSession', 'deferSession', 'completeSession', 'sessions', 'segments', 'renameSession',
+  'deleteSession', 'saveSegment', 'speakers', 'saveSpeaker', 'mergeSpeakers', 'enrolSpeaker', 'people', 'savePerson',
+  'deletePerson', 'exportSession', 'glossaries', 'saveGlossary', 'deleteGlossary', 'importTerms',
   'translateTerms', 'toggleOverlay', 'openLink', 'revealFile', 'checkUpdate'
 ] as const satisfies readonly (keyof Api)[]
 
@@ -75,6 +88,8 @@ export interface PushEvents {
   settings: Settings
   download: DownloadProgress
   session: string | null
+  speakers: { id: string; speakers: Speaker[] }
+  completion: { id: string; posMs: number; endMs: number } | null
   overlay: boolean
   look: Look
 }
