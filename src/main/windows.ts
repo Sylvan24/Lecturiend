@@ -23,6 +23,12 @@ function load(w: BrowserWindow, page: string): void {
     return { action: 'deny' }
   })
   w.webContents.on('will-navigate', (e) => e.preventDefault())
+  // The engine and the transcript live in other processes, so a crashed page can simply be loaded again.
+  let crashes = 0
+  w.webContents.on('render-process-gone', (_e, d) => {
+    if (d.reason === 'clean-exit' || w.isDestroyed() || ++crashes > 5) return
+    setTimeout(() => !w.isDestroyed() && w.webContents.reload(), 300)
+  })
   const dev = process.env.ELECTRON_RENDERER_URL
   if (dev && !app.isPackaged) void w.loadURL(`${dev}/${page}`)
   else void w.loadFile(join(import.meta.dirname, '../renderer', page))

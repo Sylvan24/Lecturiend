@@ -77,7 +77,7 @@ export function Panel({ children, className = '', ...rest }: HTMLAttributes<HTML
   }, [glass])
   return (
     <div {...rest} ref={ref} className={`panel ${glass ? 'glass ' : ''}${className}`}>
-      {glass && <span className="lens" aria-hidden style={{ backdropFilter: `blur(3px) ${map ? `url(#${id}) ` : ''}saturate(1.5)` }} />}
+      {glass && <span className="lens" aria-hidden style={{ backdropFilter: `blur(7px) ${map ? `url(#${id}) ` : ''}saturate(1.5)` }} />}
       {glass && map && (
         <svg className="defs" aria-hidden>
           <filter id={id} x="0" y="0" width={map.w} height={map.h} filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" colorInterpolationFilters="sRGB">
