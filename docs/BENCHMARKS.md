@@ -24,7 +24,13 @@ why automatic selection uses it only from 15 GB.
 
 ## Longer runs, balanced tier
 
-@LONG@
+| Length | Word error rate, live | after refinement | BLEU | chrF | Word to screen, median / 95th | Cut to final, median / 95th |
+| --- | --- | --- | --- | --- | --- | --- |
+| 15 min, 136 captions | 9.9 % | 6.0 % | 54.0 | 46.8 | 103 / 507 ms | 475 / 1726 ms |
+
+Nothing was left untranslated and no "cannot keep up" notice appeared. The engine process stayed near 0.5 GB of memory.
+The translation server grew from 2.0 to 3.2 GB, because it keeps old prompts in memory by default. That cache is now off:
+in an 85 s run afterwards it levelled off at 2.1 GB. A full lecture with the fix has not been measured.
 
 ## Models on their own
 

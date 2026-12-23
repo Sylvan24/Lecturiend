@@ -107,6 +107,8 @@ export class Translator {
       '--host', '127.0.0.1', '--port', String(port), '--api-key', this.key,
       '-c', '4096', '-np', '1', '-t', String(threads),
       '--no-ui',
+      // By default old prompts pile up in main memory, about 90 MB a minute and up to 8 GB.
+      '--cache-ram', '0',
       ...(device ? ['-dev', device, '-ngl', '99'] : ['-dev', 'none', '-ngl', '0'])
     ]
     const child = spawn(this.opt.helperPath, args, { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] })

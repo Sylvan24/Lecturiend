@@ -17,6 +17,8 @@
 
 ## 安装
 
+> 0.1.0 尚未发布安装包，目前请从源码构建。
+
 1. 从 [Releases](https://github.com/Sylvan24/Lecturiend/releases/latest) 下载 `Lecturiend-Setup-*.exe` 并运行，可以选择安装位置。
    安装包没有代码签名，Windows 可能提示“已保护你的电脑”，点“更多信息”再点“仍要运行”。
 2. 首次启动时选择语言，点击下载模型。国内网络可勾选镜像。
