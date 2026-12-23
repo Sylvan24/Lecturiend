@@ -18,7 +18,7 @@ import { bin } from './paths'
 import { resolveTier, SessionRunner } from './session'
 import { ensureDataDirs, getSettings, saveSettings } from './settings'
 import { Store } from './store'
-import { applyOverlay, applyTheme, createMain, mainWindow, overlayVisible, push, toggleOverlay } from './windows'
+import { applyOverlay, applyTheme, createMain, look, mainWindow, overlayVisible, push, toggleOverlay } from './windows'
 import { model } from '../shared/catalog'
 
 const run = promisify(execFile)
@@ -99,6 +99,7 @@ const api: Api = {
       version: app.getVersion(),
       sessionId: runner.sessionId,
       overlayVisible: overlayVisible(),
+      look: look(),
       tier: await resolveTier(settings)
     }
   },

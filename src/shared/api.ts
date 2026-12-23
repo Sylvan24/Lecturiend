@@ -14,8 +14,16 @@ export interface RuntimeSnapshot {
   version: string
   sessionId: string | null
   overlayVisible: boolean
+  look: Look
   /** Tier in use after resolving "auto". */
   tier: TierId
+}
+
+export interface Look {
+  /** Windows accent colour, #rrggbb. */
+  accent: string
+  /** The window has a Mica backdrop, so the page must leave its background open. */
+  mica: boolean
 }
 
 export interface UpdateResult {
@@ -68,4 +76,5 @@ export interface PushEvents {
   download: DownloadProgress
   session: string | null
   overlay: boolean
+  look: Look
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useT } from './store'
 
 export function Switch({ on, onChange, label, disabled }: { on: boolean; onChange(v: boolean): void; label: string; disabled?: boolean }) {
@@ -15,8 +15,16 @@ export function Segmented<V extends string>({ value, options, onChange, label }:
   onChange(v: V): void
   label: string
 }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [thumb, setThumb] = useState<{ x: number; w: number } | null>(null)
+  const names = options.map((o) => o.label).join()
+  useLayoutEffect(() => {
+    const b = ref.current?.querySelector<HTMLElement>('[aria-checked="true"]')
+    if (b) setThumb({ x: b.offsetLeft, w: b.offsetWidth })
+  }, [value, names])
   return (
-    <div className="segmented" role="radiogroup" aria-label={label}>
+    <div className="segmented" role="radiogroup" aria-label={label} ref={ref}>
+      {thumb && <i className="thumb" style={{ width: thumb.w, transform: `translateX(${thumb.x}px)` }} aria-hidden />}
       {options.map((o) => (
         <button key={o.value} role="radio" aria-checked={o.value === value} onClick={() => onChange(o.value)}>
           {o.label}

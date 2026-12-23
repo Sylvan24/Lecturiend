@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { API_METHODS } from '../shared/api'
 
-const CHANNELS = ['engine', 'settings', 'download', 'session', 'overlay']
+const CHANNELS = ['engine', 'settings', 'download', 'session', 'overlay', 'look']
 
 contextBridge.exposeInMainWorld('api', {
   ...Object.fromEntries(API_METHODS.map((m) => [m, (...a: unknown[]) => ipcRenderer.invoke(m, ...a)])),

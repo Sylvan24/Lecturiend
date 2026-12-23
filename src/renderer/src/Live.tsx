@@ -3,7 +3,9 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { LANGUAGES } from '../../shared/languages'
 import type { AudioDevice, CaptionMode, Segment } from '../../shared/types'
 import { errorText } from './i18n'
-import { api, clock, level, notify, setSettings, useStore, useT } from './store'
+import { api, clock, notify, setSettings, useStore, useT } from './store'
+import { Panel } from './glass'
+import { Ink, useVoice, VoiceLight } from './motion'
 import { Segmented } from './ui'
 
 const Caption = memo(function Caption({ s, mode }: { s: Segment; mode: CaptionMode }) {
@@ -27,11 +29,11 @@ function LiveLine({ mode }: { mode: CaptionMode }) {
     <article className="caption live" aria-live="off">
       <time>{clock(live.t0)}</time>
       <div>
-        {(mode !== 'target' || !translated) && <p className="src">{live.src}</p>}
+        {(mode !== 'target' || !translated) && <p className="src"><Ink text={live.src} /></p>}
         {mode !== 'source' && (
           <p className="tgt">
-            {live.tgtStable}
-            <span className="tentative">{live.tgtTentative}</span>
+            <Ink text={live.tgtStable} />
+            <span className="tentative"><Ink text={live.tgtTentative} /></span>
           </p>
         )}
       </div>
@@ -41,23 +43,17 @@ function LiveLine({ mode }: { mode: CaptionMode }) {
 
 function Meter() {
   const ref = useRef<HTMLSpanElement>(null)
-  useEffect(() => {
-    let raf = 0
-    let shown = 0
-    const draw = (): void => {
-      // Speech sits between about -50 and -15 dBFS.
-      const db = 20 * Math.log10(level.rms + 1e-6)
-      const goal = Math.min(1, Math.max(0, (db + 55) / 40))
-      shown += (goal - shown) * (goal > shown ? 0.5 : 0.12)
-      if (ref.current) ref.current.style.transform = `scaleX(${shown.toFixed(3)})`
-      raf = requestAnimationFrame(draw)
+  // Five bars; the middle one follows the voice most closely.
+  useVoice(true, (v, now) => {
+    const bars = ref.current?.children ?? []
+    for (let i = 0; i < bars.length; i++) {
+      const wave = 0.72 + 0.28 * Math.sin(now / 95 + i * 1.7)
+      ;(bars[i] as HTMLElement).style.transform = `scaleY(${(0.16 + 0.84 * v * wave * [0.5, 0.8, 1, 0.75, 0.45][i]).toFixed(3)})`
     }
-    draw()
-    return () => cancelAnimationFrame(raf)
-  }, [])
+  })
   return (
-    <span className="meter" aria-hidden>
-      <span ref={ref} />
+    <span className="meter" aria-hidden ref={ref}>
+      <i /><i /><i /><i /><i />
     </span>
   )
 }
@@ -128,9 +124,31 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
   const active = engine === 'running' || engine === 'paused'
   const busy = engine === 'loading' || engine === 'stopping'
 
+  // Glide to the newest line instead of jumping whenever a caption grows.
+  const gliding = useRef(0)
+  const lastTop = useRef(0)
   useLayoutEffect(() => {
-    if (follow && box.current) box.current.scrollTop = box.current.scrollHeight
+    const b = box.current
+    if (!follow || !b || gliding.current) return
+    const step = (): void => {
+      const left = b.scrollHeight - b.clientHeight - b.scrollTop
+      if (left < 1 || document.hidden) {
+        b.scrollTop = b.scrollHeight
+        gliding.current = 0
+        return
+      }
+      b.scrollTop += Math.max(1, left > 1200 ? left : left * 0.16)
+      gliding.current = requestAnimationFrame(step)
+    }
+    gliding.current = requestAnimationFrame(step)
   }, [segments, live, follow, s.fontSize, s.captionMode])
+  useEffect(() => {
+    if (!follow) {
+      cancelAnimationFrame(gliding.current)
+      gliding.current = 0
+    }
+  }, [follow])
+  useEffect(() => () => cancelAnimationFrame(gliding.current), [])
 
   const start = (): void => {
     setFollow(true)
@@ -140,7 +158,8 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
 
   return (
     <section className="live">
-      <header className="toolbar">
+      <VoiceLight />
+      <Panel className="toolbar" role="toolbar">
         <LanguagePair disabled={active || busy} />
         <Segmented
           label={t('live')}
@@ -152,7 +171,7 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
           <button aria-label="A-" disabled={s.fontSize <= 14} onClick={() => void setSettings({ fontSize: s.fontSize - 2 })}><small>A</small></button>
           <button aria-label="A+" disabled={s.fontSize >= 44} onClick={() => void setSettings({ fontSize: s.fontSize + 2 })}>A</button>
         </div>
-      </header>
+      </Panel>
 
       <div
         className="board"
@@ -160,7 +179,10 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
         style={{ '--cap': `${s.fontSize}px` } as React.CSSProperties}
         onScroll={(e) => {
           const b = e.currentTarget
-          setFollow(b.scrollHeight - b.scrollTop - b.clientHeight < 60)
+          const near = b.scrollHeight - b.scrollTop - b.clientHeight < 60
+          if (near) setFollow(true)
+          else if (b.scrollTop < lastTop.current - 2) setFollow(false)
+          lastTop.current = b.scrollTop
         }}
       >
         {segments.length === 0 && !live ? (
@@ -192,7 +214,7 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
         </div>
       )}
 
-      <footer className="desk">
+      <Panel className="desk">
         <SourcePicker />
         <div className="transport">
           {active || engine === 'stopping' ? (
@@ -222,7 +244,7 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
             <PictureInPicture2 size={16} /> {t(overlay ? 'overlayHide' : 'overlayShow')}
           </button>
         </div>
-      </footer>
+      </Panel>
     </section>
   )
 }

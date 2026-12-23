@@ -1,0 +1,40 @@
+appId: io.github.sylvan24.lecturiend
+productName: Lecturiend
+copyright: Copyright © 2026 Sylvan24
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/main/**
+  - out/preload/**
+  - out/renderer/**
+  - package.json
+  - '!**/*.{map,md,d.ts,d.mts}'
+  # Only the Node build of PDF.js and its character maps are used.
+  - '!node_modules/pdfjs-dist/{build,web,types,wasm,image_decoders,iccs,standard_fonts}/**'
+  - '!node_modules/pdfjs-dist/legacy/{web,image_decoders}/**'
+  - '!node_modules/pdfjs-dist/legacy/build/*.min.mjs'
+  - '!node_modules/@napi-rs/**'
+asarUnpack:
+  - node_modules/@transcribe-cpp/**
+  - node_modules/@koromix/**
+  - node_modules/koffi/**
+extraResources:
+  - { from: resources/bin, to: bin }
+  - { from: resources/llama, to: llama }
+  - { from: resources/vcruntime, to: llama }
+  - { from: resources/licenses, to: licenses }
+# App-local Visual C++ runtime, so nothing has to be installed system-wide.
+extraFiles:
+  - { from: resources/vcruntime, to: . }
+electronLanguages: [en-US, zh-CN]
+win:
+  target: [{ target: nsis, arch: [x64] }]
+  icon: build/icon.png
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  artifactName: Lecturiend-Setup-${version}.${ext}
+  installerLanguages: [zh_CN, en_US]
+  deleteAppDataOnUninstall: false

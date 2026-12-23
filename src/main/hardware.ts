@@ -21,6 +21,7 @@ export function detectHardware(): Promise<HardwareInfo> {
       .sort((a, b) => Number(a.integrated) - Number(b.integrated) || b.memoryTotal - a.memoryTotal)
     const best = gpus.find((g) => !g.integrated)
     return {
+      native: devices.length > 0,
       cpu: os.cpus()[0]?.model.trim() ?? 'CPU',
       cores: os.cpus().length,
       ramTotal: os.totalmem(),

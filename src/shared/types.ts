@@ -24,6 +24,8 @@ export interface OverlaySettings {
 export interface Settings {
   uiLang: UiLang
   theme: Theme
+  /** Refracting glass panels. */
+  glass: boolean
   /** Folder that holds models, recordings and the transcript database. */
   dataDir: string
   audioKind: AudioKind
@@ -50,6 +52,8 @@ export interface GpuInfo {
 }
 
 export interface HardwareInfo {
+  /** The native speech library could be loaded. */
+  native: boolean
   cpu: string
   cores: number
   ramTotal: number

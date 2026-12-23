@@ -1,6 +1,7 @@
-import { app, BrowserWindow, nativeTheme, screen, shell } from 'electron'
+import { app, BrowserWindow, nativeTheme, screen, shell, systemPreferences } from 'electron'
+import os from 'node:os'
 import { join } from 'node:path'
-import type { PushEvents } from '../shared/api'
+import type { Look, PushEvents } from '../shared/api'
 import type { Settings } from '../shared/types'
 import { getSettings, saveSettings } from './settings'
 
@@ -28,15 +29,21 @@ function load(w: BrowserWindow, page: string): void {
 }
 
 const dark = (): boolean => nativeTheme.shouldUseDarkColors
+/** Mica needs Windows 11 22H2. Older systems get a solid window. */
+const mica = Number(os.release().split('.')[2]) >= 22621
+const solid = (): string => (dark() ? '#202020' : '#f3f3f3')
+export const look = (): Look => ({ accent: `#${systemPreferences.getAccentColor().slice(0, 6)}`, mica })
+
 const barColors = (): { color: string; symbolColor: string; height: number } => ({
-  color: dark() ? '#1b2926' : '#e9efed',
-  symbolColor: dark() ? '#c9d6d1' : '#33463f',
+  color: '#00000000',
+  symbolColor: dark() ? '#ffffff' : '#1b1b1b',
   height: 40
 })
 
 export function applyTheme(s: Settings): void {
   nativeTheme.themeSource = s.theme
   main?.setTitleBarOverlay(barColors())
+  if (!mica) main?.setBackgroundColor(solid())
 }
 
 export function createMain(): BrowserWindow {
@@ -48,12 +55,13 @@ export function createMain(): BrowserWindow {
     minHeight: 520,
     show: false,
     title: 'Lecturiend',
-    backgroundColor: dark() ? '#1b2926' : '#e9efed',
+    ...(mica ? { backgroundMaterial: 'mica' as const, backgroundColor: '#00000000' } : { backgroundColor: solid() }),
     titleBarStyle: 'hidden',
     titleBarOverlay: barColors(),
     webPreferences: prefs
   })
   nativeTheme.on('updated', () => main && !main.isDestroyed() && main.setTitleBarOverlay(barColors()))
+  systemPreferences.on('accent-color-changed', () => push('look', look()))
   main.once('ready-to-show', () => main?.show())
   main.on('closed', () => {
     main = null

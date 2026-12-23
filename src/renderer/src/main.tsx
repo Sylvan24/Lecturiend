@@ -3,6 +3,7 @@ import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { GlossaryView } from './Glossary'
 import { HistoryView } from './History'
+import { morph } from './motion'
 import { LanguagePair, LiveView } from './Live'
 import { DataFolder, DownloadPanel, SettingsView, useModels } from './Settings'
 import { initStore, setSettings, useStore, useT } from './store'
@@ -42,7 +43,7 @@ function App() {
         <div className="shell">
           <nav>
             {items.map(([id, Icon]) => (
-              <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>
+              <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => tab !== id && morph('tab', () => setTab(id))}>
                 <Icon size={20} strokeWidth={1.75} />
                 <span>{t(id)}</span>
                 {id === 'live' && running && <i className="dot" aria-hidden />}

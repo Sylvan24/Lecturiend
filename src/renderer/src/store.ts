@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { Api, PushEvents } from '../../shared/api'
+import type { Api, Look, PushEvents } from '../../shared/api'
 import type { DownloadProgress, EngineState, EngineStats, ErrorCode, LiveCaption, Segment, Settings, TierId } from '../../shared/types'
 import { translator, type T } from './i18n'
 
@@ -44,6 +44,11 @@ export function useStore<R>(pick: (s: UiState) => R): R {
   )
 }
 
+function applyLook(l: Look): void {
+  document.documentElement.style.setProperty('--system-accent', l.accent)
+  document.documentElement.classList.toggle('mica', l.mica)
+}
+
 export const useT = (): T => translator(useStore((s) => s.settings.uiLang))
 export const getState = (): UiState => state!
 
@@ -69,6 +74,8 @@ export async function initStore(): Promise<void> {
     engine: snap.sessionId ? 'running' : 'idle', segments: snap.sessionId ? await api.segments(snap.sessionId) : [],
     live: null, elapsedMs: 0, speech: false, stats: null, notice: null, download: null
   }
+  applyLook(snap.look)
+  api.on('look', applyLook)
   api.on('settings', (settings) => {
     patch({ settings })
     void api.snapshot().then((s) => patch({ tier: s.tier }))

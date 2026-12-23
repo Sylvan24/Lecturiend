@@ -2,6 +2,7 @@ import { FileUp, Languages, Plus, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Glossary } from '../../shared/types'
 import { api, useT } from './store'
+import { morph } from './motion'
 import { Confirm, Switch } from './ui'
 
 const blank = (name = ''): Glossary => ({ id: '', name, enabled: true, builtin: false, terms: [{ src: '', tgt: '' }] })
@@ -26,14 +27,14 @@ export function GlossaryView() {
     setEdit({ g: { ...blank(r.name), terms: r.terms }, note: r.kind === 'material' ? t('reviewMaterial', { n: r.terms.length }) : undefined })
   }
 
-  if (edit) return <Editor initial={edit.g} note={edit.note} close={() => { setEdit(null); load() }} />
+  if (edit) return <Editor initial={edit.g} note={edit.note} close={() => { morph('back', () => setEdit(null)); load() }} />
   const own = all.filter((g) => !g.builtin)
   const active = all.filter((g) => g.enabled).reduce((a, g) => a + g.terms.length, 0)
   const list = (items: Glossary[]) => (
     <ul className="glossaries">
       {items.map((g) => (
         <li key={g.id}>
-          <button className="name" disabled={g.builtin} onClick={() => setEdit({ g })}>
+          <button className="name" disabled={g.builtin} onClick={() => morph('forward', () => setEdit({ g }))}>
             <strong>{g.name}</strong>
             <span className="num">{t('terms', { n: g.terms.length })}</span>
           </button>
@@ -48,7 +49,7 @@ export function GlossaryView() {
       <p className="hint wide">{t('importHint')}</p>
       <div className="actions">
         <button className="btn primary" onClick={() => void importFile()}><FileUp size={16} /> {t('importFile')}</button>
-        <button className="btn" onClick={() => setEdit({ g: blank() })}><Plus size={16} /> {t('newGlossary')}</button>
+        <button className="btn" onClick={() => morph('forward', () => setEdit({ g: blank() }))}><Plus size={16} /> {t('newGlossary')}</button>
       </div>
       {message && <p className="warn" role="status">{message}</p>}
       <h2>{t('own')}</h2>

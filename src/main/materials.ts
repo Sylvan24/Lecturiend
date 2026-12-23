@@ -1,3 +1,5 @@
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { strFromU8, unzipSync } from 'fflate'
@@ -9,7 +11,9 @@ export async function readMaterial(path: string): Promise<string> {
   switch (extname(path).toLowerCase()) {
     case '.pdf': {
       const pdf = await import('pdfjs-dist/legacy/build/pdf.mjs')
-      const doc = await pdf.getDocument({ data: new Uint8Array(data), useSystemFonts: true, verbosity: 0 }).promise
+      // Many Chinese PDFs name a standard character map instead of embedding one.
+      const cMapUrl = join(dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json')), 'cmaps') + '/'
+      const doc = await pdf.getDocument({ data: new Uint8Array(data), cMapUrl, cMapPacked: true, useSystemFonts: true, verbosity: 0 }).promise
       const pages: string[] = []
       for (let i = 1; i <= Math.min(doc.numPages, 600); i++) {
         const c = await (await doc.getPage(i)).getTextContent()

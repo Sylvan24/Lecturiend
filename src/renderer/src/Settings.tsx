@@ -139,6 +139,7 @@ export function SettingsView() {
       <h2>{t('appearance')}</h2>
       <Row label={t('uiLang')}><Segmented label={t('uiLang')} value={s.uiLang} onChange={(uiLang) => void setSettings({ uiLang })} options={[{ value: 'zh', label: '中文' }, { value: 'en', label: 'English' }]} /></Row>
       <Row label={t('theme')}><Segmented label={t('theme')} value={s.theme} onChange={(theme) => void setSettings({ theme })} options={[{ value: 'system', label: t('system') }, { value: 'light', label: t('light') }, { value: 'dark', label: t('dark') }]} /></Row>
+      <Row label={t('glass')} hint={t('glassHint')}><Switch label={t('glass')} on={s.glass} onChange={(glass) => void setSettings({ glass })} /></Row>
 
       <h2>{t('about')}</h2>
       <Row

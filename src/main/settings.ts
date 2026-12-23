@@ -35,6 +35,7 @@ export function suggestDataDir(): string {
 export const defaults = (): Settings => ({
   uiLang: app.getLocale().startsWith('zh') ? 'zh' : 'en',
   theme: 'system',
+  glass: true,
   dataDir: suggestDataDir(),
   audioKind: 'loopback',
   micId: '',

@@ -33,7 +33,9 @@ execFileSync(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe'
 rmSync(out, { recursive: true, force: true })
 mkdirSync(out, { recursive: true })
 for (const f of readdirSync(tmp)) {
-  const unused = f.endsWith('.exe') ? f !== 'llama-server.exe' : f.startsWith('ggml-rpc')
+  const unused = f.endsWith('.exe')
+    ? f !== 'llama-server.exe'
+    : f.startsWith('ggml-rpc') || (/^llama-.*-impl\.dll$/.test(f) && f !== 'llama-server-impl.dll')
   if (!unused) copyFileSync(join(tmp, f), join(out, f))
 }
 rmSync(tmp, { recursive: true, force: true })

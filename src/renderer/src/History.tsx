@@ -2,6 +2,7 @@ import { ArrowLeft, Download, Pause, Play, Search, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { CaptionMode, ExportFormat, Segment, SessionInfo } from '../../shared/types'
 import { api, clock, useStore, useT } from './store'
+import { morph } from './motion'
 import { Confirm, Segmented } from './ui'
 
 function mark(text: string, q: string): ReactNode {
@@ -20,7 +21,7 @@ function mark(text: string, q: string): ReactNode {
 export function HistoryView() {
   const [open, setOpen] = useState<SessionInfo | null>(null)
   const [query, setQuery] = useState('')
-  return open ? <Transcript info={open} query={query} back={() => setOpen(null)} /> : <SessionList query={query} setQuery={setQuery} open={setOpen} />
+  return open ? <Transcript info={open} query={query} back={() => morph('back', () => setOpen(null))} /> : <SessionList query={query} setQuery={setQuery} open={(s) => morph('forward', () => setOpen(s))} />
 }
 
 function SessionList({ query, setQuery, open }: { query: string; setQuery(q: string): void; open(s: SessionInfo): void }) {
