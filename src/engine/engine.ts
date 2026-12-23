@@ -28,8 +28,21 @@ const TOKEN_DELAY_MAX_MS = 850
 /** Look for a sentence end inside unfinished speech from this length on, and how often. */
 const PROBE_FROM_MS = 4500
 const PROBE_EVERY_MS = 2000
+const PROBE_EVERY_ECO_MS = 4000
 /** Further behind than this, optional work is dropped until recognition has caught up. */
 const SHED_MS = 8000
+/**
+ * Live translation rests this many times as long as it worked. On a processor it
+ * competes with recognition, so it gets at most half of the time.
+ */
+const REST_GPU = 0
+const REST_CPU = 1
+const REST_ECO = 2
+/** On a processor, live translation waits while recognition is behind by more than this. */
+const CPU_LIVE_LAG_MS = 1000
+/** Context for translation grows to this many characters, then only the end is kept. */
+const CONTEXT_MAX = 700
+const CONTEXT_KEEP = 200
 /** With more finished sentences waiting than this, the newest is translated first. */
 const TRANSLATE_NEWEST_FROM = 4
 const IDLE_POLL_MS = 20
@@ -100,6 +113,9 @@ export class Engine {
   private translating = false
   private liveAbort: AbortController | null = null
   private live = { id: 0, src: '', translated: '', hypothesis: '', stable: '' }
+  private liveAgain = 0
+  private onGpu = false
+  private contextFrom = 1
   private sources = new Map<number, string>()
   private unlabelled: Segment[] = []
   private labelled: Segment[] = []
@@ -133,6 +149,7 @@ export class Engine {
     try {
       await initialize()
       const gpu = await findGpu(cfg.gpuUuid)
+      this.onGpu = gpu !== null
       const threads = Math.max(2, Math.min(8, Math.floor(os.availableParallelism() / 3)))
       await this.loadModels(cfg, gpu, threads)
       this.setTerms(cfg.terms)
@@ -176,7 +193,7 @@ export class Engine {
     if (cfg.models.refine) {
       jobs.push(coded('model-load', Refiner.load(cfg.models.refine, gpu, cfg.srcLang)).then((r) => (this.refiner = r)))
     }
-    if (this.mt) jobs.push(coded('translator-start', this.mt.start()))
+    if (this.mt && !cfg.translateLater) jobs.push(coded('translator-start', this.mt.start()))
     const results = await Promise.allSettled(jobs)
     const bad = results.find((r) => r.status === 'rejected')
     if (bad) throw (bad as PromiseRejectedResult).reason
@@ -187,6 +204,10 @@ export class Engine {
     const vocab = [...new Set(terms.map((t) => t.src.trim()).filter((s) => s.length > 2))].slice(0, MAX_VOCABULARY)
     if (this.asr) this.asr.vocabulary = vocab
     if (this.refiner) this.refiner.vocabulary = vocab
+  }
+
+  setEco(eco: boolean): void {
+    if (this.cfg) this.cfg.eco = eco
   }
 
   /** Complete the open sentence as soon as everything recorded so far has been read. */
@@ -232,6 +253,7 @@ export class Engine {
     }
     if (this.stopped) return
     await this.closeSentence()
+    if (this.cfg.translateLater) await this.startTranslating()
     await new Promise<void>((r) => {
       this.idle.push(r)
       this.checkIdle()
@@ -246,6 +268,17 @@ export class Engine {
     for (let c = this.segmenter.flush(); c; c = this.segmenter.flush()) this.finishSentence(c)
     this.clearLive()
     if (this.tracking) await new Promise<void>((r) => (this.speakersFlushed = r))
+  }
+
+  /** Recognition is over and its memory free again: now translate everything. */
+  private async startTranslating(): Promise<void> {
+    while (this.refining && !this.stopped) await sleep(20)
+    this.asr.dispose()
+    this.refiner?.dispose()
+    this.refiner = null
+    this.cfg.translateLater = false
+    await this.mt?.start()
+    void this.translateLoop()
   }
 
   /** Speaker tracking works on what recognition has already read. */
@@ -399,7 +432,7 @@ export class Engine {
       (this.finishing || this.lagMs < SHED_MS) &&
       p.length > 0 &&
       p[p.length - 1].t1 - p[0].t0 >= PROBE_FROM_MS &&
-      this.nowMs - this.lastProbe >= PROBE_EVERY_MS
+      this.nowMs - this.lastProbe >= (this.cfg.eco ? PROBE_EVERY_ECO_MS : PROBE_EVERY_MS)
     )
   }
 
@@ -505,27 +538,35 @@ export class Engine {
   }
 
   private async translateLoop(): Promise<void> {
-    if (this.translating) return
+    if (this.translating || this.cfg.translateLater) return
     this.translating = true
     for (;;) {
       const newest = !this.finishing && this.toTranslate.length > TRANSLATE_NEWEST_FROM
       const job = newest ? this.toTranslate.pop() : this.toTranslate.shift()
       if (job) await this.translateFinal(job)
-      else if (!(await this.translateLive())) break
+      // A sentence may have arrived during the await, when nobody else was allowed to start this loop.
+      else if (!(await this.translateLive()) && !this.toTranslate.length) break
     }
     this.translating = false
     this.checkIdle()
   }
 
-  /** The sentences before a caption, for context. */
+  /**
+   * The sentences before a caption, for context. The window grows at its end and
+   * is only cut now and then: as long as its start stays the same, the translator
+   * does not have to read it again.
+   */
   private background(id: number): string {
-    let s = ''
-    for (let k = id - 1; k >= id - 4; k--) {
-      const r = stripFillers(this.sources.get(k) ?? '')
-      if (s.length + r.length > 420) break
-      if (r) s = r + ' ' + s
+    const from = (first: number): string => {
+      const parts: string[] = []
+      for (let k = first; k < id; k++) parts.push(stripFillers(this.sources.get(k) ?? ''))
+      return parts.filter(Boolean).join(' ')
     }
-    return s.trim()
+    if (id <= this.contextFrom || id - this.contextFrom > 60) this.contextFrom = Math.max(1, id - 4)
+    if (from(this.contextFrom).length > CONTEXT_MAX) {
+      while (this.contextFrom < id - 1 && from(this.contextFrom).length > CONTEXT_KEEP) this.contextFrom++
+    }
+    return from(this.contextFrom)
   }
 
   private async translateFinal(job: Pending): Promise<void> {
@@ -588,11 +629,13 @@ export class Engine {
    */
   private async translateLive(): Promise<boolean> {
     const live = this.live
-    if (!this.mt || !this.cfg.liveTranslation || this.finishing || this.lagMs > SHED_MS) return false
+    if (!this.mt || !this.cfg.liveTranslation || this.finishing) return false
+    if (this.lagMs > (this.onGpu ? SHED_MS : CPU_LIVE_LAG_MS) || performance.now() < this.liveAgain) return false
     const text = stripFillers(dropOpenWord(live.src))
     const grown = units(text).length - units(live.translated).length
     if (units(text).length < 3 || grown < 2) return false
     const ac = (this.liveAbort = new AbortController())
+    const began = performance.now()
     try {
       const out = await this.mt.translate({
         text,
@@ -613,6 +656,8 @@ export class Engine {
       // Aborted by a finished sentence, or the translator is restarting.
       return this.toTranslate.length > 0
     } finally {
+      const rest = Math.max(this.onGpu ? REST_GPU : REST_CPU, this.cfg.eco ? REST_ECO : 0)
+      this.liveAgain = performance.now() + (performance.now() - began) * rest
       this.liveAbort = null
     }
   }

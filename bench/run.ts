@@ -24,6 +24,9 @@ const { values: a } = parseArgs({
     tgt: { type: 'string', default: 'zh' },
     terms: { type: 'string', default: '' },
     norefine: { type: 'boolean', default: false },
+    nolive: { type: 'boolean', default: false },
+    later: { type: 'boolean', default: false },
+    eco: { type: 'boolean', default: false },
     nospeakers: { type: 'boolean', default: false }
   }
 })
@@ -65,7 +68,9 @@ await engine.start({
   srcLang: a.src!,
   tgtLang: a.tgt!,
   terms: a.terms ? a.terms.split('|').map((x) => ({ src: x.split('=')[0], tgt: x.split('=')[1] ?? '' })) : [],
-  liveTranslation: tier.liveTranslation,
+  liveTranslation: tier.liveTranslation && !a.nolive,
+  translateLater: a.later!,
+  eco: a.eco!,
   wavPath,
   startOffsetMs: 0,
   firstSegmentId: 1,

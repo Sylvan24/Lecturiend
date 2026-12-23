@@ -3,6 +3,13 @@ import { getAvailableBackendsAsync } from 'transcribe-cpp'
 import { recommendTier } from '../shared/catalog'
 import type { HardwareInfo } from '../shared/types'
 
+/** Free memory of the best graphics card right now, in MiB; 0 if unknown. */
+export async function freeVramMiB(): Promise<number> {
+  const uuid = (await detectHardware()).gpus.find((g) => !g.integrated)?.uuid
+  const now = await getAvailableBackendsAsync().catch(() => [])
+  return (now.find((d) => d.deviceUuid === uuid && uuid)?.memoryFree ?? 0) / 1048576
+}
+
 let cached: Promise<HardwareInfo> | null = null
 
 /** Enumerate GPUs through the same library that runs the models, so what we show is what we use. */

@@ -57,7 +57,8 @@ export const defaults = (): Settings => ({
     bounds: null
   },
   useMirror: app.getLocale() === 'zh-CN',
-  onboarded: false
+  onboarded: false,
+  slowUntil: {}
 })
 
 let current: Settings | null = null

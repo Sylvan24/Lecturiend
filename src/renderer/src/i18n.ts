@@ -98,7 +98,10 @@ const errorsZh: Record<ErrorCode, string> = {
   'speakers-failed': '说话人区分已停止，字幕不受影响。',
   'recording-only': '识别引擎无法运行，但录音仍在继续。结束后可在“历史记录”里补全字幕。',
   'recorder-restart': '录音程序刚刚重启，可能缺失不到一秒的声音。',
-  'cpu-fallback': '显卡无法正常工作，已改用处理器继续。字幕会慢一些。'
+  'cpu-fallback': '显卡无法正常工作，已改用处理器继续。字幕会慢一些。',
+  'low-vram': '显卡内存被其他程序占用，本次使用较轻的模型。',
+  'low-memory': '电脑空闲内存不足。现在只显示原文，译文会在停止后补上。',
+  'was-slow': '上次这台电脑跟不上讲话，本次使用较轻的模型。可在“设置”中更改。'
 }
 const errorsEn: Record<ErrorCode, string> = {
   'device-lost': 'The audio device was disconnected. Reconnecting.',
@@ -114,7 +117,10 @@ const errorsEn: Record<ErrorCode, string> = {
   'speakers-failed': 'Speakers are no longer told apart. Captions are not affected.',
   'recording-only': 'Recognition cannot run, but recording continues. Complete the transcript from History afterwards.',
   'recorder-restart': 'The recorder was restarted. Less than a second of sound may be missing.',
-  'cpu-fallback': 'The graphics card is not working properly, so the processor has taken over. Captions will be slower.'
+  'cpu-fallback': 'The graphics card is not working properly, so the processor has taken over. Captions will be slower.',
+  'low-vram': 'Other programs hold most of the graphics memory, so this session uses lighter models.',
+  'low-memory': 'This computer is short of free memory. You see the original text now; the translation follows after you stop.',
+  'was-slow': 'This computer could not keep up last time, so this session uses lighter models. You can change this in Settings.'
 }
 
 export type T = (k: Key, vars?: Record<string, string | number>) => string

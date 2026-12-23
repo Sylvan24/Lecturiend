@@ -43,6 +43,8 @@ export interface Settings {
   overlay: OverlaySettings
   useMirror: boolean
   onboarded: boolean
+  /** Tiers that could not keep up, with the time until which they are avoided. */
+  slowUntil: Partial<Record<TierId, number>>
 }
 
 export interface GpuInfo {
@@ -168,6 +170,9 @@ export type ErrorCode =
   | 'recording-only'
   | 'recorder-restart'
   | 'cpu-fallback'
+  | 'low-vram'
+  | 'low-memory'
+  | 'was-slow'
 
 export interface EngineStart {
   helperPath: string
@@ -179,6 +184,10 @@ export interface EngineStart {
   terms: GlossaryTerm[]
   /** Live translation while the sentence is still being spoken. */
   liveTranslation: boolean
+  /** Too little memory for everything at once: translate when recognition is done. */
+  translateLater: boolean
+  /** Running on battery: do optional work less often. */
+  eco: boolean
   /** The recording to follow. */
   wavPath: string
   startOffsetMs: number
@@ -195,6 +204,7 @@ export type EngineCommand =
   /** The recording is complete: process the rest, then exit. */
   | { type: 'finish' }
   | { type: 'set-terms'; terms: GlossaryTerm[] }
+  | { type: 'set-eco'; eco: boolean }
 
 export interface SessionInfo {
   id: string

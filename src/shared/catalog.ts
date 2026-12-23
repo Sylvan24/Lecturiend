@@ -122,6 +122,8 @@ export interface Tier {
   liveTranslation: boolean
   /** Dedicated video memory needed, in MiB, including working buffers. */
   minVramMiB: number
+  /** The same without the second recognition pass. */
+  leanVramMiB: number
 }
 
 export const TIERS: Record<TierId, Tier> = {
@@ -130,28 +132,32 @@ export const TIERS: Record<TierId, Tier> = {
     models: { vad: 'vad', stream: 'stream', refine: 'refine-l', mt: 'mt-l', diar: 'diar', voice: 'voice' },
     gpu: true,
     liveTranslation: true,
-    minVramMiB: 11000
+    minVramMiB: 11000,
+    leanVramMiB: 8300
   },
   balanced: {
     id: 'balanced',
     models: { vad: 'vad', stream: 'stream', refine: 'refine-l', mt: 'mt-m', diar: 'diar', voice: 'voice' },
     gpu: true,
     liveTranslation: true,
-    minVramMiB: 7500
+    minVramMiB: 7500,
+    leanVramMiB: 5000
   },
   light: {
     id: 'light',
     models: { vad: 'vad', stream: 'stream', refine: 'refine-s', mt: 'mt-s', diar: 'diar', voice: 'voice' },
     gpu: true,
     liveTranslation: true,
-    minVramMiB: 3900
+    minVramMiB: 3900,
+    leanVramMiB: 3000
   },
   cpu: {
     id: 'cpu',
     models: { vad: 'vad', stream: 'stream', refine: null, mt: 'mt-s', diar: 'diar', voice: 'voice' },
     gpu: false,
-    liveTranslation: false,
-    minVramMiB: 0
+    liveTranslation: true,
+    minVramMiB: 0,
+    leanVramMiB: 0
   }
 }
 

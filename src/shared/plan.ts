@@ -1,0 +1,61 @@
+import { recommendTier, TIERS } from './catalog'
+import type { TierId } from './types'
+
+/** What a computer can offer at the moment a session starts. */
+export interface Conditions {
+  /** Tier picked by the user, or null for automatic. */
+  chosen: TierId | null
+  vramTotalMiB: number
+  /** Free right now; other programs may hold a lot. 0 = unknown. */
+  vramFreeMiB: number
+  ramFreeMiB: number
+  /** Tiers whose models are on disk. */
+  installed: TierId[]
+  /** Tiers that recently could not keep up on this computer. */
+  slow: TierId[]
+}
+
+export interface Plan {
+  tier: TierId
+  /** Second recognition pass. */
+  refine: boolean
+  /** Translate after the lecture, so both big models are never in memory together. */
+  translateLater: boolean
+  /** Why this is less than the computer's usual level. */
+  reason: 'low-vram' | 'low-memory' | 'was-slow' | null
+}
+
+/** Measured on the processor tier: 1.8 GB for recognition and 1.6 GB for translation, plus room for the system. */
+export const CPU_RAM_MIB = 4200
+
+const ORDER: TierId[] = ['quality', 'balanced', 'light', 'cpu']
+
+/**
+ * Decide how to run a session. The size of the graphics card says little about
+ * what is left of it while a game is open, and nothing about its speed, so free
+ * memory and experience from earlier sessions count as well.
+ */
+export function planSession(c: Conditions): Plan {
+  const usual = c.chosen ?? recommendTier(c.vramTotalMiB)
+  const plan = (tier: TierId, refine: boolean, reason: Plan['reason']): Plan => {
+    const later = !TIERS[tier].gpu && c.ramFreeMiB > 0 && c.ramFreeMiB < CPU_RAM_MIB
+    return { tier, refine, translateLater: later, reason: later ? 'low-memory' : reason }
+  }
+  // A choice made by hand is respected.
+  if (c.chosen || !TIERS[usual].gpu) return plan(usual, true, null)
+
+  const fits = (mib: number): boolean => c.vramFreeMiB === 0 || c.vramFreeMiB >= mib
+  let reason: Plan['reason'] = null
+  for (const tier of ORDER.slice(ORDER.indexOf(usual))) {
+    if (tier !== usual && !c.installed.includes(tier)) continue
+    const { gpu, minVramMiB, leanVramMiB } = TIERS[tier]
+    if (!gpu) return plan(tier, true, reason)
+    const slow = c.slow.includes(tier)
+    if (!slow && fits(minVramMiB)) return plan(tier, true, reason)
+    reason ??= slow ? 'was-slow' : 'low-vram'
+    // Without the second pass a tier needs far less memory and computing time.
+    if (fits(leanVramMiB)) return plan(tier, false, reason)
+  }
+  // Nothing smaller is installed. A crowded card is still faster than failing.
+  return plan(usual, false, reason)
+}

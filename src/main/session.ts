@@ -1,13 +1,15 @@
-import { app, powerSaveBlocker, utilityProcess, type UtilityProcess } from 'electron'
+import { app, powerMonitor, powerSaveBlocker, utilityProcess, type UtilityProcess } from 'electron'
+import os from 'node:os'
 import { join } from 'node:path'
 import { model, TIERS } from '../shared/catalog'
+import { planSession, type Plan } from '../shared/plan'
 import type { AudioConfig, EngineCommand, EngineEvent, EngineStart, EngineState, Segment, Settings, Speaker, TierId } from '../shared/types'
 import type { RecorderEvent } from '../engine/recorder'
 import type { RecorderCommand } from '../recorder'
-import { detectHardware } from './hardware'
+import { detectHardware, freeVramMiB } from './hardware'
 import { isInstalled, missingFor, modelPath } from './models'
 import { bin } from './paths'
-import { ensureDataDirs, getSettings } from './settings'
+import { ensureDataDirs, getSettings, saveSettings } from './settings'
 import type { Store } from './store'
 
 /** Engine failures in a row without any progress before a change of plan. */
@@ -16,9 +18,24 @@ const TRIES = 2
 const SILENCE_MS = 90_000
 /** Enrolled voices given to a session; every one costs a little computing time. */
 const MAX_KNOWN_VOICES = 6
+/** How long "automatic" avoids a tier that could not keep up. The cause may have been another program. */
+const AVOID_SLOW_MS = 7 * 86_400_000
 
 export async function resolveTier(s: Settings): Promise<TierId> {
   return s.tier === 'auto' ? (await detectHardware()).recommended : s.tier
+}
+
+async function plan(s: Settings, models: string): Promise<Plan> {
+  const gpu = (await detectHardware()).gpus.find((g) => !g.integrated)
+  const tiers = Object.keys(TIERS) as TierId[]
+  return planSession({
+    chosen: s.tier === 'auto' ? null : s.tier,
+    vramTotalMiB: gpu ? gpu.memoryTotal / 1048576 : 0,
+    vramFreeMiB: gpu ? await freeVramMiB() : 0,
+    ramFreeMiB: os.freemem() / 1048576,
+    installed: tiers.filter((t) => !missingFor(models, t).length),
+    slow: tiers.filter((t) => (s.slowUntil[t] ?? 0) > Date.now())
+  })
 }
 
 /** Development builds can read a WAV file at speaking pace instead of a device, for UI tests. */
@@ -49,6 +66,7 @@ export class SessionRunner {
   private recorder: UtilityProcess | null = null
   private engine: UtilityProcess | null = null
   private setup: EngineSetup | null = null
+  private plan: Plan | null = null
   private audio: AudioConfig | null = null
   private recordedMs = 0
   private failedAt = -1
@@ -72,7 +90,15 @@ export class SessionRunner {
       speakers(id: string, s: Speaker[]): void
       completion(c: Completion | null): void
     }
-  ) {}
+  ) {
+    for (const [event, eco] of [['on-battery', true], ['on-ac', false]] as const) {
+      powerMonitor.on(event as 'on-battery', () => {
+        if (!this.setup) return
+        this.setup.eco = eco
+        this.send({ type: 'set-eco', eco })
+      })
+    }
+  }
 
   private emit(e: EngineEvent): void {
     if (!this.completing) this.push.engine(e)
@@ -92,6 +118,7 @@ export class SessionRunner {
     store.people().filter((p) => p.enabled).slice(0, MAX_KNOWN_VOICES).forEach((p, i) => this.known.set(i + 1, p.id))
     this.audio = audioOf(s)
     this.launchRecorder()
+    if (this.plan?.reason) this.emit({ type: 'notice', code: this.plan.reason })
     return id
   }
 
@@ -112,7 +139,8 @@ export class SessionRunner {
 
   private async prepare(s: Settings): Promise<Omit<EngineSetup, 'wavPath'> | null> {
     const dirs = ensureDataDirs(s.dataDir)
-    const tier = await resolveTier(s)
+    const p = (this.plan = await plan(s, dirs.models))
+    const { tier } = p
     if (missingFor(dirs.models, tier).length) return null
     const { models, gpu, liveTranslation } = TIERS[tier]
     const hw = await detectHardware()
@@ -122,7 +150,7 @@ export class SessionRunner {
       models: {
         vad: modelPath(dirs.models, models.vad),
         stream: modelPath(dirs.models, models.stream),
-        refine: models.refine && modelPath(dirs.models, models.refine),
+        refine: models.refine && p.refine ? modelPath(dirs.models, models.refine) : null,
         mt: modelPath(dirs.models, models.mt),
         diar: s.speakers && isInstalled(dirs.models, model(models.diar)) ? modelPath(dirs.models, models.diar) : null,
         voice: isInstalled(dirs.models, model(models.voice)) ? modelPath(dirs.models, models.voice) : null
@@ -131,7 +159,9 @@ export class SessionRunner {
       srcLang: s.srcLang,
       tgtLang: s.tgtLang,
       terms: this.store().activeTerms(),
-      liveTranslation
+      liveTranslation,
+      translateLater: p.translateLater,
+      eco: powerMonitor.isOnBatteryPower()
     }
   }
 
@@ -255,7 +285,12 @@ export class SessionRunner {
         this.emit({ type: 'notice', code: e.code ?? 'engine-crash', detail: e.detail })
         this.engine?.kill()
       } else if (e.state === 'running') this.emit({ type: 'state', state: this.state })
-    } else this.emit(e)
+    } else {
+      if (e.type === 'notice' && e.code === 'slow-hardware' && this.plan) {
+        saveSettings({ slowUntil: { ...getSettings().slowUntil, [this.plan.tier]: Date.now() + AVOID_SLOW_MS } })
+      }
+      this.emit(e)
+    }
   }
 
   private get state(): EngineState {
@@ -282,7 +317,7 @@ export class SessionRunner {
     if (this.failures > TRIES) {
       if (this.setup!.gpuUuid) {
         // The graphics card or its driver is the likeliest cause: go on without it.
-        this.setup = { ...this.setup!, gpuUuid: null, liveTranslation: false, models: { ...this.setup!.models, refine: null } }
+        this.setup = { ...this.setup!, gpuUuid: null, models: { ...this.setup!.models, refine: null } }
         this.failures = 0
         this.emit({ type: 'notice', code: 'cpu-fallback' })
       } else {

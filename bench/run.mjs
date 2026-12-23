@@ -4,6 +4,6 @@ import { spawnSync } from 'node:child_process'
 await build({
   configFile: false,
   logLevel: 'error',
-  build: { ssr: 'bench/run.ts', outDir: 'out/bench', target: 'node22', emptyOutDir: true, rollupOptions: { external: ['transcribe-cpp'], output: { entryFileNames: 'run.mjs' } } }
+  build: { ssr: 'bench/run.ts', outDir: 'out/bench', target: 'node22', emptyOutDir: false, rollupOptions: { external: ['transcribe-cpp'], output: { entryFileNames: 'run.mjs' } } }
 })
 process.exit(spawnSync(process.execPath, ['out/bench/run.mjs', ...process.argv.slice(2)], { stdio: 'inherit' }).status ?? 1)

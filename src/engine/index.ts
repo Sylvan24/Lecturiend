@@ -19,6 +19,9 @@ port.on('message', ({ data }: { data: EngineCommand }) => {
     case 'set-terms':
       engine.setTerms(data.terms)
       break
+    case 'set-eco':
+      engine.setEco(data.eco)
+      break
     case 'finish':
       void engine.finish().finally(() => setTimeout(() => process.exit(0), 50))
       break

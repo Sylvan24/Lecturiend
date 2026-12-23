@@ -1,0 +1,25 @@
+import { describe, expect, it } from 'vitest'
+import { planSession, type Conditions } from '../src/shared/plan'
+
+const base: Conditions = { chosen: null, vramTotalMiB: 12000, vramFreeMiB: 11000, ramFreeMiB: 16000, installed: ['balanced', 'cpu'], slow: [] }
+const run = (c: Partial<Conditions>): unknown[] => {
+  const p = planSession({ ...base, ...c })
+  return [p.tier, p.refine, p.translateLater, p.reason]
+}
+
+describe('session plan', () => {
+  it('uses the full tier when the card is free', () => expect(run({})).toEqual(['balanced', true, false, null]))
+  it('drops the second pass when a game holds part of the memory', () => expect(run({ vramFreeMiB: 6000 })).toEqual(['balanced', false, false, 'low-vram']))
+  it('takes a smaller installed tier when even that does not fit', () => {
+    expect(run({ vramFreeMiB: 4000, installed: ['balanced', 'light'] })).toEqual(['light', true, false, 'low-vram'])
+    expect(run({ vramFreeMiB: 1000 })).toEqual(['cpu', true, false, 'low-vram'])
+  })
+  it('runs what is there when nothing smaller is installed', () => expect(run({ vramFreeMiB: 1000, installed: ['balanced'] })).toEqual(['balanced', false, false, 'low-vram']))
+  it('remembers that a tier was too slow', () => expect(run({ slow: ['balanced'] })).toEqual(['balanced', false, false, 'was-slow']))
+  it('respects a manual choice', () => expect(run({ chosen: 'balanced', vramFreeMiB: 100, slow: ['balanced'] })).toEqual(['balanced', true, false, null]))
+  it('translates afterwards when memory is short', () => {
+    expect(run({ vramTotalMiB: 0, vramFreeMiB: 0, ramFreeMiB: 3000 })).toEqual(['cpu', true, true, 'low-memory'])
+    expect(run({ vramTotalMiB: 0, vramFreeMiB: 0 })).toEqual(['cpu', true, false, null])
+  })
+  it('does not guess when free memory is unknown', () => expect(run({ vramFreeMiB: 0 })).toEqual(['balanced', true, false, null]))
+})
