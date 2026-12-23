@@ -12,15 +12,15 @@ await initialize()
 const device = (await getAvailableBackendsAsync()).find((d) => d.deviceType === be)
 const model = await TranscribeModel.load(process.env.DIAR_MODEL!, { device })
 const session = model.createDiarizeSession({ nThreads: +threads })
-const opt = { ...DEFAULT_TRACKER, sampleMs: +sampleMs, contextMs: +contextMs, newSpeakerMs: +(process.argv[10] ?? DEFAULT_TRACKER.newSpeakerMs) }
+const opt = { ...DEFAULT_TRACKER, sampleMs: +sampleMs, newSpeakerMs: +(process.argv[10] ?? DEFAULT_TRACKER.newSpeakerMs) }
 const print = process.env.VOICE_MODEL ? new Voiceprint(process.env.VOICE_MODEL) : null
-const tracker = new SpeakerTracker((p) => session.run(p), opt, undefined, print && ((p) => print.embed(p)))
+const tracker = new SpeakerTracker((p) => session.run(p), { embed: print && ((p) => print.embed(p)) }, opt)
 const turns: Turn[] = []
 const c0 = process.cpuUsage()
 const t0 = performance.now()
 let slowest = 0
 for (let e = +hop; e - +hop < pcm.length / 16; e += +hop) {
-  const from = Math.max(0, e - +hop - opt.contextMs)
+  const from = Math.max(0, e - +hop - +contextMs)
   const t = performance.now()
   turns.push(...(await tracker.track(pcm.slice(from * 16, e * 16), from, e - +hop)))
   slowest = Math.max(slowest, performance.now() - t)

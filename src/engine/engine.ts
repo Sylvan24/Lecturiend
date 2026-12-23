@@ -33,6 +33,8 @@ const SHED_MS = 8000
 /** With more finished sentences waiting than this, the newest is translated first. */
 const TRANSLATE_NEWEST_FROM = 4
 const IDLE_POLL_MS = 20
+/** Speakers of captions this recent are corrected when more is known. */
+const RELABEL_MS = 60_000
 /** Behind for this long means the computer is too slow. */
 const SLOW_AFTER_MS = 40_000
 
@@ -100,6 +102,7 @@ export class Engine {
   private live = { id: 0, src: '', translated: '', hypothesis: '', stable: '' }
   private sources = new Map<number, string>()
   private unlabelled: Segment[] = []
+  private labelled: Segment[] = []
   private speechAt: number[] = []
   private tracking = false
   private speakersFlushed: (() => void) | null = null
@@ -245,10 +248,9 @@ export class Engine {
     if (this.tracking) await new Promise<void>((r) => (this.speakersFlushed = r))
   }
 
-  /** Speaker tracking reads the recording by itself, always behind recognition. */
+  /** Speaker tracking works on what recognition has already read. */
   private async followSpeakers(modelPath: string, gpu: BackendInfo | null, threads: number): Promise<void> {
     const startMs = Math.max(0, Math.min(this.cfg.startOffsetMs, ...this.unlabelled.map((s) => s.t0)))
-    let reader: RecordingReader | null = null
     this.tracking = true
     try {
       const d = await Diarizer.load({
@@ -263,23 +265,22 @@ export class Engine {
         onSample: (s) => this.emit({ type: 'voice', id: s.id, pcm: Int16Array.from(s.pcm, (v) => Math.max(-32768, Math.min(32767, v * 32768))) })
       })
       this.diarizer = d
-      reader = await RecordingReader.open(this.cfg.wavPath, startMs)
+      let heard = startMs
       while (!this.stopped) {
-        const room = this.reader.posMs - reader.posMs
+        const room = Math.min(1000, this.reader.posMs - heard)
         if (room < 160) {
           if (this.speakersFlushed) {
             await d.flush()
-            this.label(Infinity)
+            this.label(d.throughMs + 1000)
             this.speakersFlushed()
             this.speakersFlushed = null
-            if (!this.finishing) await d.restart()
           } else await sleep(60)
           continue
         }
-        const from = reader.posMs
-        const pcm = await reader.next(Math.min(room, 720))
-        const speech = from < this.cfg.startOffsetMs || this.speechAt.some((t) => t >= from && t <= reader!.posMs + 100)
-        if (await d.feed(toFloat(pcm), speech)) this.label(d.throughMs)
+        const from = heard
+        heard += room
+        const speech = from < this.cfg.startOffsetMs || this.speechAt.some((t) => t >= from && t <= heard + 100)
+        if (await d.advance(room, speech)) this.label(d.throughMs)
         this.speechAt = this.speechAt.filter((t) => t > from - 1000)
       }
     } catch (e) {
@@ -290,17 +291,22 @@ export class Engine {
       this.diarizer = null
       this.speakersFlushed?.()
       this.speakersFlushed = null
-      await reader?.close().catch(() => {})
     }
   }
 
   /** Name the speaker of every caption that speaker tracking has passed. */
   private label(throughMs: number): void {
+    if (!this.diarizer) return
     const ready = this.unlabelled.filter((s) => s.t1 <= throughMs)
-    if (!ready.length || !this.diarizer) return
     this.unlabelled = this.unlabelled.filter((s) => s.t1 > throughMs)
-    for (const s of ready) {
-      Object.assign(s, speakerOf(this.diarizer.turns, s.t0, s.t1))
+    this.labelled = [...this.labelled, ...ready].filter((s) => s.t1 > throughMs - RELABEL_MS || ready.includes(s))
+    if (!this.labelled.length) return
+    const turns = this.diarizer.turns
+    for (const s of this.labelled) {
+      const { spk, mixed } = speakerOf(turns, s.t0, s.t1)
+      // A later look may know who it was, but never forgets.
+      if ((s.spk === spk && s.mixed === mixed) || (s.spk && !spk)) continue
+      Object.assign(s, { spk, mixed })
       this.emit({ type: 'segment', segment: { ...s } })
     }
   }

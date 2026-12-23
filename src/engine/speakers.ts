@@ -28,18 +28,27 @@ export interface SpeakerSample {
 export interface TrackerOptions {
   /** Longest sample kept per speaker. */
   sampleMs: number
-  /** Earlier audio repeated in front of new audio. */
-  contextMs: number
   /** Undisturbed speech needed before a new speaker is accepted. */
   newSpeakerMs: number
   maxSpeakers: number
 }
 
-export const DEFAULT_TRACKER: TrackerOptions = { sampleMs: 8000, contextMs: 3000, newSpeakerMs: 2000, maxSpeakers: 8 }
+export interface TrackerHooks {
+  /** A better sample of a voice. */
+  onSample?(s: SpeakerSample): void
+  /** Two numbers turned out to be one person. */
+  onMerge?(from: number, into: number): void
+  /** Voice comparison by a second, independent model. */
+  embed?: ((pcm: Float32Array) => Float32Array) | null
+}
+
+export const DEFAULT_TRACKER: TrackerOptions = { sampleMs: 8000, newSpeakerMs: 2000, maxSpeakers: 8 }
 
 const GAP_MS = 400
 /** Samples from this length on are compared with each other. */
 const UNITE_MS = 3000
+/** Shorter samples say nothing about a voice. */
+const MIN_VOICE_MS = 1000
 const ms = (n: number): number => n * 16
 
 /** Parts of a speaker's turns during which nobody else talks. */
@@ -86,12 +95,8 @@ export class SpeakerTracker {
 
   constructor(
     private readonly run: (pcm: Float32Array) => Promise<Turn[]>,
-    private readonly opt: TrackerOptions = DEFAULT_TRACKER,
-    private readonly onSample: (s: SpeakerSample) => void = () => {},
-    /** Voice comparison by a second, independent model. */
-    private readonly embed: ((pcm: Float32Array) => Float32Array) | null = null,
-    /** Two numbers turned out to be one person. */
-    private readonly onMerge: (from: number, into: number) => void = () => {}
+    private readonly hooks: TrackerHooks = {},
+    private readonly opt: TrackerOptions = DEFAULT_TRACKER
   ) {}
 
   /** The number a speaker has now, after merges. */
@@ -140,7 +145,10 @@ export class SpeakerTracker {
       if (id === undefined || known?.enrolled) {
         names.delete(local)
         if (total < this.opt.newSpeakerMs) continue
-        id = (await this.identify(cutSample(pcm, solo, this.opt.sampleMs), known)) ?? undefined
+        const voice = cutSample(pcm, solo, this.opt.sampleMs)
+        // Only scraps between other people's words: not enough to judge.
+        if (voice.length < ms(MIN_VOICE_MS)) continue
+        id = (await this.identify(voice, known)) ?? undefined
         if (id === undefined) {
           if (this.samples.length >= this.opt.maxSpeakers) continue
           id = this.nextId++
@@ -161,16 +169,17 @@ export class SpeakerTracker {
    * the diarizer took it for. A remembered name needs two models that agree.
    */
   private async identify(voice: Float32Array, claimed: SpeakerSample | undefined): Promise<number | null> {
-    if (!this.embed) {
+    const { embed } = this.hooks
+    if (!embed) {
       const id = await this.recognise(voice)
       const known = this.samples.find((s) => s.id === id)
       if (known?.enrolled && known !== claimed) return null
       if (known) known.enrolled = false
       return id
     }
-    const print = this.embed(voice)
+    const print = embed(voice)
     const scored = this.samples
-      .map((s) => ({ s, like: similarity(print, (s.print ??= this.embed!(s.pcm))) }))
+      .map((s) => ({ s, like: similarity(print, (s.print ??= embed(s.pcm))) }))
       .sort((a, b) => b.like - a.like)
     const [best] = scored
     if (best && best.like >= SAME_VOICE) {
@@ -212,18 +221,19 @@ export class SpeakerTracker {
 
   /** A first sample can be too short to recognise somebody. Look again whenever it improves. */
   private unite(s: SpeakerSample): boolean {
-    if (!this.embed || s.score < UNITE_MS) return false
-    s.print = this.embed(s.pcm)
+    const { embed } = this.hooks
+    if (!embed || s.score < UNITE_MS) return false
+    s.print = embed(s.pcm)
     const [best] = this.samples
       .filter((o) => o !== s && o.score >= UNITE_MS)
-      .map((o) => ({ o, like: similarity(s.print!, (o.print ??= this.embed!(o.pcm))) }))
+      .map((o) => ({ o, like: similarity(s.print!, (o.print ??= embed(o.pcm))) }))
       .sort((a, b) => b.like - a.like)
     if (!best || best.like < SAME_VOICE) return false
     const [from, into] = best.o.enrolled || best.o.id < s.id ? [s, best.o] : [best.o, s]
     into.enrolled = false
     this.samples.splice(this.samples.indexOf(from), 1)
     this.merged.set(from.id, into.id)
-    this.onMerge(from.id, into.id)
+    this.hooks.onMerge?.(from.id, into.id)
     return true
   }
 
@@ -233,11 +243,11 @@ export class SpeakerTracker {
     if (known && known.score >= this.opt.sampleMs) return
     const sample = cutSample(pcm, solo, this.opt.sampleMs)
     const score = sample.length / 16
-    if (score <= (known?.score ?? 0)) return
+    if (score < MIN_VOICE_MS || score <= (known?.score ?? 0)) return
     const next = { id, pcm: sample, score }
     if (known) this.samples[this.samples.indexOf(known)] = next
     else this.samples.push(next)
-    if (!this.unite(next)) this.onSample(next)
+    if (!this.unite(next)) this.hooks.onSample?.(next)
   }
 }
 

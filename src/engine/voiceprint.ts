@@ -22,6 +22,8 @@ export class Voiceprint {
 
   /** Takes about 50 ms per second of sound on one core, and blocks meanwhile. */
   embed(pcm: Float32Array): Float32Array {
+    // The library ends the whole process when there is nothing to compute.
+    if (pcm.length < 8000) throw new Error('voice sample too short')
     const s = this.extractor.createStream()
     s.acceptWaveform({ sampleRate: 16000, samples: pcm })
     s.inputFinished()

@@ -47,7 +47,7 @@ describe('speaker tracking', () => {
     const voices: Record<string, number[]> = { '0.7': [1, 0], '0.5': [0, 1] }
     const embed = (p: Float32Array): Float32Array => Float32Array.from(voices[p[0].toFixed(1)])
     const fooled = async (p: Float32Array): Promise<Turn[]> => (await model(p)).map((x) => ({ ...x, speakerId: 1 }))
-    const t = new SpeakerTracker(fooled, undefined, undefined, embed)
+    const t = new SpeakerTracker(fooled, { embed })
     t.seed([{ id: 1, pcm: say([0.7, 4000]), score: 4000, enrolled: true }])
     expect((await t.track(say([0.5, 5000]), 0, 0)).map((x) => x.speakerId)).toEqual([2])
   })
@@ -55,7 +55,7 @@ describe('speaker tracking', () => {
     const merges: number[][] = []
     // Short samples are unlike anything, longer ones are recognised.
     const embed = (p: Float32Array): Float32Array => Float32Array.from(p.length < 48_000 ? [0, 1] : [1, 0])
-    const t = new SpeakerTracker(model, undefined, undefined, embed, (a, b) => merges.push([a, b]))
+    const t = new SpeakerTracker(model, { embed, onMerge: (a, b) => merges.push([a, b]) })
     t.seed([{ id: 1, pcm: say([0.7, 4000]), score: 4000, enrolled: true }])
     expect((await t.track(say([0.5, 2500]), 0, 0)).map((x) => x.speakerId)).toEqual([2])
     await t.track(say([0.5, 5000]), 2500, 2500)
