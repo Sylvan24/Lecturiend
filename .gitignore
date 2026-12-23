@@ -12,3 +12,4 @@ resources/licenses/
 coverage/
 test-results/
 resources/llama/
+resources/vcruntime/
