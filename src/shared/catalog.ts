@@ -144,10 +144,18 @@ export const tierModels = (t: TierId): ModelSpec[] =>
     .filter((x): x is string => x !== null)
     .map(model)
 
+/**
+ * The 7B translator scored no better than the 1.8B one on our lecture test set,
+ * took twice as long and 3 GB more. With 12 GB of video memory, that headroom is
+ * worth more to whatever else is running, so "automatic" asks for more than the
+ * tier strictly needs.
+ */
+const AUTO_QUALITY_MIB = 15000
+
 /** Pick a tier from the largest dedicated GPU. Integrated GPUs share slow memory, so they use the CPU tier. */
 export function recommendTier(dedicatedVramMiB: number): TierId {
   for (const id of ['quality', 'balanced', 'light'] as const) {
-    if (dedicatedVramMiB >= TIERS[id].minVramMiB) return id
+    if (dedicatedVramMiB >= (id === 'quality' ? AUTO_QUALITY_MIB : TIERS[id].minVramMiB)) return id
   }
   return 'cpu'
 }

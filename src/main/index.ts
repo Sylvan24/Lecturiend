@@ -41,14 +41,14 @@ const runner = new SessionRunner(
 
 /** Move everything to a new folder. The old copy is only removed after the new one is complete. */
 async function moveData(from: string, to: string): Promise<void> {
-  for (const name of ['models', 'recordings', 'lecturiend.db', 'lecturiend.db-wal', 'lecturiend.db-shm']) {
+  const names = ['models', 'recordings', 'lecturiend.db', 'lecturiend.db-wal', 'lecturiend.db-shm']
+  // Check everything first, so a conflict never leaves half of the data moved.
+  if (names.some((n) => n !== 'models' && existsSync(join(from, n)) && existsSync(join(to, n)))) throw new Error('target-not-empty')
+  for (const name of names) {
     const a = join(from, name)
     const b = join(to, name)
     if (!existsSync(a)) continue
-    if (existsSync(b)) {
-      if (name === 'models') continue // the new folder already has models; keep both
-      throw new Error('target-not-empty')
-    }
+    if (existsSync(b)) continue // the new folder already has models; keep both
     try {
       await rename(a, b)
     } catch {

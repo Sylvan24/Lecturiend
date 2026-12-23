@@ -135,7 +135,7 @@ export class Engine {
         serverPath: cfg.llamaServerPath,
         modelPath: cfg.models.mt,
         device: gpu?.name ?? null,
-        threads,
+        threads: gpu ? 2 : threads,
         srcLang: cfg.srcLang,
         tgtLang: cfg.tgtLang,
         onRestart: (d) => this.emit({ type: 'notice', code: 'translator-restart', detail: d }),

@@ -143,7 +143,7 @@ export type EngineCommand =
   | { type: 'pause' }
   | { type: 'resume' }
   | { type: 'stop' }
-  | { type: 'set-audio'; audio: { kind: AudioKind; deviceId: string } }
+  | { type: 'set-audio'; audio: EngineStart['audio'] }
   | { type: 'set-terms'; terms: GlossaryTerm[] }
   | { type: 'shutdown' }
 

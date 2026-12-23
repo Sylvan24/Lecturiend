@@ -118,7 +118,7 @@ describe('catalog', () => {
     expect(new Set(MODELS.map((m) => m.id)).size).toBe(MODELS.length)
     for (const m of MODELS) expect(m.sha256).toMatch(/^[0-9a-f]{64}$/)
     for (const t of Object.values(TIERS)) expect(tierModels(t.id).length).toBeGreaterThanOrEqual(3)
-    expect([12000, 8188, 6000, 2000, 0].map(recommendTier)).toEqual(['quality', 'balanced', 'light', 'cpu', 'cpu'])
+    expect([16376, 12282, 8188, 6000, 2000, 0].map(recommendTier)).toEqual(['quality', 'balanced', 'balanced', 'light', 'cpu', 'cpu'])
   })
   it('has no empty or duplicate built-in terms', () => {
     for (const g of BUILTIN_GLOSSARIES) {

@@ -97,10 +97,10 @@ export function SettingsView() {
 
       <h2>{t('performance')}</h2>
       <Row
-        label={t('performance')}
+        label={t('level')}
         hint={<>{hw && (gpu ? t('detected', { gpu: gpu.name, tier: t(tierKey(hw.recommended)) }) : t('detectedCpu', { tier: t(tierKey(hw.recommended)) }))} {running && t('lockedWhileRunning')}</>}
       >
-        <select aria-label={t('performance')} disabled={running} value={s.tier} onChange={(e) => void setSettings({ tier: e.target.value as typeof s.tier })}>
+        <select aria-label={t('level')} disabled={running} value={s.tier} onChange={(e) => void setSettings({ tier: e.target.value as typeof s.tier })}>
           <option value="auto">{t('perfAuto')}</option>
           {TIER_IDS.map((x) => (
             <option key={x} value={x} disabled={TIERS[x].gpu && hw !== null && !gpu}>{t(tierKey(x))}（{t(`${tierKey(x)}D` as Key)}）</option>

@@ -15,6 +15,13 @@ export async function findGpu(uuid: string | null): Promise<BackendInfo | null> 
   return all.find((d) => d.deviceUuid === uuid) ?? all.find((d) => d.deviceType === 'gpu') ?? null
 }
 
+/**
+ * With the model on the GPU only small steps run on the CPU. The library default
+ * wakes many threads for them: 7.0 s of CPU time per 30 s of audio, against
+ * 2.75 s with two threads, which is also slightly faster.
+ */
+const GPU_HOST_THREADS = 2
+
 const cpuDevice = async (): Promise<BackendInfo | undefined> =>
   (await getAvailableBackendsAsync()).find((d) => d.deviceType === 'cpu')
 
@@ -35,7 +42,7 @@ export class StreamRecognizer {
 
   static async load(path: string, gpu: BackendInfo | null, lang: string, threads: number): Promise<StreamRecognizer> {
     const model = await TranscribeModel.load(path, { device: gpu ?? (await cpuDevice()) })
-    const session = model.createSession(gpu ? {} : { nThreads: threads })
+    const session = model.createSession({ nThreads: gpu ? GPU_HOST_THREADS : threads })
     // 3 frames of look-ahead (320 ms steps) on GPU; 6 (560 ms) costs less CPU.
     return new StreamRecognizer(model, session, language(lang).stream, gpu ? 3 : 6)
   }
@@ -113,7 +120,7 @@ export class Refiner {
 
   static async load(path: string, gpu: BackendInfo | null, lang: string): Promise<Refiner> {
     const model = await TranscribeModel.load(path, { device: gpu ?? (await cpuDevice()) })
-    const r = new Refiner(model, model.createSession(), language(lang).asr)
+    const r = new Refiner(model, model.createSession({ nThreads: gpu ? GPU_HOST_THREADS : 0 }), language(lang).asr)
     await r.run(new Float32Array(16000)) // compile GPU pipelines before the first sentence
     return r
   }

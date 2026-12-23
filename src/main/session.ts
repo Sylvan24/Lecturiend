@@ -1,7 +1,7 @@
-import { powerSaveBlocker, utilityProcess, type UtilityProcess } from 'electron'
+import { app, powerSaveBlocker, utilityProcess, type UtilityProcess } from 'electron'
 import { join } from 'node:path'
 import { TIERS } from '../shared/catalog'
-import type { AudioKind, EngineCommand, EngineEvent, EngineStart, Settings, TierId } from '../shared/types'
+import type { EngineCommand, EngineEvent, EngineStart, Settings, TierId } from '../shared/types'
 import { detectHardware } from './hardware'
 import { missingFor, modelPath } from './models'
 import { bin } from './paths'
@@ -14,10 +14,13 @@ export async function resolveTier(s: Settings): Promise<TierId> {
   return s.tier === 'auto' ? (await detectHardware()).recommended : s.tier
 }
 
-const audioOf = (s: Settings): { kind: AudioKind; deviceId: string } => ({
-  kind: s.audioKind,
-  deviceId: s.audioKind === 'mic' ? s.micId : s.loopbackId
-})
+/** Development builds can read a WAV file at speaking pace instead of a device, for UI tests. */
+const testAudio = app.isPackaged ? undefined : process.env.LECTURIEND_TEST_AUDIO
+
+const audioOf = (s: Settings): EngineStart['audio'] =>
+  testAudio
+    ? { kind: 'file', path: testAudio, speed: 1 }
+    : { kind: s.audioKind, deviceId: s.audioKind === 'mic' ? s.micId : s.loopbackId }
 
 /** Owns the engine process for one recording at a time and restarts it after a crash. */
 export class SessionRunner {

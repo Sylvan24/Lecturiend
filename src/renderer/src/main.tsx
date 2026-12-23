@@ -20,7 +20,7 @@ function Welcome() {
       <h2>{t('setupLang')}</h2>
       <LanguagePair disabled={false} />
       <h2>{t('setupModels')}</h2>
-      {missing.length > 0 && <DownloadPanel missing={missing} />}
+      {missing.length > 0 ? <DownloadPanel missing={missing} /> : models.length > 0 && <p>{t('modelsReady')}</p>}
       <DataFolder />
       <button className="btn primary" disabled={!models.length || missing.length > 0} onClick={() => void setSettings({ onboarded: true })}>{t('begin')}</button>
     </main>
