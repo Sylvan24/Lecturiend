@@ -224,8 +224,9 @@ export class Store {
       .run(p.name.trim().slice(0, 60) || '?', p.role, p.enabled ? 1 : 0, p.id)
   }
 
-  /** The voice sample is gone for good; names in old transcripts stay. */
+  /** Every stored sample of this voice is gone for good; names in old transcripts stay. */
   deletePerson(id: string): void {
+    this.db.prepare('UPDATE speakers SET person_id = NULL, sample = NULL WHERE person_id = ?').run(id)
     this.db.prepare('DELETE FROM people WHERE id = ?').run(id)
   }
 

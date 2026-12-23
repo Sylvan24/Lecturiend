@@ -44,7 +44,7 @@ export function SpeakerEditor({ sessionId, id, speakers, segments, anchor, onClo
   const speaker = speakers.find((s) => s.id === id)
   const ref = useRef<HTMLDivElement>(null)
   const [name, setName] = useState(speaker?.name ?? '')
-  const [saved, setSaved] = useState(false)
+  const [saved, setSaved] = useState(Boolean(speaker?.personId))
   useEffect(() => {
     const el = ref.current!
     el.showPopover()

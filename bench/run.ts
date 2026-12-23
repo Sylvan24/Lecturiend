@@ -24,6 +24,7 @@ const { values: a } = parseArgs({
     tgt: { type: 'string', default: 'zh' },
     terms: { type: 'string', default: '' },
     norefine: { type: 'boolean', default: false },
+    nomt: { type: 'boolean', default: false },
     nolive: { type: 'boolean', default: false },
     later: { type: 'boolean', default: false },
     eco: { type: 'boolean', default: false },
@@ -60,7 +61,7 @@ await engine.start({
     vad: path(tier.models.vad)!,
     stream: path(tier.models.stream)!,
     refine: a.norefine ? null : path(tier.models.refine),
-    mt: path(tier.models.mt),
+    mt: a.nomt ? null : path(tier.models.mt),
     diar: a.nospeakers ? null : path('diar'),
     voice: path('voice')
   },

@@ -149,6 +149,9 @@ describe('store', () => {
     s.ensureSpeaker(next, 1, p.id)
     expect(s.speakers(next)[0]).toMatchObject({ name: 'Ada', role: 'teacher', personId: p.id })
     s.deletePerson(p.id)
+    // No copy of the voice stays behind in the lectures it was heard in.
+    expect(s.speakers(id).find((x) => x.id === 5)).toMatchObject({ name: 'Ada', personId: null, hasSample: false })
+    expect(s.samples(id).some((x) => x.id === 5)).toBe(false)
     expect(s.personSample(p.id)).toBeNull()
     expect(s.speakers(next)[0]).toMatchObject({ name: 'Ada', personId: null })
     s.close()

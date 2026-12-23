@@ -372,14 +372,14 @@ export class Engine {
     const whole = joined.length - (joined.length % VAD_BLOCK)
     if (whole) await this.vad.feed(joined.subarray(0, whole))
     this.vadRest = joined.slice(whole)
-    if (this.vad.speech) this.speechAt.push(this.reader.posMs)
+    if (this.vad.near) this.speechAt.push(this.reader.posMs)
     if (this.vad.speech !== this.speaking) {
       this.speaking = this.vad.speech
       this.emit({ type: 'speech', speech: this.speaking })
     }
 
     if (!this.asr.active) {
-      if (!this.vad.speech) return
+      if (!this.vad.near) return
       const base = Math.max(this.lastCutEnd, this.nowMs - PREROLL_MS - f.length / 16)
       await this.asr.begin(base)
       this.asrRest = [this.history.slice(base, this.nowMs)]
@@ -460,7 +460,7 @@ export class Engine {
   private async maintainStream(): Promise<void> {
     if (!this.asr.active) return
     const empty = this.segmenter.pending.length === 0
-    const asleep = empty && this.vad.silenceMs > SLEEP_AFTER_MS
+    const asleep = empty && !this.vad.near && this.vad.silenceMs > SLEEP_AFTER_MS
     const pauseRenew = empty && this.asr.ageMs > RENEW_SOFT_MS && this.vad.silenceMs > 256
     const forced = this.asr.ageMs > RENEW_HARD_MS
     if (!asleep && !pauseRenew && !forced) return

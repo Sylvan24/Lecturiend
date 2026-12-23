@@ -29,6 +29,8 @@ for (const [path, p] of Object.entries(lock)) {
 }
 const MIT = readFileSync('LICENSE', 'utf8').split('\n').slice(4).join('\n')
 out += part('llama.cpp and ggml (MIT)', `Copyright (c) 2023-2026 The ggml authors\n\n${MIT}`)
+// The sherpa-onnx package names its licence (Apache-2.0, full text under pdfjs-dist) but not that of the runtime inside.
+out += part('ONNX Runtime, part of sherpa-onnx (MIT)', `Copyright (c) Microsoft Corporation\n\n${MIT}`)
 if (existsSync('resources/llama/LICENSE-LLVM-OpenMP')) out += part('LLVM OpenMP runtime', readFileSync('resources/llama/LICENSE-LLVM-OpenMP', 'utf8'))
 out += part('miniaudio by David Reid (public domain or MIT-0)', readFileSync('native/third_party/miniaudio.h', 'utf8').split('\n').slice(-48).join('\n').replace(/\*\//, ''))
 out += part('Microsoft Visual C++ Runtime', 'msvcp140.dll, vcruntime140.dll and vcruntime140_1.dll are redistributed under the Microsoft Visual Studio licence terms.')
