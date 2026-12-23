@@ -2,6 +2,7 @@
  * lecturiend-helper: small native companion process for Lecturiend.
  *
  *   list                     Print capture / loopback devices as JSON.
+ *   gpus                     Print graphics cards with the memory all programs use on them.
  *   capture <mic|loopback> [deviceId]
  *                            Stream 16 kHz mono s16le PCM to stdout.
  *                            Status lines (JSON) go to stderr.
@@ -16,6 +17,9 @@
 #define _UNICODE
 #include <windows.h>
 #include <shellapi.h>
+#define COBJMACROS
+#include <dxgi.h>
+#include <pdh.h>
 #include <fcntl.h>
 #include <io.h>
 #include <stdio.h>
@@ -271,12 +275,53 @@ static int supervise(int argc, wchar_t **argv) {
     return (int)code;
 }
 
+/* Vulkan only knows what the asking process may use, so it calls a card free that a game has filled. */
+static LONGLONG dedicated_usage(LUID id) {
+    wchar_t path[128];
+    swprintf(path, 128, L"\\GPU Adapter Memory(luid_0x%08lX_0x%08lX_phys_0)\\Dedicated Usage",
+             (unsigned long)id.HighPart, (unsigned long)id.LowPart);
+    PDH_HQUERY query;
+    PDH_HCOUNTER counter;
+    PDH_FMT_COUNTERVALUE value;
+    LONGLONG used = -1;
+    if (PdhOpenQueryW(NULL, 0, &query) != ERROR_SUCCESS) return -1;
+    if (PdhAddEnglishCounterW(query, path, 0, &counter) == ERROR_SUCCESS && PdhCollectQueryData(query) == ERROR_SUCCESS &&
+        PdhGetFormattedCounterValue(counter, PDH_FMT_LARGE, NULL, &value) == ERROR_SUCCESS)
+        used = value.largeValue;
+    PdhCloseQuery(query);
+    return used;
+}
+
+static int list_gpus(void) {
+    IDXGIFactory1 *factory;
+    if (FAILED(CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&factory))) return 3;
+    IDXGIAdapter1 *adapter;
+    int first = 1;
+    printf("[");
+    for (UINT i = 0; IDXGIFactory1_EnumAdapters1(factory, i, &adapter) == S_OK; i++) {
+        DXGI_ADAPTER_DESC1 d;
+        if (SUCCEEDED(IDXGIAdapter1_GetDesc1(adapter, &d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+            char name[512];
+            WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, name, sizeof name, NULL, NULL);
+            printf("%s{\"name\":", first ? "" : ",");
+            print_json_string(name);
+            printf(",\"total\":%llu,\"used\":%lld}", (unsigned long long)d.DedicatedVideoMemory, dedicated_usage(d.AdapterLuid));
+            first = 0;
+        }
+        IDXGIAdapter1_Release(adapter);
+    }
+    printf("]\n");
+    IDXGIFactory1_Release(factory);
+    return 0;
+}
+
 int main(void) {
     int argc;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argc >= 2 && wcscmp(argv[1], L"list") == 0) return list_devices();
+    if (argc >= 2 && wcscmp(argv[1], L"gpus") == 0) return list_gpus();
     if (argc >= 3 && wcscmp(argv[1], L"capture") == 0) return capture(argv[2], argc >= 4 ? argv[3] : NULL);
     if (argc >= 3 && wcscmp(argv[1], L"supervise") == 0) return supervise(argc - 2, argv + 2);
-    fprintf(stderr, "usage: lecturiend-helper list | capture <mic|loopback> [id] | supervise <exe> [args]\n");
+    fprintf(stderr, "usage: lecturiend-helper list | gpus | capture <mic|loopback> [id] | supervise <exe> [args]\n");
     return 2;
 }

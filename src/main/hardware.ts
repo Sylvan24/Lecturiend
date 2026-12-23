@@ -1,13 +1,26 @@
+import { execFile } from 'node:child_process'
 import os from 'node:os'
+import { promisify } from 'node:util'
 import { getAvailableBackendsAsync } from 'transcribe-cpp'
 import { recommendTier } from '../shared/catalog'
 import type { HardwareInfo } from '../shared/types'
+import { bin } from './paths'
 
-/** Free memory of the best graphics card right now, in MiB; 0 if unknown. */
+/**
+ * Memory of the best graphics card that no program uses right now, in MiB; 0 if
+ * unknown. Vulkan's own number leaves out what other programs hold.
+ */
 export async function freeVramMiB(): Promise<number> {
-  const uuid = (await detectHardware()).gpus.find((g) => !g.integrated)?.uuid
-  const now = await getAvailableBackendsAsync().catch(() => [])
-  return (now.find((d) => d.deviceUuid === uuid && uuid)?.memoryFree ?? 0) / 1048576
+  const best = (await detectHardware()).gpus.find((g) => !g.integrated)
+  if (!best) return 0
+  try {
+    const { stdout } = await promisify(execFile)(bin('bin', 'lecturiend-helper.exe'), ['gpus'], { windowsHide: true, encoding: 'utf8', timeout: 5000 })
+    const cards = JSON.parse(stdout) as { name: string; total: number; used: number }[]
+    const card = cards.find((c) => c.name === best.name)
+    return card && card.used >= 0 ? Math.max(1, (card.total - card.used) / 1048576) : 0
+  } catch {
+    return 0
+  }
 }
 
 let cached: Promise<HardwareInfo> | null = null
