@@ -29,6 +29,19 @@ flowchart LR
 
 ## Decisions
 
+**A process that hangs is treated like one that crashed** (`session.ts`). Recorder and engine report every second. The recorder is replaced after 15 s
+without a report, the engine after 90 s (240 s while it loads models), the translator after 75 s without an answer. Pauses between attempts
+grow, and after six engines in ten minutes only the sound is recorded. Sleep of the computer does not count.
+
+**What was not recorded is said.** `Gap` notes the place and length of lost sound. Sound that arrives no more is shown at once. Nothing is filled in.
+
+**Data is never begun anew without a question** (`open.ts`). `PRAGMA user_version` holds the layout. Before a change of it a copy is made, the change is one
+transaction, and a later layout is refused. A copy is also made once a day. If the database cannot be read, the user chooses between the copy, a new
+database that lists the recordings found, and quitting. The unreadable file is renamed, not deleted. Settings are kept twice, because they say where the data is.
+
+**Pages are not trusted.** Sandboxed, no Node, a content policy that allows only own files, every request checked for its sender, and only files
+exported by the app are shown in their folder. The packaged program runs only its own archive (Electron fuses).
+
 **The recording is the only source of truth.** Recorder and engine share nothing but a file. Whatever the engine has not
 processed waits on disk, so a slow computer costs delay, not memory and not audio. When the engine dies, a new one continues
 after the last finished caption (`Store.resumePoint`). When it fails twice without progress on the graphics card, it moves to the
