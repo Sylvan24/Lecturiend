@@ -22,6 +22,12 @@ const Caption = memo(function Caption({ s, mode, named, speakers, onSpeaker }: {
   )
 })
 
+/**
+ * A caption costs about 250 KB in the browser, a day of lectures a gigabyte. So the page holds the
+ * latest ones and gets older ones when someone scrolls up. They leave in blocks, not one by one.
+ */
+const BLOCK = 60
+
 function LiveLine({ mode }: { mode: CaptionMode }) {
   const live = useStore((s) => s.live)
   if (!live) return null
@@ -123,6 +129,8 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
   const overlay = useStore((x) => x.overlay)
   const box = useRef<HTMLDivElement>(null)
   const [follow, setFollow] = useState(true)
+  const [older, setOlder] = useState(0)
+  const first = Math.max(0, (Math.floor(segments.length / BLOCK) - 1 - older) * BLOCK)
   const [editing, setEditing] = useState<{ id: number; anchor: HTMLElement } | null>(null)
   const openSpeaker = useCallback((id: number, anchor: HTMLElement) => setEditing({ id, anchor }), [])
   const pos = useStore((x) => x.backlog)
@@ -131,7 +139,7 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
 
   // Glide to the newest line instead of jumping whenever a caption grows.
   const gliding = useRef(0)
-  const lastTop = useRef(0)
+  const last = useRef({ top: 0, height: 0 })
   useLayoutEffect(() => {
     const b = box.current
     if (!follow || !b || gliding.current) return
@@ -148,7 +156,8 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
     gliding.current = requestAnimationFrame(step)
   }, [segments, live, follow, s.fontSize, s.captionMode])
   useEffect(() => {
-    if (!follow) {
+    if (follow) setOlder(0)
+    else {
       cancelAnimationFrame(gliding.current)
       gliding.current = 0
     }
@@ -186,8 +195,10 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
           const b = e.currentTarget
           const near = b.scrollHeight - b.scrollTop - b.clientHeight < 60
           if (near) setFollow(true)
-          else if (b.scrollTop < lastTop.current - 2) setFollow(false)
-          lastTop.current = b.scrollTop
+          else if (b.scrollTop < 600 && first > 0 && !follow) setOlder((n) => n + 1)
+          // Moving up with nothing taken away above: that was the user.
+          else if (b.scrollTop < last.current.top - 2 && b.scrollHeight >= last.current.height) setFollow(false)
+          last.current = { top: b.scrollTop, height: b.scrollHeight }
         }}
       >
         {segments.length === 0 && !live ? (
@@ -199,7 +210,7 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
           </div>
         ) : (
           <div className={`captions mode-${s.captionMode}`}>
-            {segments.map((x, i) => <Caption key={x.id} s={x} mode={s.captionMode} named={startsTurn(x, segments[i - 1])} speakers={speakers} onSpeaker={openSpeaker} />)}
+            {segments.slice(first).map((x, i) => <Caption key={x.id} s={x} mode={s.captionMode} named={startsTurn(x, segments[first + i - 1])} speakers={speakers} onSpeaker={openSpeaker} />)}
             <LiveLine mode={s.captionMode} />
           </div>
         )}

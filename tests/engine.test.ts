@@ -16,6 +16,16 @@ function bare(): any {
 const job = (id: number, src: string): unknown => ({ segment: { id, t0: 0, t1: 1, src, tgt: '', done: false }, refineFrom: null, refined: null, endedAt: 0 })
 
 describe('translation loop', () => {
+  it('makes fewer drafts on battery', async () => {
+    for (const [eco, drafts] of [[false, 1], [true, 0]] as const) {
+      const e = bare()
+      e.cfg.eco = eco
+      e.segmenter = { text: 'so this is a long and', pending: [], quietMs: () => 0 }
+      e.live = { id: 1, src: e.segmenter.text, translated: '', stable: '', hypothesis: '' }
+      await e.translateLive()
+      expect(e.translated.length).toBe(drafts)
+    }
+  })
   it('does not overlook a sentence that arrives while it is about to stop', async () => {
     const e = bare()
     void e.translateLoop() // finds nothing to do and is on its way out

@@ -47,6 +47,8 @@ const REST_ECO = 2
  */
 const LIVE_WORDS_GPU = 2
 const LIVE_WORDS_CPU = 3
+/** On battery a processor translates open sentences less often: drafts are the largest part of its work. */
+const LIVE_WORDS_CPU_ECO = 7
 /** After this much silence the open sentence is translated as if it were finished. */
 const SPECULATE_MS = 200
 /** A sentence whose least certain word is this probable is usually right. */
@@ -527,9 +529,12 @@ export class Engine {
     )
   }
 
-  /** Whether the processor is fast enough to look for sentence ends as well. */
+  /**
+   * Whether the processor is fast enough to look for sentence ends as well. Also on battery: it is a small part
+   * of the work, and without it sentences get long and their translation takes twice as long to arrive.
+   */
   protected get canProbe(): boolean {
-    return !this.cfg.eco && this.lagMs < CPU_LIVE_LAG_MS && this.refineLoad > 0 && this.refineLoad < PROBE_LOAD_MAX
+    return this.lagMs < CPU_LIVE_LAG_MS && this.refineLoad > 0 && this.refineLoad < PROBE_LOAD_MAX
   }
 
   protected async hearEarly(): Promise<void> {
@@ -552,7 +557,7 @@ export class Engine {
       (this.refineOnGpu ? this.finishing || this.lagMs < SHED_MS : this.canProbe) &&
       p.length > 0 &&
       p[p.length - 1].t1 - p[0].t0 >= PROBE_FROM_MS &&
-      this.nowMs - this.lastProbe >= (this.cfg.eco ? PROBE_EVERY_ECO_MS : PROBE_EVERY_MS)
+      this.nowMs - this.lastProbe >= (this.cfg.eco && this.refineOnGpu ? PROBE_EVERY_ECO_MS : PROBE_EVERY_MS)
     )
   }
 
@@ -793,7 +798,7 @@ export class Engine {
     const text = stripFillers(paused ? (early?.text ?? live.src) : dropOpenWord(live.src))
     const grown = units(text).length - units(live.translated).length
     if (units(text).length < 3 || text === live.translated) return false
-    if (!paused && grown < (CLAUSE_END.test(text) ? 2 : this.onGpu ? LIVE_WORDS_GPU : LIVE_WORDS_CPU)) return false
+    if (!paused && grown < (CLAUSE_END.test(text) ? 2 : this.onGpu ? LIVE_WORDS_GPU : this.cfg.eco ? LIVE_WORDS_CPU_ECO : LIVE_WORDS_CPU)) return false
     const ac = (this.liveAbort = new AbortController())
     const began = performance.now()
     try {

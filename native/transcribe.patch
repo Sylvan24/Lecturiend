@@ -41,8 +41,31 @@ index c0e9d5b..3c92492 100644
  }
  
  }  // namespace transcribe::cohere_v2
+diff --git a/src/arch/cohere_v2/cohere_v2.h b/src/arch/cohere_v2/cohere_v2.h
+index d171208..8f5e3db 100644
+--- a/src/arch/cohere_v2/cohere_v2.h
++++ b/src/arch/cohere_v2/cohere_v2.h
+@@ -29,6 +29,8 @@
+ #include "transcribe-session.h"
+ #include "weights.h"
+ 
++#include <deque>
++#include <map>
+ #include <memory>
+ #include <optional>
+ #include <string>
+@@ -102,6 +104,9 @@ struct CohereV2Session final : public transcribe_session {
+     std::vector<float>                    mel_buf;
+     // Decoder caches, reused across runs / chunks (index = batch stream).
+     std::vector<std::unique_ptr<KvCache>> caches;
++    // Lecturiend: how glossary terms sounded so far, as encoder frames of length 1
++    // (row-major, dec_d_model wide). Kept in memory for the life of the session only.
++    std::map<std::string, std::deque<std::vector<float>>> heard;
+ 
+     CohereV2Session() = default;
+     ~CohereV2Session() override;
 diff --git a/src/arch/cohere_v2/model.cpp b/src/arch/cohere_v2/model.cpp
-index c4386b3..f4e1e0a 100644
+index c4386b3..1fb94d6 100644
 --- a/src/arch/cohere_v2/model.cpp
 +++ b/src/arch/cohere_v2/model.cpp
 @@ -26,6 +26,7 @@
@@ -100,15 +123,16 @@ index c4386b3..f4e1e0a 100644
      // AUTO resolves to the finest supported kind (WORD).
      const transcribe_timestamp_kind req = params != nullptr ? params->timestamps : TRANSCRIBE_TIMESTAMPS_AUTO;
      rc.ts_kind =
-@@ -826,6 +853,7 @@ struct DecodeRequest {
+@@ -826,6 +853,8 @@ struct DecodeRequest {
      ggml_type                    kv_type   = GGML_TYPE_F32;
      DumpLevel                    dump      = DumpLevel::None;  // single stream only
      bool                         long_form = false;
 +    const std::vector<std::vector<int32_t>> * terms = nullptr;  // glossary
++    std::string                  language;                     // for the sound of its terms
  };
  
  KvCache * ensure_cache(CohereV2Session * s, CohereV2Model * m, size_t idx, int n_ctx, int T, ggml_type type) {
-@@ -844,6 +872,238 @@ KvCache * ensure_cache(CohereV2Session * s, CohereV2Model * m, size_t idx, int n
+@@ -844,6 +873,466 @@ KvCache * ensure_cache(CohereV2Session * s, CohereV2Model * m, size_t idx, int n
      return c.get();
  }
  
@@ -154,11 +178,191 @@ index c4386b3..f4e1e0a 100644
 +    std::vector<float> first;       // of the first token of every term
 +};
 +
++// The sound of a term, compared with places where it is already known to have been said.
++//
++// The decoder's opinion of a rare word is partly prejudice: it has hardly ever seen it.
++// The encoder has none. Its frames for a doubtful place are compared with those of the
++// same term elsewhere in the recording, where the decoder wrote it unaided or the
++// check of both versions was clear. (Query by example, with the frames that are there anyway.)
++class TermSound {
++  public:
++    TermSound(CohereV2Session * s, CohereV2Model * m, const Encoded & enc, const std::vector<int32_t> & text, const std::string & language)
++        : s_(s), m_(m), enc_(enc), text_(text), language_(language), D_(m->hparams.dec_d_model) {}
++
++    bool known(const std::string & term) const { return s_->heard.count(term) > 0; }
++
++    // Remembers tokens [i, end) as an instance of `term`.
++    void remember(const std::string & term, int i, int end) {
++        int a = 0, b = 0;
++        if (!span(i, end, a, b) || b - a < 2 || b - a > kLongest) {
++            return;
++        }
++        std::vector<float> x    = frames(a, b);
++        auto &             list = s_->heard[term];
++        for (const auto & old : list) {
++            if (match(old, x) > kSame) {
++                return;  // the same moment, heard again in a later pass
++            }
++        }
++        list.push_back(std::move(x));
++        if (list.size() > kKeep) {
++            list.pop_front();
++        }
++    }
++
++    // How much tokens [i, end) sound like `term`: -1 to 1, or -2 if unknown.
++    float likeness(const std::string & term, int i, int end) {
++        const auto it = s_->heard.find(term);
++        int        a = 0, b = 0;
++        if (it == s_->heard.end() || it->second.empty() || !span(i, end, a, b)) {
++            return -2.0f;
++        }
++        const std::vector<float> x = frames(std::max(0, a - kMargin), std::min(enc_.T_valid, b + kMargin));
++        std::vector<float>       all;
++        for (const auto & q : it->second) {
++            all.push_back(match(q, x));
++        }
++        std::sort(all.begin(), all.end(), std::greater<float>());
++        const size_t n = std::min<size_t>(3, all.size());
++        return n == 2 ? (all[0] + all[1]) / 2 : all[n / 2];
++    }
++
++  private:
++    static constexpr int    kLongest = 40;    // frames of 80 ms
++    static constexpr int    kMargin  = 3;
++    static constexpr size_t kKeep    = 8;
++    static constexpr float  kSame    = 0.97f;
++
++    CohereV2Session *            s_;
++    CohereV2Model *              m_;
++    const Encoded &              enc_;
++    const std::vector<int32_t> & text_;
++    const std::string &          language_;
++    int                          D_;
++    bool                         aligned_ = false;
++    struct Word {
++        size_t from, to;  // bytes of the text without spaces
++        int    a, b;      // encoder frames
++    };
++    std::vector<Word> words_;
++
++    static std::string packed(const std::string & t) {
++        std::string out;
++        for (const char c : t) {
++            if (c != ' ') {
++                out += c;
++            }
++        }
++        return out;
++    }
++
++    void align() {
++        aligned_             = true;
++        const HParams & hp   = m_->hparams;
++        const std::string all = m_->text.decode(text_.data(), text_.size());
++        if (enc_.ctc.empty() || enc_.wbh.empty()) {
++            return;
++        }
++        bool label_error = false;
++        std::vector<CtcWord> words;
++        m_->text.map_to_ctc_labels(all, language_, words, label_error);
++        AlignParams          ap;
++        const AlignOutput    ao = align_row(words, label_error, enc_.ctc.data(), enc_.T_full, hp.ctc_n_classes,
++                                            hp.ctc_blank_id, enc_.wbh.data(), enc_.n_mel_valid, ap);
++        const std::string    flat = packed(all);
++        size_t               at   = 0;
++        for (const AlignedWord & w : ao.words) {
++            const std::string t = packed(w.text);
++            const size_t      p = flat.find(t, at);
++            if (p == std::string::npos) {
++                continue;
++            }
++            at = p + t.size();
++            words_.push_back({ p, at, w.start_frame / ap.subsampling_factor, w.end_frame / ap.subsampling_factor + 1 });
++        }
++    }
++
++    bool span(int i, int end, int & a, int & b) {
++        if (!aligned_) {
++            align();
++        }
++        const size_t from = packed(m_->text.decode(text_.data(), static_cast<size_t>(i))).size();
++        const size_t to   = packed(m_->text.decode(text_.data(), std::min(text_.size(), static_cast<size_t>(end)))).size();
++        a                 = enc_.T_valid;
++        b                 = 0;
++        for (const Word & w : words_) {
++            if (w.from < to && w.to > from) {
++                a = std::min(a, w.a);
++                b = std::max(b, std::min(w.b, enc_.T_valid));
++            }
++        }
++        return b > a;
++    }
++
++    std::vector<float> frames(int a, int b) const {
++        std::vector<float> x(enc_.enc_dec.begin() + static_cast<ptrdiff_t>(a) * D_, enc_.enc_dec.begin() + static_cast<ptrdiff_t>(b) * D_);
++        for (int t = 0; t < b - a; ++t) {
++            float * f   = x.data() + static_cast<size_t>(t) * D_;
++            float   sum = 1e-9f;
++            for (int d = 0; d < D_; ++d) {
++                sum += f[d] * f[d];
++            }
++            const float k = 1.0f / std::sqrt(sum);
++            for (int d = 0; d < D_; ++d) {
++                f[d] *= k;
++            }
++        }
++        return x;
++    }
++
++    // Mean cosine similarity of q with the best stretch of x (dynamic time warping).
++    float match(const std::vector<float> & q, const std::vector<float> & x) const {
++        const int          n = static_cast<int>(q.size()) / D_, w = static_cast<int>(x.size()) / D_;
++        std::vector<float> cost(w), len(w), pc, pl;
++        for (int i = 0; i < n; ++i) {
++            pc = cost;
++            pl = len;
++            for (int j = 0; j < w; ++j) {
++                const float * u   = q.data() + static_cast<size_t>(i) * D_;
++                const float * v   = x.data() + static_cast<size_t>(j) * D_;
++                float         dot = 0.0f;
++                for (int d = 0; d < D_; ++d) {
++                    dot += u[d] * v[d];
++                }
++                const float c  = 1.0f - dot;
++                float       bc = 0.0f, bl = 0.0f;  // a match may start anywhere
++                if (i > 0) {
++                    bc          = pc[j];
++                    bl          = pl[j];
++                    auto better = [&](float pc2, float pl2) {
++                        if ((pc2 + c) / (pl2 + 1) < (bc + c) / (bl + 1)) {
++                            bc = pc2;
++                            bl = pl2;
++                        }
++                    };
++                    if (j > 0) {
++                        better(pc[j - 1], pl[j - 1]);
++                        better(cost[j - 1], len[j - 1]);
++                    }
++                }
++                cost[j] = bc + c;
++                len[j]  = bl + 1;
++            }
++        }
++        float best = 2.0f;
++        for (int j = 0; j < w; ++j) {
++            best = std::min(best, cost[j] / len[j]);
++        }
++        return 1.0f - best;
++    }
++};
++
 +transcribe_status check_terms(CohereV2Session *             s,
 +                              CohereV2Model *               m,
 +                              const DecodeRequest &         req,
 +                              int                           P,
 +                              DecStream                     stream,
++                              const Encoded &               enc,
 +                              const std::vector<TermStep> & trail,
 +                              std::vector<int32_t> &        out) {
 +    // Chosen on one set of lectures and confirmed on another; docs/RESEARCH.md of Lecturiend, 15.
@@ -166,6 +370,11 @@ index c4386b3..f4e1e0a 100644
 +    constexpr float kGive       = 12.0f;  // hopeless after the first look, before asking about the words after
 +    constexpr float kBonus      = 1.0f;
 +    constexpr float kTokenBonus = 2.0f;   // rare words have many tokens, and each costs some probability
++    // Section 20: what the sound of earlier instances adds.
++    constexpr float kLikeness   = 0.65f;
++    constexpr float kLikeBonus  = 8.0f;
++    constexpr float kUnlike     = 0.3f;
++    constexpr float kClear      = 5.0f;   // won by this much, a place serves as an example itself
 +    constexpr int   kAfter      = 4;
 +    constexpr int   kWords      = 3;
 +
@@ -217,13 +426,36 @@ index c4386b3..f4e1e0a 100644
 +        return st;
 +    };
 +
-+    int limit = n;  // tokens from here on are settled
++    const std::vector<int32_t> plain(out);
++    TermSound                  sound(s, m, enc, plain, req.language);
++    std::vector<std::string>   names;
++    for (const auto & term : *req.terms) {
++        const std::string t = m->text.decode(term.data(), term.size());
++        names.push_back(t.substr(std::min(t.size(), t.find_first_not_of(' '))));
++        for (auto at = plain.begin();; ++at) {
++            at = std::search(at, plain.end(), term.begin(), term.end());
++            if (at == plain.end()) {
++                break;
++            }
++            const int i = static_cast<int>(at - plain.begin());
++            if (begins(i) && begins(i + static_cast<int>(term.size()))) {
++                sound.remember(names.back(), i, i + static_cast<int>(term.size()));
++            }
++        }
++    }
++
++    struct Choice {
++        float won;
++        int   from, to, term;
++        bool  clear;
++    };
++    std::vector<Choice> choices;
++    int                 limit = n;  // where a term is certain, what stands before it ends
 +    for (int i = n - 1; i >= 0; --i) {
 +        if (!begins(i)) {
 +            continue;
 +        }
-+        float best = -1e9f;
-+        int   best_term = -1, best_end = 0;
++        const size_t before = choices.size();
 +        // The first byte of a character says little, and many terms share it. So terms
 +        // written as bytes are judged by their first character, and each beginning is asked for once.
 +        std::map<std::vector<int32_t>, LogProbs> asked;
@@ -238,8 +470,7 @@ index c4386b3..f4e1e0a 100644
 +                continue;
 +            }
 +            if (i + len <= n && std::equal(term.begin(), term.end(), out.begin() + i) && begins(i + len)) {
-+                best_term = -1;  // it is there already
-+                best      = 0;
++                choices.resize(before);  // it is there already
 +                break;
 +            }
 +            if (byte(term[0]) >= 0) {
@@ -327,19 +558,40 @@ index c4386b3..f4e1e0a 100644
 +            if (top < -1e8f) {
 +                continue;
 +            }
-+            const float won = top + kBonus + bonus[t];
-+            if (won > 0 && won > best) {
-+                best      = won;
-+                best_term = static_cast<int>(t);
-+                best_end  = end;
++            float won = top + kBonus + bonus[t];
++            if (won > -kLikeBonus && sound.known(names[t])) {
++                const float like = sound.likeness(names[t], i, end);
++                if (like >= kLikeness) {
++                    won += kLikeBonus;
++                } else if (like > -2.0f && like < kUnlike) {
++                    continue;
++                }
++            }
++            // A term does not replace itself and the word beside it.
++            if (won > 0 && std::search(out.begin() + i, out.begin() + end, term.begin(), term.end()) == out.begin() + end) {
++                choices.push_back({ won, i, end, static_cast<int>(t), top + kBonus + bonus[t] > kClear });
 +            }
 +        }
-+        if (best_term >= 0) {
-+            const auto & term = (*req.terms)[best_term];
-+            out.erase(out.begin() + i, out.begin() + best_end);
-+            out.insert(out.begin() + i, term.begin(), term.end());
++        if (std::any_of(choices.begin() + static_cast<ptrdiff_t>(before), choices.end(), [](const Choice & c) { return c.clear; })) {
 +            limit = i;
 +        }
++    }
++    // The clearest first; what overlaps with it is out.
++    std::stable_sort(choices.begin(), choices.end(), [](const Choice & a, const Choice & b) { return a.won > b.won; });
++    std::vector<Choice> taken;
++    for (const Choice & c : choices) {
++        if (std::none_of(taken.begin(), taken.end(), [&](const Choice & o) { return c.from < o.to && o.from < c.to; })) {
++            taken.push_back(c);
++        }
++    }
++    std::sort(taken.begin(), taken.end(), [](const Choice & a, const Choice & b) { return a.from > b.from; });
++    for (const Choice & c : taken) {
++        const auto & term = (*req.terms)[c.term];
++        if (c.clear) {
++            sound.remember(names[c.term], c.from, c.to);
++        }
++        out.erase(out.begin() + c.from, out.begin() + c.to);
++        out.insert(out.begin() + c.from, term.begin(), term.end());
 +    }
 +    return TRANSCRIBE_OK;
 +}
@@ -347,7 +599,7 @@ index c4386b3..f4e1e0a 100644
  // Runs the prompt prefill and greedy steps for every stream (encs[i] ->
  // cache i). Stops a stream at eos or when its sequence reaches req.cap
  // (truncated). Polls cancellation between steps; on abort returns
-@@ -902,6 +1162,22 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+@@ -902,6 +1391,22 @@ transcribe_status decode_streams(CohereV2Session *                    s,
          return sgemm_split && n_tok < kSgemmMinRows && n_streams > 1;
      };
  
@@ -370,7 +622,7 @@ index c4386b3..f4e1e0a 100644
      // ---- prefill (step 0) ----
      std::vector<int32_t> next(B, 0);
      {
-@@ -933,6 +1209,7 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+@@ -933,6 +1438,7 @@ transcribe_status decode_streams(CohereV2Session *                    s,
          for (int b = 0; b < B; ++b) {
              next[b]           = am[static_cast<size_t>(b) * P + (P - 1)];
              streams[b].n_past = P;
@@ -378,7 +630,7 @@ index c4386b3..f4e1e0a 100644
          }
      }
  
-@@ -1053,6 +1330,7 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+@@ -1053,6 +1559,7 @@ transcribe_status decode_streams(CohereV2Session *                    s,
              const int b = active[i];
              streams[b].n_past += 1;
              const int cur_len = streams[b].n_past + 1;  // sequence length incl. this token
@@ -386,7 +638,7 @@ index c4386b3..f4e1e0a 100644
              if (am[i] == eos) {
                  outs[b].eos = true;
                  continue;
-@@ -1067,8 +1345,17 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+@@ -1067,8 +1574,17 @@ transcribe_status decode_streams(CohereV2Session *                    s,
          active.swap(still);
      }
  
@@ -394,7 +646,7 @@ index c4386b3..f4e1e0a 100644
 +        if (trail[b].empty() || !outs[b].eos) {
 +            continue;
 +        }
-+        if (const auto st = check_terms(s, m, req, P, streams[b], trail[b], outs[b].generated); st != TRANSCRIBE_OK) {
++        if (const auto st = check_terms(s, m, req, P, streams[b], *encs[b], trail[b], outs[b].generated); st != TRANSCRIBE_OK) {
 +            return st;
 +        }
 +    }
@@ -405,19 +657,21 @@ index c4386b3..f4e1e0a 100644
          // One prefill pass over sequence[:-1], sequence = prompt + generated
          // (+ eos when generation ended on it).
          std::vector<int32_t> seq = prompt;
-@@ -1299,6 +1586,7 @@ transcribe_status transcribe_one(CohereV2Session * s,
+@@ -1299,6 +1815,8 @@ transcribe_status transcribe_one(CohereV2Session * s,
          dr.kv_type   = rc.kv_type;
          dr.dump      = dump;
          dr.long_form = long_form;
 +        dr.terms     = &rc.terms;
++        dr.language  = rc.language;
          st           = decode_streams(s, m, { &enc }, dr, outs);
          if (!outs.empty()) {
              pr.text      = m->text.decode(outs[0].generated.data(), outs[0].generated.size());
-@@ -1473,6 +1761,7 @@ transcribe_status run_batch(transcribe_session *          session,
+@@ -1473,6 +1991,8 @@ transcribe_status run_batch(transcribe_session *          session,
          dr.prompt          = &rc.prompt;
          dr.cap             = rc.cap;
          dr.kv_type         = rc.kv_type;
 +        dr.terms           = &rc.terms;
++        dr.language        = rc.language;
          const auto    st   = decode_streams(s, m, ep, dr, outs);
          const int64_t dt   = ggml_time_us() - t_dec0;
          const int64_t dper = dt / static_cast<int64_t>(ok_idx.size());

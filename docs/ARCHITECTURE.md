@@ -57,7 +57,7 @@ or strays too far from the stream, the stream's text stays (`text.ts`, `chooseTr
 
 **Glossary terms are checked, not favoured.** The published recognition library takes no glossary for this model. `native/transcribe.patch`
 adds one: the text is decoded as usual, then each place where a term could begin is judged against the sound with and without the term
-(RESEARCH.md, 15). `scripts/build-recognizer.mjs` builds the library from pinned source during `npm run setup`. If no compiler is found, the
+(RESEARCH.md, 15), and compared with how the same term sounded earlier in the session (RESEARCH.md, 20). `scripts/build-recognizer.mjs` builds the library from pinned source during `npm run setup`. If no compiler is found, the
 published library stays and terms are put back where the streaming model heard them (`restoreTerms`).
 
 **Sentence ends are found early.** While someone speaks without pausing, the refiner reads the unfinished part every four seconds, on a

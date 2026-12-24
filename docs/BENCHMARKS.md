@@ -12,17 +12,17 @@ what was tried: [RESEARCH.md](RESEARCH.md) from section 6.
 | --- | --- | --- | --- | --- | --- | --- |
 | Balanced, English to Chinese | 5.0 % | 1.4 % | 47.8 | 108 ms | 230 / 423 ms | 5.4 + 12.8 W |
 | Light, English to Chinese | 5.0 % | 1.4 % | 50.3 | 129 ms | 198 / 342 ms | 5.8 + 9.9 W |
-| Processor only, English to Chinese (phase IV) | 4.3 % | 1.4 % | 54.1 | 473 ms | **928 / 2306 ms** | not measurable, see below |
+| Processor only, English to Chinese (phase V, several runs) | 4.3 % | 1.4 % | 48 to 50 | 382 to 431 ms \*\* | **657 to 758 / 1475 to 1719 ms** | 33.4 + 0 W |
 | Balanced, Chinese to English (read sentences) | 13.1 % | 4.6 % | 20.1 | * | 180 / 450 ms | 5.9 + 10.9 W |
 | Processor, limited to 4 performance cores (75 s, phase IV) | 3.1 % | 1.6 % | 53.4 | 1045 ms | 1790 / 3934 ms | not measured |
 
 Chinese is counted by character. \* The reference has no word times. BLEU of so few sentences moves by several points between runs.
-The two processor rows are from phase IV; before, they had 3614 / 4958 ms at 1.4 %, and 1339 / 6972 ms at 2.6 %. The rows for graphics cards are from
+\*\* Two runs with other work beside them showed 1351 ms. The processor row was 928 / 2306 ms in phase IV, on a computer at its power limit; most of the
+difference is the quieter computer, not the program. The row for 4 cores is from phase IV; in phase III the two had 3614 / 4958 ms at 1.4 %, and 1339 / 6972 ms at 2.6 %. The rows for graphics cards are from
 phase III; repeated in phase IV the balanced tier had the same error rates and 261 / 450 ms.
 
-Live energy could not be measured again: during phase IV the processor package stood at about 30 W whether idle or with 16 busy threads,
-because it was at its power limit with other programs running. The latencies above were taken under that limit too. The values
-in the table for cards are those of phase III, and no saving in live sessions is claimed.
+Live energy could be measured again in phase V: balanced 4.3 to 4.8 + 10.7 to 12.3 W, light 4.6 + 7.2 W, processor only 33.4 W, of which almost half is
+the translation of unfinished sentences (RESEARCH.md, 22). This is a baseline. No saving in live sessions is claimed.
 
 **Files**, balanced tier, whole recordings:
 
