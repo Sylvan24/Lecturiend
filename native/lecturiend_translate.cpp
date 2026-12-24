@@ -175,6 +175,22 @@ class Translator {
         write_all(head + text_);
     }
 
+    // A graphics driver compiles its programs when a size of batch comes up for the first time on a computer, up to 2.5 s
+    // each. That should not happen in the middle of a lecture, so go through the sizes while nothing else is to do.
+    // Returns false when all are done.
+    bool warm_next() {
+        static const int sizes[][2] = { { 1, 1 }, { 2, 2 }, { 3, 3 }, { 5, 5 }, { 9, 9 }, { 17, 17 }, { 25, 25 },
+                                        { 3, 1 }, { 5, 1 }, { 9, 1 }, { 17, 1 }, { 33, 1 }, { 65, 1 }, { 129, 1 }, { 257, 1 } };
+        if (!gpu_ || warmed_ >= sizeof sizes / sizeof *sizes) return false;
+        const int n = sizes[warmed_][0], outputs = sizes[warmed_][1], before = (int) kv_.size();
+        warmed_++;
+        if (before + n < n_ctx_ && feed(Tokens(n, llama_vocab_nl(vocab_)).data(), n, outputs) == 0) {
+            llama_get_logits_ith(ctx_, n - 1);
+            forget_from(before);
+        }
+        return true;
+    }
+
   private:
     // Work can move between two sets of cores from one request to the next.
     void make_pools(int threads) {
@@ -339,6 +355,7 @@ class Translator {
     llama_batch_ext *   batch_ = nullptr;
     int                 n_vocab_ = 0, n_ctx_ = 0, threads_ = 0, frugal_threads_ = 0;
     bool                gpu_ = false;
+    size_t              warmed_ = 0;
     ggml_threadpool_t   frugal_ = nullptr, free_ = nullptr, attached_ = nullptr;
     Tokens              kv_;     // what the model has read, piece by piece
     std::string         text_;
@@ -383,7 +400,12 @@ int main(int argc, char ** argv) {
         {
             std::unique_lock<std::mutex> l(g_lock);
             g_running = -1;
-            g_wake.wait(l, [] { return !g_queue.empty(); });
+            while (g_queue.empty()) {
+                l.unlock();
+                const bool more = t.warm_next();
+                l.lock();
+                if (!more) g_wake.wait(l, [] { return !g_queue.empty(); });
+            }
             r = std::move(g_queue.front());
             g_queue.pop_front();
             g_give_up = false;
