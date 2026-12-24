@@ -29,8 +29,10 @@ export interface Plan {
 
 /** Measured on the processor tier: 1.8 GB for recognition and 1.6 GB for translation, plus room for the system. */
 export const CPU_RAM_MIB = 4200
-/** The accurate model takes another 1.5 GB. */
-export const CPU_REFINE_RAM_MIB = 6000
+/** The quick second-pass model takes another 0.35 GB. */
+export const CPU_REFINE_RAM_MIB = 4600
+/** The accurate one, for files, 1.5 GB. */
+export const CPU_FILE_RAM_MIB = 6000
 
 const ORDER: TierId[] = ['quality', 'balanced', 'light', 'cpu']
 
@@ -44,7 +46,7 @@ export function planSession(c: Conditions): Plan {
   const plan = (tier: TierId, refine: boolean, reason: Plan['reason']): Plan => {
     const short = (mib: number): boolean => !TIERS[tier].gpu && c.ramFreeMiB > 0 && c.ramFreeMiB < mib
     // Files need the accurate model but not the streaming one.
-    if (c.batch) return { tier, refine: true, translateLater: !refine || short(CPU_REFINE_RAM_MIB), reason }
+    if (c.batch) return { tier, refine: true, translateLater: !refine || short(CPU_FILE_RAM_MIB), reason }
     const later = short(CPU_RAM_MIB)
     return { tier, refine: refine && !short(CPU_REFINE_RAM_MIB), translateLater: later, reason: later ? 'low-memory' : reason }
   }

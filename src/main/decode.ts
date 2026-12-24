@@ -3,8 +3,8 @@ import { createInterface } from 'node:readline'
 import type { ErrorCode } from '../shared/types'
 import { bin } from './paths'
 
-/** What Windows plays with the codecs it comes with. Offered in the file dialog; anything else may be dropped in. */
-export const MEDIA_EXTENSIONS = ['mp3', 'm4a', 'aac', 'wav', 'flac', 'wma', 'mp4', 'm4v', 'mov', 'mkv', 'webm', 'avi', 'wmv', '3gp', 'mpg', 'mpeg', 'ts']
+/** What Windows plays with the codecs it comes with, and Ogg, which the helper reads. Offered in the file dialog; anything else may be dropped in. */
+export const MEDIA_EXTENSIONS = ['mp3', 'm4a', 'aac', 'wav', 'flac', 'wma', 'mp4', 'm4v', 'mov', 'mkv', 'webm', 'avi', 'wmv', '3gp', 'mpg', 'mpeg', 'ts', 'ogg', 'oga', 'opus']
 
 export interface Decoding {
   /** Length of the sound in ms, or why there is none; null after stop(). */

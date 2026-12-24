@@ -62,7 +62,7 @@ Windows SmartScreen may ask for confirmation.
 
 Code: [MIT](LICENSE). Models are downloaded from Hugging Face under their own licences:
 [Silero VAD](https://github.com/snakers4/silero-vad) (MIT), NVIDIA Nemotron 3.5 ASR Streaming and
-Nemotron 3 Diarization (OpenMDW-1.1), [Cohere Transcribe 2.0](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf), 3D-Speaker CAM++ and Tencent Hy-MT3 (Apache-2.0). They run on
+Nemotron 3 Diarization (OpenMDW-1.1), [Cohere Transcribe 2.0](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf) and its [nano](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf) version, 3D-Speaker CAM++ and Tencent Hy-MT3 (Apache-2.0). They run on
 [Transcribe.cpp](https://www.npmjs.com/package/transcribe-cpp), [llama.cpp](https://github.com/ggml-org/llama.cpp) and
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). Test audio comes from the ACL 60/60 set, the AMI corpus, FLEURS
 (all CC BY 4.0) and AISHELL-4 (Apache-2.0) and is not part of this repository.

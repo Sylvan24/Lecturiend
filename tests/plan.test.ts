@@ -21,7 +21,9 @@ describe('session plan', () => {
   it('respects a manual choice', () => expect(run({ chosen: 'balanced', vramFreeMiB: 100, slow: ['balanced'] })).toEqual(['balanced', true, false, null]))
   it('translates afterwards when memory is short', () => {
     expect(run({ vramTotalMiB: 0, vramFreeMiB: 0, ramFreeMiB: 3000 })).toEqual(['cpu', false, true, 'low-memory'])
-    expect(run({ vramTotalMiB: 0, vramFreeMiB: 0, ramFreeMiB: 5000 })).toEqual(['cpu', false, false, null])
+    expect(run({ vramTotalMiB: 0, vramFreeMiB: 0, ramFreeMiB: 4400 })).toEqual(['cpu', false, false, null])
+    expect(run({ vramTotalMiB: 0, vramFreeMiB: 0, ramFreeMiB: 5000 })).toEqual(['cpu', true, false, null])
+    expect(run({ batch: true, vramTotalMiB: 0, vramFreeMiB: 0, ramFreeMiB: 5000 })).toEqual(['cpu', true, true, null])
     expect(run({ vramTotalMiB: 0, vramFreeMiB: 0 })).toEqual(['cpu', true, false, null])
   })
   it('always uses the accurate model for files and lets translation wait when memory is short', () => {

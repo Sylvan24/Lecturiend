@@ -12,25 +12,31 @@ what was tried: [RESEARCH.md](RESEARCH.md) from section 6.
 | --- | --- | --- | --- | --- | --- | --- |
 | Balanced, English to Chinese | 5.0 % | 1.4 % | 47.8 | 108 ms | 230 / 423 ms | 5.4 + 12.8 W |
 | Light, English to Chinese | 5.0 % | 1.4 % | 50.3 | 129 ms | 198 / 342 ms | 5.8 + 9.9 W |
-| Processor only, English to Chinese | 4.3 % | 1.4 % | 50.5 | 494 ms | 3614 / 4958 ms | 15.5 W |
+| Processor only, English to Chinese (phase IV) | 4.3 % | 1.4 % | 54.1 | 473 ms | **928 / 2306 ms** | not measurable, see below |
 | Balanced, Chinese to English (read sentences) | 13.1 % | 4.6 % | 20.1 | * | 180 / 450 ms | 5.9 + 10.9 W |
-| Processor, limited to 4 performance cores (75 s) | 3.1 % | 2.6 % | 53.4 | 478 ms | 1339 / 6972 ms | not measured |
+| Processor, limited to 4 performance cores (75 s, phase IV) | 3.1 % | 1.6 % | 53.4 | 1045 ms | 1790 / 3934 ms | not measured |
 
 Chinese is counted by character. \* The reference has no word times. BLEU of so few sentences moves by several points between runs.
-The processor tier now refines too: a third of the errors, but the final translation comes 2.7 s later than before, with the live translation
-on screen meanwhile. The former version had 2.9 % after refinement on a card and 4.3 % on the processor.
+The two processor rows are from phase IV; before, they had 3614 / 4958 ms at 1.4 %, and 1339 / 6972 ms at 2.6 %. The rows for graphics cards are from
+phase III; repeated in phase IV the balanced tier had the same error rates and 261 / 450 ms.
+
+Live energy could not be measured again: during phase IV the processor package stood at about 30 W whether idle or with 16 busy threads,
+because it was at its power limit with other programs running. The latencies above were taken under that limit too. The values
+in the table for cards are those of phase III, and no saving in live sessions is claimed.
 
 **Files**, balanced tier, whole recordings:
 
-| Recording | Length | Time | Error rate | BLEU | Extra energy per hour of audio |
-| --- | --- | --- | --- | --- | --- |
-| Lectures, development set | 53 min | 112 s | 4.1 % | 59.2 | 2.1 Wh |
-| Lectures, blind set | 53 min | 107 s | 8.2 % | 58.7 | 1.8 Wh |
-| Chinese, read sentences | 28 min | 58 s | 3.7 % | 25.3 | 2.1 Wh |
-| Lectures on the processor alone | 2 min | 30 s | 0.9 % ** | 54.1 | 4.1 Wh |
-| The former way (live engine at full speed), development set | 53 min | 506 s | 5.4 % | 57.3 | 8.1 Wh |
+| Recording | Length | Time | Error rate | BLEU | Extra energy per hour of audio | Phase III |
+| --- | --- | --- | --- | --- | --- | --- |
+| Lectures, development set | 53 min | **65 s** | 4.0 % | 58.9 | 1.0 to 1.2 Wh | 112 s, 4.1 %, 59.2, 2.1 Wh |
+| Lectures, blind set | 53 min | **65 s** | 8.2 % | 58.9 | 1.1 Wh | 107 s, 8.2 %, 58.7, 1.8 Wh |
+| Chinese, read sentences | 28 min | **33 s** | 3.5 % | 25.2 | 1.1 Wh | 58 s, 3.7 %, 25.3, 2.1 Wh |
+| Four TED talks and an excerpt, never used before | 78 min | 96 s | 2.1 % | - | 1.1 Wh | not measured |
+| Lectures, processor tier, quick model | 4 min | 42 s | 2.6 % | | | |
+| Lectures, processor tier, 2B model | 4 min | 74 s | 2.6 % | | | |
 
-\*\* An easy stretch; not comparable with the whole recording.
+The energy is that of the processor package and the card above idle. Nearly all of it is the card, whose idle draw moved between 42 and 61 W
+that day, so these values are uncertain by about a quarter. The TED recordings are TED-LIUM's long-form test (CC BY-NC-ND), used locally only.
 
 **A long file in the app**: an MP3 of 3 h 33 min (the development set four times). Reading it took 18 s. During the run it was paused, the engine was
 killed, a live session was started in between, the whole app was killed, and it was restarted twice. The result: 2037 captions, none overlapping,
@@ -42,9 +48,9 @@ between 0.43 and 0.51 GB, its reserved memory between 3.5 and 4.8 GB without a t
 | High quality | 8.4 GB | 6.8 GB |
 | Balanced | 5.1 GB | 3.4 GB |
 | Light | 4.5 GB | 2.9 GB |
-| File transcription, balanced | 4.8 GB | - |
+| File transcription, balanced (phase IV, four translations at once) | 6.2 GB | - |
 
-Processor tier: engine 3.3 GB and translator 1.6 GB of main memory with refinement, 1.8 GB and 1.6 GB without.
+Processor tier, live: engine 2.2 GB and translator about 2.1 GB of main memory with refinement by the quick model (3.4 GB with the 2B model), 1.7 GB for the engine without.
 
 # Earlier versions
 

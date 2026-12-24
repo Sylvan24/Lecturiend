@@ -45,6 +45,14 @@
 #define MINIAUDIO_IMPLEMENTATION
 #include "third_party/miniaudio.h"
 
+#define STB_VORBIS_NO_PUSHDATA_API
+#include "third_party/stb_vorbis.c"
+#undef L
+#undef C
+#undef R
+
+#include "ogg.h"
+
 #define SAMPLE_RATE 16000
 #define RING_SECONDS 20
 
@@ -337,11 +345,93 @@ static void wav_header(FILE *f, LONG64 frames) {
  * Works block by block, so the length of the file does not matter for memory.
  * Gaps between time stamps become silence: captions must fit the video.
  */
+static int decode_vorbis(FILE *in, const wchar_t *out) {
+    int error = 0;
+    stb_vorbis *v = stb_vorbis_open_file(in, TRUE, &error, NULL);
+    if (!v) {
+        status_line("{\"event\":\"error\",\"stage\":\"codec\",\"code\":\"vorbis %d\"}", error);
+        return 6;
+    }
+    stb_vorbis_info info = stb_vorbis_get_info(v);
+    LONG64 total = (LONG64)stb_vorbis_stream_length_in_samples(v) * 1000 / info.sample_rate, written = 0;
+    ma_data_converter conv;
+    ma_data_converter_config cfg = ma_data_converter_config_init(ma_format_f32, ma_format_s16, (ma_uint32)info.channels, 1, info.sample_rate, SAMPLE_RATE);
+    cfg.resampling.algorithm = ma_resample_algorithm_linear;
+    cfg.resampling.linear.lpfOrder = 8;
+    if (ma_data_converter_init(&cfg, NULL, &conv) != MA_SUCCESS) return 6;
+    FILE *f = _wfopen(out, L"wb");
+    if (!f) return 7;
+    wav_header(f, 0);
+    g_stop = 0;
+    CreateThread(NULL, 0, stdin_watch, CreateEventW(NULL, TRUE, FALSE, NULL), 0, NULL);
+    static float pcm[16384];
+    static ma_int16 small[16384];
+    ULONGLONG said = 0;
+    int code = 0, n;
+    while (!g_stop && !code && (n = stb_vorbis_get_samples_float_interleaved(v, info.channels, pcm, 16384)) > 0) {
+        const float *src = pcm;
+        for (ma_uint64 left = (ma_uint64)n; left && !code;) {
+            ma_uint64 a = left, b = 16384;
+            if (ma_data_converter_process_pcm_frames(&conv, src, &a, small, &b) != MA_SUCCESS || (!a && !b)) break;
+            if (fwrite(small, 2, (size_t)b, f) != b) code = 7;
+            written += (LONG64)b;
+            src += a * (ma_uint64)info.channels;
+            left -= a;
+        }
+        if (GetTickCount64() - said > 200) {
+            said = GetTickCount64();
+            status_line("{\"event\":\"progress\",\"ms\":%lld,\"total\":%lld}", (long long)(written / 16), (long long)total);
+        }
+    }
+    wav_header(f, written);
+    if (fclose(f)) code = 7;
+    if (g_stop) code = 8;
+    if (!code) status_line("{\"event\":\"done\",\"ms\":%lld}", (long long)(written / 16));
+    return code;
+}
+
+/* Missing from the headers of MinGW-w64, but not from its library. */
+STDAPI MFCreateMFByteStreamOnStream(IStream *stream, IMFByteStream **out);
+
+/* A reader for an Ogg Opus file; NULL when it is not one. */
+static IMFSourceReader *open_opus(FILE *f) {
+    IMFSourceReader *reader = NULL;
+    bytes_t mkv = {0};
+    IStream *mem = NULL;
+    IMFByteStream *bs = NULL;
+    IMFAttributes *attr = NULL;
+    ULONG done;
+    if (!opus_to_matroska(f, &mkv) && mkv.n < 0x7fffffff && SUCCEEDED(CreateStreamOnHGlobal(NULL, TRUE, &mem)) &&
+        SUCCEEDED(IStream_Write(mem, mkv.p, (ULONG)mkv.n, &done)) && done == mkv.n &&
+        SUCCEEDED(IStream_Seek(mem, (LARGE_INTEGER){0}, STREAM_SEEK_SET, NULL)) && SUCCEEDED(MFCreateMFByteStreamOnStream(mem, &bs))) {
+        if (SUCCEEDED(IMFByteStream_QueryInterface(bs, &IID_IMFAttributes, (void **)&attr))) {
+            IMFAttributes_SetString(attr, &MF_BYTESTREAM_CONTENT_TYPE, L"video/x-matroska");
+            IMFAttributes_Release(attr);
+        }
+        MFCreateSourceReaderFromByteStream(bs, NULL, &reader);
+        IMFByteStream_Release(bs);
+    }
+    if (mem) IStream_Release(mem);
+    free(mkv.p);
+    return reader;
+}
+
 static int decode(const wchar_t *in, const wchar_t *out) {
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) return 3;
     IMFSourceReader *reader = NULL;
-    HRESULT hr = MFCreateSourceReaderFromURL(in, NULL, &reader);
+    FILE *ogg = _wfopen(in, L"rb");
+    if (ogg) {
+        char start[64] = {0};
+        size_t n = fread(start, 1, sizeof start, ogg);
+        rewind(ogg);
+        if (n > 35 && !memcmp(start, "OggS", 4)) {
+            if (!memcmp(start + 28, "\x01vorbis", 7)) return decode_vorbis(ogg, out);
+            reader = open_opus(ogg);
+        }
+        fclose(ogg);
+    }
+    HRESULT hr = reader ? S_OK : MFCreateSourceReaderFromURL(in, NULL, &reader);
     if (FAILED(hr)) {
         status_line("{\"event\":\"error\",\"stage\":\"open\",\"code\":\"0x%08lx\"}", (unsigned long)hr);
         return hr == MF_E_UNSUPPORTED_BYTESTREAM_TYPE ? 6 : 5;

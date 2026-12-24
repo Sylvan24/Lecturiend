@@ -9,7 +9,7 @@ flowchart LR
   W --> P[Speaker tracking<br/>Nemotron 3 Diarization, CAM++]
   S -->|words as they are spoken| U[Captions]
   S --> G[Segmenter]
-  G -->|one sentence of audio| R[Refinement<br/>Cohere Transcribe 2.0]
+  G -->|one sentence of audio| R[Refinement with glossary<br/>Cohere Transcribe 2.0]
   R --> T[Translation<br/>Hy-MT3 in llama-server]
   S -->|unfinished sentence| T
   T --> U
@@ -51,18 +51,25 @@ engine's main thread over a 40 s real-time run showed it idle 96.5 % of the time
 could save at most about 3.5 % of one core and would not change latency.
 
 **Two recognisers.** The streaming model never revises a word, which keeps captions calm, but it makes more mistakes. When a
-sentence ends, a stronger model hears it again and replaces the text once. That model accepts no glossary, so terms are put back where the
-streaming model heard them (`restoreTerms`). If its output is empty, loops,
+sentence ends, a stronger model hears it again and replaces the text once: the 2B model on a card of 6 GB or more, its 450M sibling
+("nano") otherwise. If its output is empty, loops,
 or strays too far from the stream, the stream's text stays (`text.ts`, `chooseTranscript`).
 
-**Sentence ends are found early.** While someone speaks without pausing, and only on a graphics card, the refiner reads the unfinished part every two
-seconds. If it finds a finished sentence, that text is used at once.
+**Glossary terms are checked, not favoured.** The published recognition library takes no glossary for this model. `native/transcribe.patch`
+adds one: the text is decoded as usual, then each place where a term could begin is judged against the sound with and without the term
+(RESEARCH.md, 15). `scripts/build-recognizer.mjs` builds the library from pinned source during `npm run setup`. If no compiler is found, the
+published library stays and terms are put back where the streaming model heard them (`restoreTerms`).
+
+**Sentence ends are found early.** While someone speaks without pausing, the refiner reads the unfinished part every four seconds, on a
+processor only if it is fast enough. If it finds a finished sentence, that text is used at once. On a processor the second pass also starts
+0.2 s into a pause, before it is certain that the sentence has ended (`earlyDue`).
 
 **Live translation follows the words, not a clock.** It runs when enough new words have arrived, at a clause end, and in a pause, where the
 open sentence is translated as a whole; that result is reused if the sentence ends there.
 
-**Files are not treated as lectures.** `batch.ts` hears each stretch of up to 28 s once with the accurate model instead of streaming and
-correcting. An imported file is a session whose recording is made by copying its sound (`main/decode.ts`), so pausing, crash recovery and
+**Files are not treated as lectures.** `batch.ts` plans pieces of up to 28 s with voice activity alone, running ahead of recognition, and has the
+accurate model hear four at a time. Where the speaker made no pause, pieces overlap by some seconds and are joined at a word that both heard
+(`joinWords`). Four conversations are translated at once, each a run of 12 sentences. Speakers are found in blocks of a minute. An imported file is a session whose recording is made by copying its sound (`main/decode.ts`), so pausing, crash recovery and
 retries are those of an interrupted lecture. Files wait in a queue and give way to a live session (`main/session.ts`).
 
 **Subtitles are made at export** (`main/subtitles.ts`): lines of at most 42 columns, long captions divided where the text allows it, time to
