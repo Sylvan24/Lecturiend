@@ -41,7 +41,7 @@ export function Notice({ openSettings }: { openSettings(): void }) {
   const notice = useStore((s) => s.notice)
   if (!notice) return null
   // For files the detail is their name; elsewhere it is technical.
-  const name = notice.code.startsWith('import') || notice.code === 'job-failed' ? notice.detail : undefined
+  const name = /^(import|redo|job)/.test(notice.code) ? notice.detail : undefined
   return (
     <div className="notice" role="alert">
       <span>{name && <strong>{name} </strong>}{errorText(lang, notice.code)}</span>
@@ -65,7 +65,7 @@ export function Row({ label, hint, children }: { label: string; hint?: ReactNode
   )
 }
 
-export function Confirm({ text, action, onYes, onNo }: { text: string; action: string; onYes(): void; onNo(): void }) {
+export function Confirm({ text, action, harmless, onYes, onNo }: { text: string; action: string; harmless?: boolean; onYes(): void; onNo(): void }) {
   const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => ref.current?.showModal(), [])
@@ -74,7 +74,7 @@ export function Confirm({ text, action, onYes, onNo }: { text: string; action: s
       <p>{text}</p>
       <div className="actions">
         <button className="btn" autoFocus onClick={onNo}>{t('cancel')}</button>
-        <button className="btn danger" onClick={onYes}>{action}</button>
+        <button className={`btn ${harmless ? 'primary' : 'danger'}`} onClick={onYes}>{action}</button>
       </div>
     </dialog>
   )

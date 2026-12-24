@@ -27,6 +27,19 @@ describe('translation loop', () => {
       expect(e.translated.length).toBe(drafts)
     }
   })
+  it('looks for sentence ends less often where there are hardly any', async () => {
+    for (const [answer, least, most] of [['and so on without an end', 25, 45], ['One sentence. And the next', 100, 100]] as const) {
+      const e = bare()
+      let looks = 0
+      e.refiner = { run: async () => (looks++, answer) }
+      e.history = { slice: () => new Float32Array(1) }
+      e.segmenter = { pending: [{ text: 'One', t0: 0, t1: 100 }], cutAfter: () => ({}) }
+      e.finishSentence = e.showLive = () => {}
+      for (let i = 0; i < 100; i++) await e.probe()
+      expect(looks).toBeGreaterThanOrEqual(least)
+      expect(looks).toBeLessThanOrEqual(most)
+    }
+  })
   it('does not overlook a sentence that arrives while it is about to stop', async () => {
     const e = bare()
     void e.translateLoop() // finds nothing to do and is on its way out

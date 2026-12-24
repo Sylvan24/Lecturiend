@@ -29,6 +29,12 @@ const TOKEN_DELAY_MAX_MS = 850
 const PROBE_FROM_MS = 4500
 const PROBE_EVERY_MS = 4000
 const PROBE_EVERY_ECO_MS = 8000
+/**
+ * In lectures every third such look finds a sentence end, in Chinese meetings hardly one in twenty. While fewer than
+ * this share of the recent ones did, only one look in four is taken.
+ */
+const PROBE_WORTH = 0.1
+const PROBE_SKIP = 3
 /** Hearing a second of speech may cost a processor this much of a second for such a look. */
 const PROBE_LOAD_MAX = 0.2
 /** Further behind than this, optional work is dropped until recognition has caught up. */
@@ -164,6 +170,9 @@ export class Engine {
   protected guess: { id: number; text: string; tgt: Promise<string | null> } | null = null
   /** Second pass over an open sentence, made during the pause after it: what the stream had written, and the better text. */
   protected early: { id: number; src: string; text: string | null } | null = null
+  /** Share of looks for a sentence end that found one, recent ones counting more, and how many were left out since the last. */
+  protected probeYield = 0.35
+  protected probesSkipped = 0
   protected liveAgain = 0
   /** Characters of translation per character of speech, learned from finished captions. */
   protected growth = 0
@@ -582,14 +591,19 @@ export class Engine {
    */
   protected async probe(): Promise<void> {
     this.lastProbe = this.nowMs
+    if (this.probeYield < PROBE_WORTH && !this.finishing && this.probesSkipped < PROBE_SKIP) {
+      this.probesSkipped++
+      return
+    }
+    this.probesSkipped = 0
     const first = this.segmenter.pending[0]
     const from = Math.max(this.lastCutEnd, first.t0 - TOKEN_DELAY_MAX_MS)
     const text = await this.refiner!.run(this.history.slice(from, this.nowMs))
     if (this.segmenter.pending[0] !== first) return
     const end = lastInnerSentenceEnd(text)
-    if (end < 0) return
-    const head = text.slice(0, end).trim()
-    const cut = this.segmenter.cutAfter(locateBoundary(this.segmenter.pending, head, text.slice(end)))
+    const head = text.slice(0, Math.max(0, end)).trim()
+    const cut = end < 0 ? null : this.segmenter.cutAfter(locateBoundary(this.segmenter.pending, head, text.slice(end)))
+    this.probeYield += ((cut ? 1 : 0) - this.probeYield) * 0.1
     if (!cut) return
     this.finishSentence(cut, head)
     this.showLive()

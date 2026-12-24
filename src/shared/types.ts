@@ -91,6 +91,8 @@ export interface Segment {
   spk?: number
   /** Several people talk during this caption. */
   mixed?: boolean
+  /** What the user changed: 1 words, 2 translation, 4 speaker. */
+  edited?: number
 }
 
 export type Role = 'teacher' | 'student' | 'other'
@@ -177,6 +179,8 @@ export type ErrorCode =
   | 'import-missing'
   | 'import-disk'
   | 'job-failed'
+  | 'redo-done'
+  | 'redo-empty'
 
 /** Where each model runs: the id of a graphics unit, or null for the processor. */
 export interface Devices {
@@ -232,6 +236,10 @@ export interface SessionInfo {
   /** Recording up to this point has been transcribed; less than durationMs after an interruption. */
   processedMs: number
   incomplete: boolean
+  /** How far a second transcript of this recording has got, or null if none has been begun. */
+  redoMs: number | null
+  /** There is an earlier transcript to go back to. */
+  hasPrevious: boolean
 }
 
 export interface ModelStatus {

@@ -130,7 +130,7 @@ export async function initStore(): Promise<void> {
         patch({ stats: e.stats, backlog: e.stats.asrLagMs })
         break
       case 'notice':
-        notify(e.code, e.detail, e.code === 'recording-only' || e.code.startsWith('import') || e.code === 'job-failed')
+        notify(e.code, e.detail, e.code === 'recording-only' || e.code.startsWith('import') || e.code.startsWith('redo') || e.code === 'job-failed')
         break
     }
   })

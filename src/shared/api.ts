@@ -58,7 +58,14 @@ export interface Api {
   segments(id: string): Promise<Segment[]>
   renameSession(id: string, title: string): Promise<void>
   deleteSession(id: string): Promise<void>
-  saveSegment(id: string, s: Segment): Promise<void>
+  /** A correction by the user; returns all captions. */
+  editSegment(id: string, segment: number, change: Partial<Pick<Segment, 'src' | 'tgt' | 'spk'>>): Promise<Segment[]>
+  /** Transcribe a finished recording again with the most accurate method, keeping what the user corrected. */
+  redoSession(id: string): Promise<void>
+  /** Give up a second transcript that is not running. */
+  cancelRedo(id: string): Promise<void>
+  /** Go back to the transcript before the last one, or forward again. */
+  swapPrevious(id: string): Promise<void>
   speakers(id: string): Promise<Speaker[]>
   saveSpeaker(id: string, s: Pick<Speaker, 'id' | 'name' | 'role'>): Promise<Speaker[]>
   mergeSpeakers(id: string, from: number, into: number): Promise<Speaker[]>
@@ -82,7 +89,7 @@ export interface Api {
 export const API_METHODS = [
   'snapshot', 'setSettings', 'devices', 'hardware', 'chooseDataDir', 'modelStatus', 'downloadModels', 'cancelDownload',
   'removeModel', 'startSession', 'pauseSession', 'resumeSession', 'stopSession', 'deferSession', 'completeSession', 'importMedia', 'sessions', 'segments', 'renameSession',
-  'deleteSession', 'saveSegment', 'speakers', 'saveSpeaker', 'mergeSpeakers', 'enrolSpeaker', 'people', 'savePerson',
+  'deleteSession', 'editSegment', 'redoSession', 'cancelRedo', 'swapPrevious', 'speakers', 'saveSpeaker', 'mergeSpeakers', 'enrolSpeaker', 'people', 'savePerson',
   'deletePerson', 'exportSession', 'glossaries', 'saveGlossary', 'deleteGlossary', 'importTerms',
   'translateTerms', 'toggleOverlay', 'openLink', 'revealFile', 'checkUpdate'
 ] as const satisfies readonly (keyof Api)[]
@@ -91,6 +98,8 @@ export const API_METHODS = [
 export interface Completion {
   /** The current one, or empty. */
   id: string
+  /** It is transcribed for the second time. */
+  redo: boolean
   posMs: number
   endMs: number
   /** The sound is still being copied out of the media file. */

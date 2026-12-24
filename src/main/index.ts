@@ -194,12 +194,28 @@ const api: Api = {
     store.rename(id, String(title).slice(0, 200))
   },
   async deleteSession(id) {
-    if (id === runner.sessionId) return
+    const redo = store.redo(id)
+    if (runner.sessionId && (id === runner.sessionId || redo === runner.sessionId)) return
     runner.forget(id)
+    if (redo) runner.forget(redo)
     store.deleteSession(id)
   },
-  async saveSegment(id, s) {
-    store.saveSegment(id, s)
+  async editSegment(id, segment, change) {
+    store.editSegment(id, segment, change)
+    return store.segments(id)
+  },
+  async redoSession(id) {
+    runner.redo(id)
+  },
+  async cancelRedo(id) {
+    const redo = store.redo(id)
+    if (!redo || redo === runner.sessionId) return
+    runner.forget(redo)
+    store.deleteSession(redo)
+  },
+  async swapPrevious(id) {
+    store.swapPrevious(id)
+    changed(id)
   },
   async speakers(id) {
     return store.speakers(id)
@@ -209,7 +225,7 @@ const api: Api = {
     return changed(id)
   },
   async mergeSpeakers(id, from, into) {
-    store.mergeSpeakers(id, from, into)
+    store.mergeSpeakers(id, from, into, true)
     if (id === runner.sessionId) runner.merge(from, into)
     return changed(id)
   },

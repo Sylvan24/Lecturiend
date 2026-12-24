@@ -38,6 +38,7 @@ const zh = {
   rememberHint: '保存约 8 秒声音样本，以后上课自动认出此人。样本只存在这台电脑上，可在“设置”中删除。请先征得本人同意。',
   noPeople: '还没有记住任何声音。在字幕中点说话人的名字，即可选择记住。', peopleHint: '以后上课会自动认出这些人。声音样本只保存在这台电脑上。', recognise: '识别{name}', deletePerson: '删除“{name}”的声音样本？以后不会再自动认出此人，已有字幕中的名字会保留。',
   timeline: '说话人时间线', onlySpeaker: '只看此人的发言', incomplete: '未完成', incompleteHint: '录音已完整保存，还有约 {t} 没有转写。', completeNow: '现在转写', transcribing: '正在转写 {p}%', readingFile: '正在读取文件 {p}%', waiting: '排队中', notRead: '这个文件还没有开始转写。',
+  redo: '重新精细转写', redoConfirm: '用最准确的方式把录音重新转写一遍。你改过的文字、译文和说话人都会保留，录音不变。完成前仍显示现在的字幕，完成后也可以换回来。', redoing: '正在重新转写 {p}%', redoPaused: '重新转写已暂停', redoPausedHint: '重新转写已暂停，完成了 {p}%。现在显示的仍是原来的字幕。', goOn: '继续', giveUp: '放弃', swapPrevious: '换回上一版字幕', editedMark: '你修改过，重新转写时会保留', whoSaid: '这一句是谁说的',
   importMedia: '转写音视频文件', importMediaHint: '也可以把文件拖到这里，支持一次选多个。原文件不会被修改。',
   later: '稍后补全', laterHint: '录音已保存。之后可在“历史记录”里继续转写。', catchingUp: '还有 {t} 待转写', alreadyRecording: '已经开始录音，加载完成后会从头转写。'
 }
@@ -80,6 +81,7 @@ const en: typeof zh = {
   rememberHint: 'Keeps about 8 seconds of this voice to recognise the person in later lectures. It stays on this computer and can be deleted in Settings. Ask the person first.',
   noPeople: 'No voices remembered yet. Click a speaker’s name in the captions to remember one.', peopleHint: 'These people are recognised in later lectures. Voice samples stay on this computer.', recognise: 'Recognise {name}', deletePerson: 'Delete the voice sample of “{name}”? They will no longer be recognised. Names in existing transcripts stay.',
   timeline: 'Speaker timeline', onlySpeaker: 'Show only this speaker', incomplete: 'Incomplete', incompleteHint: 'The recording is safe. About {t} has not been transcribed.', completeNow: 'Transcribe now', transcribing: 'Transcribing, {p}%', readingFile: 'Reading the file, {p}%', waiting: 'Waiting', notRead: 'This file has not been transcribed yet.',
+  redo: 'Transcribe again in depth', redoConfirm: 'Transcribes the recording once more in the most accurate way. Words, translations and speakers you changed are kept, and so is the recording. You see the present captions until it is done, and can go back to them afterwards.', redoing: 'Transcribing again, {p}%', redoPaused: 'Second pass paused', redoPausedHint: 'Transcribing again is paused at {p}%. You still see the earlier captions.', goOn: 'Continue', giveUp: 'Give up', swapPrevious: 'Go back to the earlier captions', editedMark: 'You changed this; transcribing again keeps it', whoSaid: 'Who said this',
   importMedia: 'Transcribe files', importMediaHint: 'Or drop audio and video files here, several at once if you like. The originals are never changed.',
   later: 'Complete later', laterHint: 'The recording is saved. Continue any time from History.', catchingUp: '{t} still to transcribe', alreadyRecording: 'Recording has started. It is transcribed from the beginning once loading is done.'
 }
@@ -107,6 +109,8 @@ const errorsZh: Record<ErrorCode, string> = {
   'import-missing': '找不到原文件，可能已被移动或删除。放回原处后可以继续。',
   'import-disk': '磁盘空间不足，无法读取。每小时声音约需要 115 MB。',
   'job-failed': '转写多次中断，已停下。完成的部分已保存，可以稍后继续。',
+  'redo-done': '已重新转写完成，你改过的内容都保留了。不满意可以换回上一版。',
+  'redo-empty': '重新转写没有得到文字，字幕保持原样。',
   'was-slow': '上次这台电脑跟不上讲话，本次使用较轻的模型。可在“设置”中更改。'
 }
 const errorsEn: Record<ErrorCode, string> = {
@@ -130,6 +134,8 @@ const errorsEn: Record<ErrorCode, string> = {
   'import-missing': 'The original file was not found; it may have been moved or deleted. Put it back to continue.',
   'import-disk': 'There is not enough disk space to read this file. An hour of sound needs about 115 MB.',
   'job-failed': 'Transcription failed several times and has stopped. Finished parts are saved, and you can continue later.',
+  'redo-done': 'has been transcribed again. Everything you changed was kept, and you can go back to the earlier captions.',
+  'redo-empty': 'gave no text this time, so its captions stay as they were.',
   'was-slow': 'This computer could not keep up last time, so this session uses lighter models. You can change this in Settings.'
 }
 

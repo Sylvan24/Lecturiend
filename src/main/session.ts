@@ -173,6 +173,15 @@ export class SessionRunner {
     void this.next()
   }
 
+  /** Transcribe a finished recording once more, or go on with that. The first transcript stays until this one is complete. */
+  redo(id: string): void {
+    const redo = this.store().createRedo(id)
+    if (!redo || redo === this.sessionId || this.queue.includes(redo)) return
+    this.queue.push(redo)
+    this.pushCompletion()
+    void this.next()
+  }
+
   /** The app is about to quit: begin nothing new. */
   close(): void {
     this.hold = true
@@ -189,7 +198,10 @@ export class SessionRunner {
 
   private pushCompletion(): void {
     const id = this.completing ? this.sessionId! : ''
-    this.push.completion(id || this.queue.length ? { id, ...this.progress, queue: this.queue } : null)
+    // A second transcript is shown at the session it is for.
+    const shown = (x: string): string => (x && this.store().redoOf(x)) || x
+    const redo = id !== '' && shown(id) !== id
+    this.push.completion(id || this.queue.length ? { id: shown(id), redo, ...this.progress, queue: this.queue.map(shown) } : null)
   }
 
   /** Start on the next waiting recording if nothing is running. */
@@ -488,6 +500,7 @@ export class SessionRunner {
       const s = store.session(id)
       // Do not keep empty sessions that were cancelled at once.
       if (s && !this.completing && s.segmentCount === 0 && s.durationMs < 5000) store.deleteSession(id)
+      else if (complete && store.redoOf(id)) this.replace(id)
       else if (complete) store.setComplete(id)
     }
     if (powerSaveBlocker.isStarted(this.blocker)) powerSaveBlocker.stop(this.blocker)
@@ -501,6 +514,13 @@ export class SessionRunner {
     }
     this.ended.splice(0).forEach((f) => f())
     void this.next()
+  }
+
+  private replace(redoId: string): void {
+    const store = this.store()
+    const id = store.redoOf(redoId)!
+    const m = store.applyRedo(redoId)
+    this.push.engine({ type: 'notice', code: m ? 'redo-done' : 'redo-empty', detail: store.session(id)?.title })
   }
 
   pause(): void {

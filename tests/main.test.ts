@@ -16,7 +16,7 @@ import type { Segment, SessionInfo, Speaker } from '../src/shared/types'
 const dir = mkdtempSync(join(tmpdir(), 'lecturiend-'))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
-const info: SessionInfo = { id: 'x', title: 'Algebra <1>', startedAt: 0, durationMs: 9000, srcLang: 'en', tgtLang: 'zh', hasAudio: false, segmentCount: 2, processedMs: 9000, incomplete: false }
+const info: SessionInfo = { id: 'x', title: 'Algebra <1>', startedAt: 0, durationMs: 9000, srcLang: 'en', tgtLang: 'zh', hasAudio: false, segmentCount: 2, processedMs: 9000, incomplete: false, redoMs: null, hasPrevious: false }
 const segs: Segment[] = [
   { id: 1, t0: 0, t1: 1500, src: 'A & B', tgt: '甲和乙', done: true },
   { id: 2, t0: 3_661_001, t1: 3_661_001, src: '=SUM(A1)', tgt: '', done: true }
@@ -182,6 +182,73 @@ describe('store', () => {
     expect(s.samples(id).some((x) => x.id === 5)).toBe(false)
     expect(s.personSample(p.id)).toBeNull()
     expect(s.speakers(next)[0]).toMatchObject({ name: 'Ada', personId: null })
+    s.close()
+  })
+  it('never writes over what the user corrected', () => {
+    const s = new Store(join(dir, 'g.db'), dir)
+    const id = s.createSession('L', 'en', 'zh')
+    s.saveSegment(id, { ...segs[0], spk: 1 })
+    s.ensureSpeaker(id, 1, null)
+    s.ensureSpeaker(id, 2, null)
+    s.editSegment(id, 1, { src: 'A and B' })
+    s.editSegment(id, 1, { spk: 2 })
+    s.editSegment(id, 1, { spk: 99 }) // nobody
+    s.saveSegment(id, { ...segs[0], tgt: 'new', spk: 1 }) // the engine is still at work
+    expect(s.segments(id)[0]).toMatchObject({ src: 'A and B', tgt: 'new', spk: 2, edited: 5 })
+    s.close()
+  })
+  it('makes a second transcript beside the first and exchanges them only when it is complete', () => {
+    const p = join(dir, 'h.db')
+    let s = new Store(p, dir)
+    const id = s.createSession('Lecture', 'en', 'zh')
+    const cap = (n: number, src: string, spk: number): Segment => ({ id: n, t0: n * 3000, t1: n * 3000 + 2000, src, tgt: src, done: true, spk })
+    ;[cap(1, 'helo', 1), cap(2, 'my text', 1), cap(3, 'by', 2)].forEach((c) => s.saveSegment(id, c))
+    s.ensureSpeaker(id, 1, null)
+    s.ensureSpeaker(id, 2, null)
+    s.saveSpeaker(id, { id: 2, name: 'Ada', role: null })
+    s.editSegment(id, 2, { src: 'My text.' })
+    writeFileSync(s.audioPath(id), Buffer.alloc(44 + 32 * 12_000))
+    expect(s.createRedo(id)).toBeNull() // still being transcribed for the first time
+    s.setComplete(id)
+    const redo = s.createRedo(id)!
+    expect(s.createRedo(id)).toBe(redo)
+    expect(s.audioPath(redo)).toBe(s.audioPath(id))
+    s.saveSegment(redo, cap(1, 'Hello.', 5))
+    s.setProgress(redo, 5000, 12_000)
+    s.close()
+
+    s = new Store(p, dir) // the app was closed in between
+    expect(s.sessions().map((x) => x.id)).toEqual([id])
+    expect(s.sessions('Hello')).toEqual([])
+    expect(s.session(id)).toMatchObject({ redoMs: 5000, incomplete: false, hasPrevious: false })
+    expect(s.resumePoint(redo)).toMatchObject({ startMs: 5000, nextId: 2 })
+    expect(s.segments(id)[0].src).toBe('helo')
+    s.saveSegment(redo, cap(2, 'Wrong.', 5))
+    s.saveSegment(redo, cap(3, 'Bye.', 6))
+    s.saveSegment(redo, { ...cap(4, 'One more.', 7), t1: 14_900 })
+    for (const n of [5, 6, 7]) s.ensureSpeaker(redo, n, null)
+    s.saveSample(redo, 7, Int16Array.from([1, 2, 3]))
+    s.applyRedo(redo)
+    expect(s.segments(id).map((x) => [x.src, x.spk])).toEqual([['Hello.', 1], ['My text.', 1], ['Bye.', 2], ['One more.', 3]])
+    expect(s.speakers(id).map((x) => [x.id, x.name, x.hasSample])).toEqual([[1, '', false], [2, 'Ada', false], [3, '', true]])
+    expect(s.session(id)).toMatchObject({ redoMs: null, hasPrevious: true, hasAudio: true })
+    s.swapPrevious(id)
+    expect(s.segments(id).map((x) => x.src)).toEqual(['helo', 'My text.', 'by'])
+    expect(s.segments(id)[1].edited).toBe(1)
+    expect(s.speakers(id).map((x) => x.id)).toEqual([1, 2])
+    s.swapPrevious(id)
+    expect(s.segments(id).map((x) => x.src)).toEqual(['Hello.', 'My text.', 'Bye.', 'One more.'])
+    expect(s.speakers(id)).toHaveLength(3)
+
+    const again = s.createRedo(id)!
+    s.deleteSession(again) // given up
+    expect(s.session(id)!.hasAudio).toBe(true)
+    const empty = s.createRedo(id)!
+    expect(s.applyRedo(empty)).toBeNull()
+    expect(s.segments(id)).toHaveLength(4)
+    s.createRedo(id)
+    s.deleteSession(id)
+    expect(s.sessions()).toEqual([])
     s.close()
   })
   it('puts own terms before built-in ones and removes duplicates', () => {

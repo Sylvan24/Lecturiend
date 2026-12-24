@@ -3,6 +3,7 @@ import { existsSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { BUILTIN_GLOSSARIES } from '../shared/glossaries'
+import { EDITED_SPK, EDITED_SRC, EDITED_TGT, mergeTranscripts, type Merged } from './merge'
 import type { Glossary, GlossaryTerm, Person, Role, Segment, SessionInfo, Speaker } from '../shared/types'
 
 type Row = Record<string, string | number | null>
@@ -52,6 +53,16 @@ export class Store {
     this.addColumn('sessions', 'processed_ms', 'INTEGER NOT NULL DEFAULT 0')
     this.addColumn('sessions', 'incomplete', 'INTEGER NOT NULL DEFAULT 0')
     this.addColumn('sessions', 'keep_audio', 'INTEGER NOT NULL DEFAULT 1')
+    // What the user changed, so that no later pass writes over it.
+    this.addColumn('segments', 'edited', 'INTEGER NOT NULL DEFAULT 0')
+    this.addColumn('speakers', 'fixed', 'INTEGER NOT NULL DEFAULT 0')
+    // A second transcript in the making: a session of its own that nobody sees, for the recording of the first.
+    this.addColumn('sessions', 'redo_of', 'TEXT REFERENCES sessions(id) ON DELETE CASCADE')
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS previous (
+        session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, made_at INTEGER NOT NULL,
+        segments TEXT NOT NULL, speakers TEXT NOT NULL
+      )`)
     // The media file whose sound still has to be copied; NULL once the working copy is complete.
     this.addColumn('sessions', 'import_path', 'TEXT')
     this.recover()
@@ -77,7 +88,7 @@ export class Store {
 
   audioPath(id: string): string {
     if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error('bad session id')
-    return join(this.audioDir, `${id}.wav`)
+    return join(this.audioDir, `${this.redoOf(id) ?? id}.wav`)
   }
 
   createSession(title: string, srcLang: string, tgtLang: string, keepAudio = true, importPath: string | null = null): string {
@@ -125,14 +136,132 @@ export class Store {
     }
   }
 
+  /** A caption from the engine. Words the user has corrected meanwhile stay. */
   saveSegment(sessionId: string, s: Segment): void {
     this.db
       .prepare(
         `INSERT INTO segments (session_id, id, t0, t1, src, tgt, done, spk, mixed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (session_id, id) DO UPDATE SET t0 = excluded.t0, t1 = excluded.t1, src = excluded.src,
-           tgt = excluded.tgt, done = excluded.done, spk = excluded.spk, mixed = excluded.mixed`
+         ON CONFLICT (session_id, id) DO UPDATE SET t0 = excluded.t0, t1 = excluded.t1,
+           src = CASE WHEN edited & ${EDITED_SRC} THEN src ELSE excluded.src END,
+           tgt = CASE WHEN edited & ${EDITED_TGT} THEN tgt ELSE excluded.tgt END,
+           spk = CASE WHEN edited & ${EDITED_SPK} THEN spk ELSE excluded.spk END,
+           done = excluded.done, mixed = excluded.mixed`
       )
       .run(sessionId, s.id, s.t0, s.t1, s.src, s.tgt, s.done ? 1 : 0, s.spk ?? null, s.mixed ? 1 : 0)
+  }
+
+  /** A change made by the user. */
+  editSegment(sessionId: string, id: number, change: Partial<Pick<Segment, 'src' | 'tgt' | 'spk'>>): void {
+    const s = this.segments(sessionId).find((x) => x.id === id)
+    if (!s) return
+    const { src = s.src, tgt = s.tgt, spk = s.spk } = change
+    if (spk !== undefined && spk !== s.spk && !this.speakers(sessionId).some((x) => x.id === spk)) return
+    const edited = (s.edited ?? 0) | (src !== s.src ? EDITED_SRC : 0) | (tgt !== s.tgt ? EDITED_TGT : 0) | (spk !== s.spk ? EDITED_SPK : 0)
+    this.db
+      .prepare('UPDATE segments SET src = ?, tgt = ?, spk = ?, mixed = ?, edited = ? WHERE session_id = ? AND id = ?')
+      .run(src, tgt, spk ?? null, s.mixed && spk === s.spk ? 1 : 0, edited, sessionId, id)
+  }
+
+  // ---- a second transcript --------------------------------------------------
+
+  redoOf(id: string): string | null {
+    const r = this.db.prepare('SELECT redo_of AS o FROM sessions WHERE id = ?').get(id) as Row | undefined
+    return (r?.o as string | null) ?? null
+  }
+
+  /** The second transcript of this session that has been begun, if any. */
+  redo(id: string): string | null {
+    const r = this.db.prepare('SELECT id FROM sessions WHERE redo_of = ?').get(id) as Row | undefined
+    return (r?.id as string) ?? null
+  }
+
+  /** Begins a second transcript. The first one stays as it is until the second is complete. */
+  createRedo(id: string): string | null {
+    const s = this.session(id)
+    if (!s || s.incomplete || !s.hasAudio || this.redoOf(id)) return null
+    const begun = this.redo(id)
+    if (begun) return begun
+    const made = this.createSession(s.title, s.srcLang, s.tgtLang)
+    this.db.prepare('UPDATE sessions SET redo_of = ?, duration_ms = ? WHERE id = ?').run(id, s.durationMs, made)
+    return made
+  }
+
+  /** Puts the finished second transcript in the place of the first, except for what the user changed. The first is kept for `swapPrevious`. */
+  applyRedo(redoId: string): Merged | null {
+    const id = this.redoOf(redoId)
+    const fresh = this.segments(redoId)
+    if (!id) return null
+    const drop = (): void => void this.db.prepare('DELETE FROM sessions WHERE id = ?').run(redoId)
+    if (!fresh.length) {
+      drop()
+      return null
+    }
+    const fixed = (this.db.prepare('SELECT id FROM speakers WHERE session_id = ? AND (fixed = 1 OR name <> \'\' OR role IS NOT NULL)').all(id) as Row[]).map((r) => r.id as number)
+    const merged = mergeTranscripts(this.segments(id), fresh, new Set(fixed))
+    this.atomically(() => {
+      this.keepPrevious(id)
+      const known = new Set((this.db.prepare('SELECT id FROM speakers WHERE session_id = ?').all(id) as Row[]).map((r) => r.id as number))
+      for (const [n, now] of merged.speakers) {
+        if (known.has(now)) continue
+        known.add(now)
+        this.db
+          .prepare('INSERT INTO speakers (session_id, id, name, role, person_id, sample) SELECT ?, ?, name, role, person_id, sample FROM speakers WHERE session_id = ? AND id = ?')
+          .run(id, now, redoId, n)
+      }
+      this.replaceSegments(id, merged.segments)
+      drop()
+    })
+    return merged
+  }
+
+  private atomically(f: () => void): void {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      f()
+      this.db.exec('COMMIT')
+    } catch (e) {
+      this.db.exec('ROLLBACK')
+      throw e
+    }
+  }
+
+  private keepPrevious(id: string): void {
+    const seen = this.db.prepare('SELECT id, seen FROM speakers WHERE session_id = ?').all(id)
+    this.db
+      .prepare('INSERT OR REPLACE INTO previous (session_id, made_at, segments, speakers) VALUES (?, ?, ?, ?)')
+      .run(id, Date.now(), JSON.stringify(this.segments(id)), JSON.stringify(seen))
+  }
+
+  /** Also renews which speakers are listed: those with a caption, and those the user named. */
+  private replaceSegments(id: string, all: Segment[]): void {
+    this.db.prepare('DELETE FROM segments WHERE session_id = ?').run(id)
+    for (const s of all) {
+      this.saveSegment(id, s)
+      if (s.edited) this.db.prepare('UPDATE segments SET edited = ? WHERE session_id = ? AND id = ?').run(s.edited, id, s.id)
+    }
+    this.db
+      .prepare(`UPDATE speakers SET seen = 0 WHERE session_id = ? AND name = '' AND fixed = 0 AND id NOT IN (SELECT spk FROM segments WHERE session_id = ? AND spk IS NOT NULL)`)
+      .run(id, id)
+    for (const n of new Set(all.map((s) => s.spk))) if (n) this.show(id, n)
+  }
+
+  /** Gives a speaker the next free place in the list unless they have one. */
+  private show(id: string, n: number): void {
+    this.db.prepare('INSERT INTO speakers (session_id, id) VALUES (?, ?) ON CONFLICT DO NOTHING').run(id, n)
+    this.db
+      .prepare('UPDATE speakers SET seen = (SELECT MAX(seen) + 1 FROM speakers WHERE session_id = ?) WHERE session_id = ? AND id = ? AND seen = 0')
+      .run(id, id, n)
+  }
+
+  /** Exchanges the transcript with the one before it. Doing it twice changes nothing. */
+  swapPrevious(id: string): void {
+    const r = this.db.prepare('SELECT segments, speakers FROM previous WHERE session_id = ?').get(id) as { segments: string; speakers: string } | undefined
+    if (!r) return
+    this.atomically(() => {
+      this.keepPrevious(id)
+      for (const s of JSON.parse(r.speakers) as { id: number; seen: number }[]) this.db.prepare('UPDATE speakers SET seen = ? WHERE session_id = ? AND id = ?').run(s.seen, id, s.id)
+      this.replaceSegments(id, JSON.parse(r.segments) as Segment[])
+    })
   }
 
   // ---- speakers -----------------------------------------------------------
@@ -173,8 +302,10 @@ export class Store {
       .run(s.name.trim().slice(0, 60), s.role, sessionId, s.id)
   }
 
-  mergeSpeakers(sessionId: string, from: number, into: number): void {
+  /** `byUser`: a later pass must not take them apart again. */
+  mergeSpeakers(sessionId: string, from: number, into: number, byUser = false): void {
     if (from === into) return
+    if (byUser) this.db.prepare('UPDATE speakers SET fixed = 1 WHERE session_id = ? AND id = ?').run(sessionId, into)
     this.db.prepare('UPDATE segments SET spk = ? WHERE session_id = ? AND spk = ?').run(into, sessionId, from)
     this.db.prepare('DELETE FROM speakers WHERE session_id = ? AND id = ?').run(sessionId, from)
   }
@@ -251,7 +382,10 @@ export class Store {
   }
 
   deleteSession(id: string): void {
+    const redo = this.redoOf(id) !== null
     this.db.prepare('DELETE FROM sessions WHERE id = ?').run(id)
+    // The recording belongs to the first transcript.
+    if (redo) return
     // A process that was just stopped may hold the file for another moment.
     rmSync(this.audioPath(id), { force: true, recursive: true, maxRetries: 10, retryDelay: 50 })
   }
@@ -269,7 +403,7 @@ export class Store {
     const rows = this.db
       .prepare(
         `SELECT s.*, (SELECT COUNT(*) FROM segments g WHERE g.session_id = s.id) AS n
-         FROM sessions s ${where ? 'WHERE ' + where : ''} ORDER BY s.started_at DESC`
+         FROM sessions s WHERE s.redo_of IS NULL ${where ? 'AND ' + where : ''} ORDER BY s.started_at DESC`
       )
       .all(...like.flatMap((l) => [l, l, l])) as Row[]
     return rows.map((r) => this.info(r))
@@ -293,13 +427,20 @@ export class Store {
       hasAudio: existsSync(this.audioPath(r.id as string)),
       segmentCount: r.n as number,
       processedMs: r.processed_ms as number,
-      incomplete: r.incomplete === 1
+      incomplete: r.incomplete === 1,
+      redoMs: this.redoProgress(r.id as string),
+      hasPrevious: this.db.prepare('SELECT 1 FROM previous WHERE session_id = ?').get(r.id as string) !== undefined
     }
+  }
+
+  private redoProgress(id: string): number | null {
+    const r = this.db.prepare('SELECT processed_ms AS ms FROM sessions WHERE redo_of = ?').get(id) as Row | undefined
+    return r ? (r.ms as number) : null
   }
 
   segments(id: string): Segment[] {
     const rows = this.db
-      .prepare('SELECT id, t0, t1, src, tgt, done, spk, mixed FROM segments WHERE session_id = ? ORDER BY id')
+      .prepare('SELECT id, t0, t1, src, tgt, done, spk, mixed, edited FROM segments WHERE session_id = ? ORDER BY id')
       .all(id) as Row[]
     return rows.map((r) => ({
       id: r.id as number,
@@ -309,7 +450,8 @@ export class Store {
       tgt: r.tgt as string,
       done: r.done === 1,
       spk: (r.spk as number | null) ?? undefined,
-      mixed: r.mixed === 1
+      mixed: r.mixed === 1,
+      edited: r.edited as number
     }))
   }
 

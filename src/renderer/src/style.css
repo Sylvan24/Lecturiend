@@ -223,6 +223,11 @@ ul { list-style: none; padding: 0; }
 .menu button { display: block; width: 100%; text-align: left; padding: 7px 12px; border-radius: 6px; }
 .menu button:hover { background: var(--hover); }
 .stamp { align-self: start; border-radius: 5px; }
+.margin { display: grid; justify-items: end; align-content: start; gap: 4px; color: var(--soft); }
+.who { position: relative; display: grid; place-items: center; width: 24px; height: 22px; border-radius: 5px; opacity: 0; transition: opacity 0.15s; }
+.who select { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.caption:hover .who, .who:focus-within { opacity: 1; }
+.who:hover, .who:focus-within { background: var(--hover); color: var(--accent); }
 .stamp:hover:not(:disabled) { color: var(--accent); text-decoration: underline; }
 .stamp:disabled { opacity: 1; }
 .caption.now { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 16%, transparent), transparent 80%); border-radius: 8px; }
