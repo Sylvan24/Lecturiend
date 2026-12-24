@@ -1,10 +1,9 @@
 import { ArrowLeft, Download, FileAudio, History, Pause, PenLine, Play, RefreshCw, Search, Trash2, UserRound } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { CaptionMode, ExportFormat, Segment, SessionInfo, Speaker } from '../../shared/types'
 import { api, clock, useStore, useT } from './store'
 import { morph } from './motion'
-import { speakerLabel } from '../../shared/speakers'
-import { SpeakerEditor, SpeakerTag, SpeakerTimeline, startsTurn } from './speakers'
+import { SpeakerEditor, SpeakerPicker, SpeakerTag, SpeakerTimeline, startsTurn } from './speakers'
 import { LanguagePair } from './Live'
 import { Confirm, Notice, Segmented } from './ui'
 
@@ -90,11 +89,11 @@ function SessionList({ query, setQuery, openSettings, open }: { query: string; s
   )
 }
 
-function Editable({ value, onSave, className, query }: { value: string; onSave(v: string): void; className: string; query: string }) {
+function Editable({ value, onSave, className, lang, query }: { value: string; onSave(v: string): void; className: string; lang: string; query: string }) {
   const [edit, setEdit] = useState(false)
   if (!edit) {
     return (
-      <p className={className} tabIndex={0} onDoubleClick={() => setEdit(true)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), setEdit(true))}>
+      <p className={className} lang={lang} tabIndex={0} onDoubleClick={() => setEdit(true)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), setEdit(true))}>
         {mark(value, query)}
       </p>
     )
@@ -106,6 +105,7 @@ function Editable({ value, onSave, className, query }: { value: string; onSave(v
   return (
     <textarea
       className={className}
+      lang={lang}
       autoFocus
       defaultValue={value}
       ref={(el) => { if (el) { el.style.height = '0'; el.style.height = `${el.scrollHeight}px` } }}
@@ -119,28 +119,120 @@ function Editable({ value, onSave, className, query }: { value: string; onSave(v
   )
 }
 
+interface Actions {
+  seek(ms: number): void
+  save(id: number, change: Partial<Pick<Segment, 'src' | 'tgt' | 'spk'>>): void
+  editSpeaker(id: number, anchor: HTMLElement): void
+  pickSpeaker(s: Segment, anchor: HTMLElement): void
+}
+
+interface LineProps {
+  mode: CaptionMode
+  query: string
+  speakers: Speaker[]
+  hasAudio: boolean
+  srcLang: string
+  tgtLang: string
+  act: RefObject<Actions>
+}
+
+const Line = memo(function Line({ s, named, current, mode, query, speakers, hasAudio, srcLang, tgtLang, act }: LineProps & { s: Segment; named: boolean; current: boolean }) {
+  const t = useT()
+  return (
+    <article data-id={s.id} className={`caption${current ? ' now' : ''}`}>
+      <div className="margin">
+        <button className="stamp" disabled={!hasAudio} onClick={() => act.current.seek(s.t0)}>{clock(s.t0)}</button>
+        {s.edited ? <PenLine size={13} aria-label={t('editedMark')}><title>{t('editedMark')}</title></PenLine> : null}
+        {speakers.length > 1 && s.spk !== undefined && (
+          <button className="whose" title={t('whoSaid')} aria-label={t('whoSaid')} aria-haspopup="listbox" onClick={(e) => act.current.pickSpeaker(s, e.currentTarget)}><UserRound size={14} /></button>
+        )}
+      </div>
+      <div>
+        {named && <SpeakerTag s={s} speakers={speakers} onOpen={(id, anchor) => act.current.editSpeaker(id, anchor)} />}
+        {mode !== 'target' && <Editable className="src" lang={srcLang} query={query} value={s.src} onSave={(src) => act.current.save(s.id, { src })} />}
+        {mode !== 'source' && (s.tgt || srcLang !== tgtLang) && <Editable className="tgt" lang={tgtLang} query={query} value={s.tgt} onSave={(tgt) => act.current.save(s.id, { tgt })} />}
+      </div>
+    </article>
+  )
+})
+
+/** Captions of one block. Blocks far from what is visible are empty: a day of lectures has thousands of captions, and each costs memory in the page. */
+const BLOCK = 40
+
+const Block = memo(function Block({ items, before, now, open, ...rest }: LineProps & { items: Segment[]; before: Segment | undefined; now: number; open: boolean }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [near, setNear] = useState(open)
+  const height = useRef(items.length * 84)
+  useEffect(() => {
+    const el = ref.current!
+    const o = new IntersectionObserver((all) => {
+      const { isIntersecting, boundingClientRect } = all.at(-1)!
+      // Never take away the text someone is editing.
+      if (!isIntersecting && el.contains(document.activeElement)) return
+      if (!isIntersecting && boundingClientRect.height) height.current = boundingClientRect.height
+      setNear(isIntersecting)
+    }, { root: el.parentElement, rootMargin: '1500px 0px' })
+    o.observe(el)
+    return () => o.disconnect()
+  }, [])
+  return (
+    <div ref={ref} style={near ? undefined : { height: height.current }}>
+      {near && items.map((s, i) => <Line key={s.id} s={s} named={startsTurn(s, i ? items[i - 1] : before)} current={s.id === now} {...rest} />)}
+    </div>
+  )
+})
+
+/** Keeps the position to itself, so that playing does not draw the transcript four times a second. */
+function Player({ id, durationMs, audio, onTick, onJump, onPlaying }: { id: string; durationMs: number; audio: RefObject<HTMLAudioElement | null>; onTick(ms: number): void; onJump(): void; onPlaying(on: boolean): void }) {
+  const t = useT()
+  const [pos, setPos] = useState(0)
+  const [playing, setPlaying] = useState(false)
+  const turn = (on: boolean): void => {
+    setPlaying(on)
+    onPlaying(on)
+  }
+  const tick = (): void => {
+    const ms = (audio.current?.currentTime ?? 0) * 1000
+    setPos(ms)
+    onTick(ms)
+  }
+  return (
+    <div className="player">
+      <audio ref={audio} src={`recording://local/${id}`} preload="metadata" onTimeUpdate={tick} onPlay={() => turn(true)} onPause={() => turn(false)} />
+      <button className="icon" aria-label={t(playing ? 'pauseAudio' : 'play')} title={t(playing ? 'pauseAudio' : 'play')} onClick={() => void (playing ? audio.current?.pause() : audio.current?.play())}>
+        {playing ? <Pause size={18} /> : <Play size={18} />}
+      </button>
+      <span className="num">{clock(pos)}</span>
+      <input type="range" aria-label={t('position')} aria-valuetext={clock(pos)} min={0} max={Math.max(1, durationMs)} value={pos} onChange={(e) => { if (audio.current) { onJump(); audio.current.currentTime = Number(e.target.value) / 1000 } }} />
+      <span className="num">{clock(durationMs)}</span>
+    </div>
+  )
+}
+
 function Transcript({ info: opened, query, openSettings, back }: { info: SessionInfo; query: string; openSettings(): void; back(): void }) {
   const t = useT()
-  const lang = useStore((s) => s.settings.uiLang)
   const current = useStore((s) => s.sessionId)
   const [info, setInfo] = useState(opened)
   const completion = useStore((s) => s.completion)
   const [speakers, setSpeakers] = useState<Speaker[]>([])
   const [only, setOnly] = useState<number | null>(null)
   const [editing, setEditing] = useState<{ id: number; anchor: HTMLElement } | null>(null)
+  const [picking, setPicking] = useState<{ s: Segment; anchor: HTMLElement } | null>(null)
   const [title, setTitle] = useState(info.title)
   const [segs, setSegs] = useState<Segment[]>([])
   const [mode, setMode] = useState<CaptionMode>('both')
   const [find, setFind] = useState(query)
   const [now, setNow] = useState(-1)
   const [playing, setPlaying] = useState(false)
-  const [pos, setPos] = useState(0)
   const [confirm, setConfirm] = useState<'delete' | 'redo' | null>(null)
   const [menu, setMenu] = useState(false)
   const [failed, setFailed] = useState(false)
   const [exported, setExported] = useState<string | null>(null)
   const audio = useRef<HTMLAudioElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  const cursor = useRef<HTMLElement>(null)
+  /** The user chose a new place, so the captions go there even if the last one was out of sight. */
+  const jumped = useRef(false)
 
   const load = (): void => {
     void api.segments(info.id).then(setSegs)
@@ -152,29 +244,55 @@ function Transcript({ info: opened, query, openSettings, back }: { info: Session
   useEffect(() => api.on('speakers', (x) => x.id === info.id && setSpeakers(x.speakers)), [info.id])
   const refresh = (): void => void api.sessions('').then((all) => setInfo((i) => all.find((x) => x.id === i.id) ?? i))
   useEffect(refresh, [mine, queued])
+  const sought = useDeferredValue(find)
   const shown = useMemo(() => {
-    const q = find.trim().toLowerCase()
+    const q = sought.trim().toLowerCase()
     return segs.filter((s) => (only === null || s.spk === only) && (!q || s.src.toLowerCase().includes(q) || s.tgt.toLowerCase().includes(q)))
-  }, [segs, find, only])
+  }, [segs, sought, only])
+  const blocks = useMemo(() => {
+    const out: { items: Segment[]; before: Segment | undefined }[] = []
+    for (let i = 0; i < shown.length; i += BLOCK) out.push({ items: shown.slice(i, i + BLOCK), before: shown[i - 1] })
+    return out
+  }, [shown])
 
   const save = (id: number, change: Partial<Pick<Segment, 'src' | 'tgt' | 'spk'>>): void => {
     setSegs((all) => all.map((x) => (x.id === id ? { ...x, ...change } : x)))
-    void api.editSegment(info.id, id, change).then(setSegs)
+    void api.editSegment(info.id, id, change).then((now) => now && setSegs((all) => all.map((x) => (x.id === id ? now : x))))
   }
   const seek = (ms: number): void => {
     if (!audio.current) return
+    jumped.current = true
     audio.current.currentTime = ms / 1000
     void audio.current.play()
   }
-  const tick = (): void => {
-    const ms = (audio.current?.currentTime ?? 0) * 1000
-    setPos(ms)
-    const s = segs.findLast((x) => x.t0 <= ms + 50)
-    if (s && s.id !== now) {
-      setNow(s.id)
-      list.current?.querySelector(`[data-id="${s.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
-    }
+  const lineOf = (id: number): Element | null | undefined => list.current?.querySelector(`[data-id="${id}"]`)
+  const inSight = (id: number): boolean => {
+    const r = lineOf(id)?.getBoundingClientRect()
+    const b = list.current?.getBoundingClientRect()
+    return Boolean(r && b && r.bottom > b.top && r.top < b.bottom)
   }
+  const reveal = (id: number): void => {
+    const line = lineOf(id)
+    if (line) return line.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    // Its block is empty: go there first, which fills it.
+    const i = shown.findIndex((x) => x.id === id)
+    const block = list.current?.children[Math.floor(i / BLOCK)]
+    if (i < 0 || !block) return
+    const r = block.getBoundingClientRect()
+    list.current!.scrollTop += r.top + ((i % BLOCK) / BLOCK) * r.height - list.current!.getBoundingClientRect().top - list.current!.clientHeight / 2
+    setTimeout(() => lineOf(id)?.scrollIntoView({ block: 'center' }), 120)
+  }
+  const tick = (ms: number): void => {
+    if (cursor.current) cursor.current.style.left = `${(ms / Math.max(1, info.durationMs)) * 100}%`
+    const s = segs.findLast((x) => x.t0 <= ms + 50)
+    if (!s || s.id === now) return
+    // Someone who has scrolled away to read or is editing stays where they are.
+    if ((jumped.current || now < 0 || inSight(now)) && !(document.activeElement instanceof HTMLTextAreaElement)) reveal(s.id)
+    jumped.current = false
+    setNow(s.id)
+  }
+  const act = useRef<Actions>(null!)
+  act.current = { seek, save, editSpeaker: (id, anchor) => setEditing({ id, anchor }), pickSpeaker: (s, anchor) => setPicking({ s, anchor }) }
   const doExport = async (f: ExportFormat): Promise<void> => {
     setMenu(false)
     setFailed(false)
@@ -238,45 +356,19 @@ function Transcript({ info: opened, query, openSettings, back }: { info: Session
               </>}
         </div>
       )}
-      <SpeakerTimeline segments={segs} speakers={speakers} durationMs={info.durationMs} posMs={pos} only={only} onOnly={setOnly} onSeek={seek} onOpen={(id, anchor) => setEditing({ id, anchor })} />
+      <SpeakerTimeline segments={segs} speakers={speakers} durationMs={info.durationMs} cursor={cursor} only={only} onOnly={setOnly} onSeek={seek} onOpen={(id, anchor) => setEditing({ id, anchor })} />
       {editing && <SpeakerEditor key={editing.id} sessionId={info.id} {...editing} speakers={speakers} segments={segs} onClose={() => setEditing(null)} onChange={load} />}
+      {picking && <SpeakerPicker key={picking.s.id} anchor={picking.anchor} speakers={speakers} value={picking.s.spk} onPick={(spk) => save(picking.s.id, { spk })} onClose={() => setPicking(null)} />}
       <div className="scroll captions" ref={list}>
-        {shown.map((s, i) => (
-          <article key={s.id} data-id={s.id} className={`caption${s.id === now && playing ? ' now' : ''}`}>
-            <div className="margin">
-              <button className="stamp" disabled={!info.hasAudio} onClick={() => seek(s.t0)}>{clock(s.t0)}</button>
-              {s.edited ? <PenLine size={13} aria-label={t('editedMark')}><title>{t('editedMark')}</title></PenLine> : null}
-              {speakers.length > 1 && s.spk !== undefined && (
-                <label className="who" title={t('whoSaid')}>
-                  <UserRound size={14} />
-                  <select aria-label={t('whoSaid')} value={s.spk || ''} onChange={(e) => save(s.id, { spk: Number(e.target.value) })}>
-                    {!s.spk && <option value="" disabled>{speakerLabel(speakers, 0, lang)}</option>}
-                    {speakers.map((x) => <option key={x.id} value={x.id}>{speakerLabel(speakers, x.id, lang)}</option>)}
-                  </select>
-                </label>
-              )}
-            </div>
-            <div>
-              {startsTurn(s, shown[i - 1]) && <SpeakerTag s={s} speakers={speakers} onOpen={(id, anchor) => setEditing({ id, anchor })} />}
-              {mode !== 'target' && <Editable className="src" query={find} value={s.src} onSave={(src) => save(s.id, { src })} />}
-              {mode !== 'source' && (s.tgt || info.srcLang !== info.tgtLang) && <Editable className="tgt" query={find} value={s.tgt} onSave={(tgt) => save(s.id, { tgt })} />}
-            </div>
-          </article>
+        {blocks.map((b, i) => (
+          <Block key={i} open={i < 2} items={b.items} before={b.before} now={playing && b.items.some((x) => x.id === now) ? now : -1} mode={mode} query={sought} speakers={speakers} hasAudio={info.hasAudio} srcLang={info.srcLang} tgtLang={info.tgtLang} act={act} />
         ))}
       </div>
       {info.hasAudio ? (
-        <div className="player">
-          <audio ref={audio} src={`recording://local/${info.id}`} preload="metadata" onTimeUpdate={tick} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />
-          <button className="icon" aria-label={t(playing ? 'pauseAudio' : 'play')} onClick={() => void (playing ? audio.current?.pause() : audio.current?.play())}>
-            {playing ? <Pause size={18} /> : <Play size={18} />}
-          </button>
-          <span className="num">{clock(pos)}</span>
-          <input type="range" aria-label={t('play')} min={0} max={Math.max(1, info.durationMs)} value={pos} onChange={(e) => { if (audio.current) audio.current.currentTime = Number(e.target.value) / 1000 }} />
-          <span className="num">{clock(info.durationMs)}</span>
-        </div>
+        <Player id={info.id} durationMs={info.durationMs} audio={audio} onTick={tick} onJump={() => (jumped.current = true)} onPlaying={setPlaying} />
       ) : <p className="hint player">{t('noAudio')}</p>}
       {confirm === 'redo' && (
-        <Confirm harmless text={t('redoConfirm')} action={t('redo')} onNo={() => setConfirm(null)} onYes={() => { setConfirm(null); void api.redoSession(info.id).then(refresh) }} />
+        <Confirm harmless text={info.oldEdits ? `${t('redoConfirm')} ${t('redoOld')}` : t('redoConfirm')} action={t('redo')} onNo={() => setConfirm(null)} onYes={() => { setConfirm(null); void api.redoSession(info.id).then(refresh) }} />
       )}
       {confirm === 'delete' && (
         <Confirm text={t('deleteConfirm', { name: title })} action={t('delete')} onNo={() => setConfirm(null)} onYes={() => void api.deleteSession(info.id).then(back)} />

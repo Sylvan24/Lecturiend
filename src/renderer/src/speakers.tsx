@@ -1,5 +1,5 @@
 import { Check, UserRoundCheck, Users } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { likelyTeacher, severalLabel, speakerLabel, talkTime } from '../../shared/speakers'
 import type { Role, Segment, Speaker } from '../../shared/types'
 import { api, clock, useStore, useT } from './store'
@@ -28,6 +28,40 @@ export function SpeakerTag({ s, speakers, onOpen }: { s: Segment; speakers: Spea
 export const startsTurn = (s: Segment, before: Segment | undefined): boolean =>
   s.spk !== undefined && (before === undefined || before.spk !== s.spk || (s.mixed ?? false) !== (before.mixed ?? false))
 
+/** Puts an open popover next to what was pressed, inside the window. */
+function placeAt(el: HTMLElement, anchor: HTMLElement): void {
+  el.showPopover()
+  const a = anchor.getBoundingClientRect()
+  el.style.left = `${Math.min(a.left, innerWidth - el.offsetWidth - 12)}px`
+  el.style.top = `${a.bottom + 6 + el.offsetHeight > innerHeight ? Math.max(8, a.top - el.offsetHeight - 6) : a.bottom + 6}px`
+}
+
+/** Who said this one caption. One list for the whole transcript instead of one in every caption. */
+export function SpeakerPicker({ anchor, speakers, value, onPick, onClose }: { anchor: HTMLElement; speakers: Speaker[]; value: number | undefined; onPick(id: number): void; onClose(): void }) {
+  const t = useT()
+  const lang = useStore((x) => x.settings.uiLang)
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    placeAt(ref.current!, anchor)
+    ;(ref.current!.querySelector<HTMLElement>('[aria-selected="true"]') ?? ref.current!.querySelector('button'))?.focus()
+  }, [anchor])
+  return (
+    <div ref={ref} popover="auto" role="listbox" aria-label={t('whoSaid')} className="speaker-picker" onToggle={(e) => e.newState === 'closed' && onClose()}
+      onKeyDown={(e) => {
+        const next = e.key === 'ArrowDown' ? 'nextElementSibling' : e.key === 'ArrowUp' ? 'previousElementSibling' : null
+        if (!next) return
+        e.preventDefault()
+        ;(document.activeElement?.[next] as HTMLElement | null)?.focus()
+      }}>
+      {speakers.map((s) => (
+        <button key={s.id} role="option" aria-selected={s.id === value} onClick={() => { if (s.id !== value) onPick(s.id); ref.current?.hidePopover() }}>
+          <i style={{ background: speakerColor(speakers, s.id) }} />{speakerLabel(speakers, s.id, lang)}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 /** Name, role, merge and remember one voice. */
 export function SpeakerEditor({ sessionId, id, speakers, segments, anchor, onClose, onChange }: {
   sessionId: string
@@ -45,13 +79,7 @@ export function SpeakerEditor({ sessionId, id, speakers, segments, anchor, onClo
   const ref = useRef<HTMLDivElement>(null)
   const [name, setName] = useState(speaker?.name ?? '')
   const [saved, setSaved] = useState(Boolean(speaker?.personId))
-  useEffect(() => {
-    const el = ref.current!
-    el.showPopover()
-    const a = anchor.getBoundingClientRect()
-    el.style.left = `${Math.min(a.left, innerWidth - el.offsetWidth - 12)}px`
-    el.style.top = `${a.bottom + 6 + el.offsetHeight > innerHeight ? Math.max(8, a.top - el.offsetHeight - 6) : a.bottom + 6}px`
-  }, [anchor])
+  useEffect(() => placeAt(ref.current!, anchor), [anchor])
   if (!speaker) return null
   const save = (p: Partial<Speaker>): Promise<unknown> => api.saveSpeaker(sessionId, { id, name: name.trim(), role: speaker.role, ...p })
   const others = speakers.filter((s) => s.id !== id)
@@ -89,11 +117,12 @@ export function SpeakerEditor({ sessionId, id, speakers, segments, anchor, onClo
 }
 
 /** Who spoke when, over the whole session. Click to jump there. */
-export function SpeakerTimeline({ segments, speakers, durationMs, posMs, only, onOnly, onSeek, onOpen }: {
+export function SpeakerTimeline({ segments, speakers, durationMs, cursor, only, onOnly, onSeek, onOpen }: {
   segments: Segment[]
   speakers: Speaker[]
   durationMs: number
-  posMs: number
+  /** The line that shows the position; the player moves it. */
+  cursor: RefObject<HTMLElement | null>
   only: number | null
   onOnly(id: number | null): void
   onSeek(ms: number): void
@@ -103,7 +132,7 @@ export function SpeakerTimeline({ segments, speakers, durationMs, posMs, only, o
   const lang = useStore((x) => x.settings.uiLang)
   const canvas = useRef<HTMLCanvasElement>(null)
   const theme = useStore((x) => x.settings.theme)
-  const time = talkTime(segments)
+  const time = useMemo(() => talkTime(segments), [segments])
   const total = Math.max(1, durationMs)
   useEffect(() => {
     const c = canvas.current
@@ -133,7 +162,7 @@ export function SpeakerTimeline({ segments, speakers, durationMs, posMs, only, o
     <div className="timeline">
       <div className="track" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onSeek(((e.clientX - r.left) / r.width) * total) }}>
         <canvas ref={canvas} role="img" aria-label={t('timeline')} />
-        <i style={{ left: `${(posMs / total) * 100}%` }} />
+        <i ref={cursor} style={{ left: 0 }} />
       </div>
       <div className="who">
         <Users size={15} aria-hidden />

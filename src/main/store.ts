@@ -11,6 +11,19 @@ type Row = Record<string, string | number | null>
 const toBlob = (pcm: Int16Array): Uint8Array => new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength)
 const toPcm = (b: Uint8Array): Int16Array => new Int16Array(new Uint8Array(b).buffer)
 
+const CAPTION = 'id, t0, t1, src, tgt, done, spk, mixed, edited'
+const toSegment = (r: Row): Segment => ({
+  id: r.id as number,
+  t0: r.t0 as number,
+  t1: r.t1 as number,
+  src: r.src as string,
+  tgt: r.tgt as string,
+  done: r.done === 1,
+  spk: (r.spk as number | null) ?? undefined,
+  mixed: r.mixed === 1,
+  edited: r.edited as number
+})
+
 /** Transcripts and glossaries in one SQLite file. Every caption is saved as soon as it exists. */
 export class Store {
   private readonly db: DatabaseSync
@@ -24,6 +37,7 @@ export class Store {
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = NORMAL;
       PRAGMA foreign_keys = ON;
+      PRAGMA secure_delete = ON;
       CREATE TABLE IF NOT EXISTS sessions (
         id TEXT PRIMARY KEY, title TEXT NOT NULL, started_at INTEGER NOT NULL,
         duration_ms INTEGER NOT NULL DEFAULT 0, src_lang TEXT NOT NULL, tgt_lang TEXT NOT NULL
@@ -53,8 +67,9 @@ export class Store {
     this.addColumn('sessions', 'processed_ms', 'INTEGER NOT NULL DEFAULT 0')
     this.addColumn('sessions', 'incomplete', 'INTEGER NOT NULL DEFAULT 0')
     this.addColumn('sessions', 'keep_audio', 'INTEGER NOT NULL DEFAULT 1')
-    // What the user changed, so that no later pass writes over it.
-    this.addColumn('segments', 'edited', 'INTEGER NOT NULL DEFAULT 0')
+    // What the user changed, so that no later pass writes over it. For transcripts that are older than this column nobody knows.
+    this.addColumn('sessions', 'old_edits', 'INTEGER NOT NULL DEFAULT 0')
+    if (this.addColumn('segments', 'edited', 'INTEGER NOT NULL DEFAULT 0')) this.db.exec('UPDATE sessions SET old_edits = 1')
     this.addColumn('speakers', 'fixed', 'INTEGER NOT NULL DEFAULT 0')
     // A second transcript in the making: a session of its own that nobody sees, for the recording of the first.
     this.addColumn('sessions', 'redo_of', 'TEXT REFERENCES sessions(id) ON DELETE CASCADE')
@@ -68,9 +83,11 @@ export class Store {
     this.recover()
   }
 
-  private addColumn(table: string, name: string, type: string): void {
+  /** Returns true if the column is new. */
+  private addColumn(table: string, name: string, type: string): boolean {
     const has = (this.db.prepare(`PRAGMA table_info(${table})`).all() as Row[]).some((c) => c.name === name)
     if (!has) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`)
+    return !has
   }
 
   /** After a crash of the whole app the length of a session is known only from its recording. */
@@ -133,6 +150,7 @@ export class Store {
       // The user did not want audio kept: remove the working copy and the voice samples.
       rmSync(this.audioPath(id), { force: true })
       this.db.prepare('UPDATE speakers SET sample = NULL WHERE session_id = ?').run(id)
+      this.forget()
     }
   }
 
@@ -150,16 +168,17 @@ export class Store {
       .run(sessionId, s.id, s.t0, s.t1, s.src, s.tgt, s.done ? 1 : 0, s.spk ?? null, s.mixed ? 1 : 0)
   }
 
-  /** A change made by the user. */
-  editSegment(sessionId: string, id: number, change: Partial<Pick<Segment, 'src' | 'tgt' | 'spk'>>): void {
-    const s = this.segments(sessionId).find((x) => x.id === id)
-    if (!s) return
+  /** A change made by the user. Returns the caption as it is now. */
+  editSegment(sessionId: string, id: number, change: Partial<Pick<Segment, 'src' | 'tgt' | 'spk'>>): Segment | null {
+    const s = this.segment(sessionId, id)
+    if (!s) return null
     const { src = s.src, tgt = s.tgt, spk = s.spk } = change
-    if (spk !== undefined && spk !== s.spk && !this.speakers(sessionId).some((x) => x.id === spk)) return
+    if (spk !== undefined && spk !== s.spk && !this.speakers(sessionId).some((x) => x.id === spk)) return s
     const edited = (s.edited ?? 0) | (src !== s.src ? EDITED_SRC : 0) | (tgt !== s.tgt ? EDITED_TGT : 0) | (spk !== s.spk ? EDITED_SPK : 0)
     this.db
       .prepare('UPDATE segments SET src = ?, tgt = ?, spk = ?, mixed = ?, edited = ? WHERE session_id = ? AND id = ?')
       .run(src, tgt, spk ?? null, s.mixed && spk === s.spk ? 1 : 0, edited, sessionId, id)
+    return this.segment(sessionId, id)
   }
 
   // ---- a second transcript --------------------------------------------------
@@ -209,6 +228,7 @@ export class Store {
           .run(id, now, redoId, n)
       }
       this.replaceSegments(id, merged.segments)
+      this.db.prepare('UPDATE sessions SET old_edits = 0 WHERE id = ?').run(id)
       drop()
     })
     return merged
@@ -371,6 +391,12 @@ export class Store {
   deletePerson(id: string): void {
     this.db.prepare('UPDATE speakers SET person_id = NULL, sample = NULL WHERE person_id = ?').run(id)
     this.db.prepare('DELETE FROM people WHERE id = ?').run(id)
+    this.forget()
+  }
+
+  /** Overwritten pages (secure_delete) reach the file only with a checkpoint; until then the log still holds what was deleted. */
+  private forget(): void {
+    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
   }
 
   setDuration(id: string, ms: number): void {
@@ -384,6 +410,7 @@ export class Store {
   deleteSession(id: string): void {
     const redo = this.redoOf(id) !== null
     this.db.prepare('DELETE FROM sessions WHERE id = ?').run(id)
+    this.forget()
     // The recording belongs to the first transcript.
     if (redo) return
     // A process that was just stopped may hold the file for another moment.
@@ -429,7 +456,8 @@ export class Store {
       processedMs: r.processed_ms as number,
       incomplete: r.incomplete === 1,
       redoMs: this.redoProgress(r.id as string),
-      hasPrevious: this.db.prepare('SELECT 1 FROM previous WHERE session_id = ?').get(r.id as string) !== undefined
+      hasPrevious: this.db.prepare('SELECT 1 FROM previous WHERE session_id = ?').get(r.id as string) !== undefined,
+      oldEdits: r.old_edits === 1
     }
   }
 
@@ -439,20 +467,12 @@ export class Store {
   }
 
   segments(id: string): Segment[] {
-    const rows = this.db
-      .prepare('SELECT id, t0, t1, src, tgt, done, spk, mixed, edited FROM segments WHERE session_id = ? ORDER BY id')
-      .all(id) as Row[]
-    return rows.map((r) => ({
-      id: r.id as number,
-      t0: r.t0 as number,
-      t1: r.t1 as number,
-      src: r.src as string,
-      tgt: r.tgt as string,
-      done: r.done === 1,
-      spk: (r.spk as number | null) ?? undefined,
-      mixed: r.mixed === 1,
-      edited: r.edited as number
-    }))
+    return (this.db.prepare(`SELECT ${CAPTION} FROM segments WHERE session_id = ? ORDER BY id`).all(id) as Row[]).map(toSegment)
+  }
+
+  private segment(sessionId: string, id: number): Segment | null {
+    const r = this.db.prepare(`SELECT ${CAPTION} FROM segments WHERE session_id = ? AND id = ?`).get(sessionId, id) as Row | undefined
+    return r ? toSegment(r) : null
   }
 
   glossaries(): Glossary[] {

@@ -10,6 +10,8 @@ import './style.css'
 function Overlay() {
   const t = useT()
   const o = useStore((s) => s.settings.overlay)
+  const srcLang = useStore((s) => s.settings.srcLang)
+  const tgtLang = useStore((s) => s.settings.tgtLang)
   const segments = useStore((s) => s.segments)
   const live = useStore((s) => s.live)
   const speakers = useStore((s) => s.speakers)
@@ -21,7 +23,7 @@ function Overlay() {
   ].slice(-o.lines)
   useLayoutEffect(() => {
     box.current?.scrollTo({ top: box.current.scrollHeight, behavior: 'smooth' })
-  })
+  }, [segments, live, o])
   return (
     <div className="overlay" style={{ '--bg': o.opacity, '--size': `${o.fontSize}px`, color: o.textColor } as React.CSSProperties}>
       <button className="icon" aria-label={t('overlayHide')} title={t('overlayHide')} onClick={() => void api.toggleOverlay(false)}><X size={16} /></button>
@@ -30,8 +32,8 @@ function Overlay() {
         {items.map((x) => (
           <div key={x.id}>
             {speakers.length > 1 && !!x.spk && <b style={{ color: speakerColor(speakers, x.spk), colorScheme: 'dark' }}>{speakerLabel(speakers, x.spk, lang)}</b>}
-            {(o.mode !== 'target' || !(x.tgt || x.rest)) && <p className="src">{x.live ? <Ink text={x.src} /> : x.src}</p>}
-            {o.mode !== 'source' && <p className="tgt">{x.live ? <Ink text={x.tgt} /> : x.tgt}<span className="tentative"><Ink text={x.rest} /></span></p>}
+            {(o.mode !== 'target' || !(x.tgt || x.rest)) && <p className="src" lang={srcLang}>{x.live ? <Ink text={x.src} /> : x.src}</p>}
+            {o.mode !== 'source' && <p className="tgt" lang={tgtLang}>{x.live ? <Ink text={x.tgt} /> : x.tgt}<span className="tentative"><Ink text={x.rest} /></span></p>}
           </div>
         ))}
       </div>

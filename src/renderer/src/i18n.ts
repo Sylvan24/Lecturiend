@@ -13,7 +13,7 @@ const zh = {
   sessionTitle: '{date} 课堂', search: '搜索标题或字幕内容', noHistory: '还没有记录。结束一次听课后，完整的双语字幕会保存在这里。',
   noMatch: '没有找到包含“{q}”的记录。', export: '导出', delete: '删除', cancel: '取消', deleteConfirm: '删除“{name}”？字幕和录音会一并删除，无法恢复。',
   exported: '已导出', showFile: '在文件夹中显示', captionsN: '{n} 句', back: '返回', editHint: '双击文字即可修改', saved: '已保存', noAudio: '本次未保存录音',
-  find: '在本次记录中查找', play: '播放', pauseAudio: '暂停播放',
+  find: '在本次记录中查找', play: '播放', pauseAudio: '暂停播放', position: '播放位置',
   newGlossary: '新建术语表', importFile: '导入文件', importHint: '可导入 CSV、TXT 术语表，也可导入 PDF、Word、PowerPoint 课件来提取术语。课件只在本机读取，仅用于提高识别和翻译准确率。',
   own: '我的术语表', builtin: '内置学科术语', enabled: '启用', terms: '{n} 个术语', termSrc: '原文术语', termTgt: '指定译法（可留空）',
   addTerm: '添加术语', fillTranslations: '自动补全译法', filling: '正在翻译术语', save: '保存', name: '名称', reviewMaterial: '从课件中找到 {n} 个可能的术语。删掉不需要的，再保存。',
@@ -38,7 +38,7 @@ const zh = {
   rememberHint: '保存约 8 秒声音样本，以后上课自动认出此人。样本只存在这台电脑上，可在“设置”中删除。请先征得本人同意。',
   noPeople: '还没有记住任何声音。在字幕中点说话人的名字，即可选择记住。', peopleHint: '以后上课会自动认出这些人。声音样本只保存在这台电脑上。', recognise: '识别{name}', deletePerson: '删除“{name}”的声音样本？以后不会再自动认出此人，已有字幕中的名字会保留。',
   timeline: '说话人时间线', onlySpeaker: '只看此人的发言', incomplete: '未完成', incompleteHint: '录音已完整保存，还有约 {t} 没有转写。', completeNow: '现在转写', transcribing: '正在转写 {p}%', readingFile: '正在读取文件 {p}%', waiting: '排队中', notRead: '这个文件还没有开始转写。',
-  redo: '重新精细转写', redoConfirm: '用最准确的方式把录音重新转写一遍。你改过的文字、译文和说话人都会保留，录音不变。完成前仍显示现在的字幕，完成后也可以换回来。', redoing: '正在重新转写 {p}%', redoPaused: '重新转写已暂停', redoPausedHint: '重新转写已暂停，完成了 {p}%。现在显示的仍是原来的字幕。', goOn: '继续', giveUp: '放弃', swapPrevious: '换回上一版字幕', editedMark: '你修改过，重新转写时会保留', whoSaid: '这一句是谁说的',
+  redo: '重新精细转写', redoConfirm: '用最准确的方式把录音重新转写一遍。你改过的文字、译文和说话人都会保留，录音不变。完成前仍显示现在的字幕，完成后也可以换回来。', redoing: '正在重新转写 {p}%', redoPaused: '重新转写已暂停', redoPausedHint: '重新转写已暂停，完成了 {p}%。现在显示的仍是原来的字幕。', redoOld: '这份字幕是用旧版本做的，当时没有记下哪些地方是你改过的，所以改动会被新字幕替换；换回上一版就能找回来。', goOn: '继续', giveUp: '放弃', swapPrevious: '换回上一版字幕', editedMark: '你修改过，重新转写时会保留', whoSaid: '这一句是谁说的',
   importMedia: '转写音视频文件', importMediaHint: '也可以把文件拖到这里，支持一次选多个。原文件不会被修改。',
   later: '稍后补全', laterHint: '录音已保存。之后可在“历史记录”里继续转写。', catchingUp: '还有 {t} 待转写', alreadyRecording: '已经开始录音，加载完成后会从头转写。'
 }
@@ -56,7 +56,7 @@ const en: typeof zh = {
   sessionTitle: 'Lecture {date}', search: 'Search titles and captions', noHistory: 'Nothing here yet. When you finish a session, the full bilingual transcript is kept here.',
   noMatch: 'No session contains “{q}”.', export: 'Export', delete: 'Delete', cancel: 'Cancel', deleteConfirm: 'Delete “{name}”? The transcript and the recording are removed for good.',
   exported: 'Exported', showFile: 'Show in folder', captionsN: '{n} captions', back: 'Back', editHint: 'Double-click text to edit it', saved: 'Saved', noAudio: 'No recording was kept',
-  find: 'Find in this transcript', play: 'Play', pauseAudio: 'Pause',
+  find: 'Find in this transcript', play: 'Play', pauseAudio: 'Pause', position: 'Position',
   newGlossary: 'New glossary', importFile: 'Import file', importHint: 'Import a CSV or TXT term list, or a PDF, Word or PowerPoint file to pick terms from. Files are read on this computer and only used to improve recognition and translation.',
   own: 'My glossaries', builtin: 'Built-in subjects', enabled: 'On', terms: '{n} terms', termSrc: 'Term', termTgt: 'Translation (optional)',
   addTerm: 'Add term', fillTranslations: 'Fill in translations', filling: 'Translating terms', save: 'Save', name: 'Name', reviewMaterial: 'Found {n} likely terms in this file. Remove what you do not need, then save.',
@@ -81,7 +81,7 @@ const en: typeof zh = {
   rememberHint: 'Keeps about 8 seconds of this voice to recognise the person in later lectures. It stays on this computer and can be deleted in Settings. Ask the person first.',
   noPeople: 'No voices remembered yet. Click a speaker’s name in the captions to remember one.', peopleHint: 'These people are recognised in later lectures. Voice samples stay on this computer.', recognise: 'Recognise {name}', deletePerson: 'Delete the voice sample of “{name}”? They will no longer be recognised. Names in existing transcripts stay.',
   timeline: 'Speaker timeline', onlySpeaker: 'Show only this speaker', incomplete: 'Incomplete', incompleteHint: 'The recording is safe. About {t} has not been transcribed.', completeNow: 'Transcribe now', transcribing: 'Transcribing, {p}%', readingFile: 'Reading the file, {p}%', waiting: 'Waiting', notRead: 'This file has not been transcribed yet.',
-  redo: 'Transcribe again in depth', redoConfirm: 'Transcribes the recording once more in the most accurate way. Words, translations and speakers you changed are kept, and so is the recording. You see the present captions until it is done, and can go back to them afterwards.', redoing: 'Transcribing again, {p}%', redoPaused: 'Second pass paused', redoPausedHint: 'Transcribing again is paused at {p}%. You still see the earlier captions.', goOn: 'Continue', giveUp: 'Give up', swapPrevious: 'Go back to the earlier captions', editedMark: 'You changed this; transcribing again keeps it', whoSaid: 'Who said this',
+  redo: 'Transcribe again in depth', redoConfirm: 'Transcribes the recording once more in the most accurate way. Words, translations and speakers you changed are kept, and so is the recording. You see the present captions until it is done, and can go back to them afterwards.', redoing: 'Transcribing again, {p}%', redoPaused: 'Second pass paused', redoPausedHint: 'Transcribing again is paused at {p}%. You still see the earlier captions.', redoOld: 'These captions were made with an older version that did not note what you changed, so your changes will be replaced. Go back to the earlier captions to find them again.', goOn: 'Continue', giveUp: 'Give up', swapPrevious: 'Go back to the earlier captions', editedMark: 'You changed this; transcribing again keeps it', whoSaid: 'Who said this',
   importMedia: 'Transcribe files', importMediaHint: 'Or drop audio and video files here, several at once if you like. The originals are never changed.',
   later: 'Complete later', laterHint: 'The recording is saved. Continue any time from History.', catchingUp: '{t} still to transcribe', alreadyRecording: 'Recording has started. It is transcribed from the beginning once loading is done.'
 }

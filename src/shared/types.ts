@@ -240,6 +240,8 @@ export interface SessionInfo {
   redoMs: number | null
   /** There is an earlier transcript to go back to. */
   hasPrevious: boolean
+  /** Made before the app noted what the user corrects, so a second transcript cannot spare it. */
+  oldEdits: boolean
 }
 
 export interface ModelStatus {

@@ -201,8 +201,7 @@ const api: Api = {
     store.deleteSession(id)
   },
   async editSegment(id, segment, change) {
-    store.editSegment(id, segment, change)
-    return store.segments(id)
+    return store.editSegment(id, segment, change)
   },
   async redoSession(id) {
     runner.redo(id)

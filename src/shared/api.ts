@@ -58,8 +58,8 @@ export interface Api {
   segments(id: string): Promise<Segment[]>
   renameSession(id: string, title: string): Promise<void>
   deleteSession(id: string): Promise<void>
-  /** A correction by the user; returns all captions. */
-  editSegment(id: string, segment: number, change: Partial<Pick<Segment, 'src' | 'tgt' | 'spk'>>): Promise<Segment[]>
+  /** A correction by the user; returns the caption as it is saved now. */
+  editSegment(id: string, segment: number, change: Partial<Pick<Segment, 'src' | 'tgt' | 'spk'>>): Promise<Segment | null>
   /** Transcribe a finished recording again with the most accurate method, keeping what the user corrected. */
   redoSession(id: string): Promise<void>
   /** Give up a second transcript that is not running. */

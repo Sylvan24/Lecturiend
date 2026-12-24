@@ -8,15 +8,15 @@ import { Ink, useVoice, VoiceLight } from './motion'
 import { SpeakerEditor, SpeakerTag, startsTurn } from './speakers'
 import { Notice, Segmented } from './ui'
 
-const Caption = memo(function Caption({ s, mode, named, speakers, onSpeaker }: { s: Segment; mode: CaptionMode; named: boolean; speakers: Speaker[]; onSpeaker(id: number, anchor: HTMLElement): void }) {
+const Caption = memo(function Caption({ s, mode, langs, named, speakers, onSpeaker }: { s: Segment; mode: CaptionMode; langs: string; named: boolean; speakers: Speaker[]; onSpeaker(id: number, anchor: HTMLElement): void }) {
+  const [src, tgt] = langs.split('>')
   return (
     <article className={`caption${s.done ? '' : ' draft'}`}>
       <time>{clock(s.t0)}</time>
       <div>
         {named && <SpeakerTag s={s} speakers={speakers} onOpen={onSpeaker} />}
-        {mode !== 'target' && <p className="src">{s.src}</p>}
-        {mode !== 'source' && s.tgt && <p className="tgt">{s.tgt}</p>}
-        {mode === 'target' && !s.tgt && <p className="src">{s.src}</p>}
+        {(mode !== 'target' || !s.tgt) && <p className="src" lang={src}>{s.src}</p>}
+        {mode !== 'source' && s.tgt && <p className="tgt" lang={tgt}>{s.tgt}</p>}
       </div>
     </article>
   )
@@ -28,17 +28,18 @@ const Caption = memo(function Caption({ s, mode, named, speakers, onSpeaker }: {
  */
 const BLOCK = 60
 
-function LiveLine({ mode }: { mode: CaptionMode }) {
+function LiveLine({ mode, langs }: { mode: CaptionMode; langs: string }) {
   const live = useStore((s) => s.live)
   if (!live) return null
   const translated = live.tgtStable || live.tgtTentative
+  const [src, tgt] = langs.split('>')
   return (
     <article className="caption live" aria-live="off">
       <time>{clock(live.t0)}</time>
       <div>
-        {(mode !== 'target' || !translated) && <p className="src"><Ink text={live.src} /></p>}
+        {(mode !== 'target' || !translated) && <p className="src" lang={src}><Ink text={live.src} /></p>}
         {mode !== 'source' && (
-          <p className="tgt">
+          <p className="tgt" lang={tgt}>
             <Ink text={live.tgtStable} />
             <span className="tentative"><Ink text={live.tgtTentative} /></span>
           </p>
@@ -134,6 +135,7 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
   const [editing, setEditing] = useState<{ id: number; anchor: HTMLElement } | null>(null)
   const openSpeaker = useCallback((id: number, anchor: HTMLElement) => setEditing({ id, anchor }), [])
   const pos = useStore((x) => x.backlog)
+  const langs = `${s.srcLang}>${s.tgtLang}`
   const active = engine === 'running' || engine === 'paused'
   const busy = engine === 'loading' || engine === 'stopping'
 
@@ -210,8 +212,8 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
           </div>
         ) : (
           <div className={`captions mode-${s.captionMode}`}>
-            {segments.slice(first).map((x, i) => <Caption key={x.id} s={x} mode={s.captionMode} named={startsTurn(x, segments[first + i - 1])} speakers={speakers} onSpeaker={openSpeaker} />)}
-            <LiveLine mode={s.captionMode} />
+            {segments.slice(first).map((x, i) => <Caption key={x.id} s={x} mode={s.captionMode} langs={langs} named={startsTurn(x, segments[first + i - 1])} speakers={speakers} onSpeaker={openSpeaker} />)}
+            <LiveLine mode={s.captionMode} langs={langs} />
           </div>
         )}
       </div>

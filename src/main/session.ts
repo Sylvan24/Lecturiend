@@ -21,6 +21,7 @@ const TRIES = 2
 const SILENCE_MS = 90_000
 /** Enrolled voices given to a session; every one costs a little computing time. */
 const MAX_KNOWN_VOICES = 6
+const PROGRESS_MS = 5000
 /** How long "automatic" avoids a tier that could not keep up. The cause may have been another program. */
 const AVOID_SLOW_MS = 7 * 86_400_000
 
@@ -78,6 +79,7 @@ export class SessionRunner {
   /** Recording has ended; the engine is working through the rest. */
   private finishing = false
   private speech = false
+  private saved = { posMs: -1, endMs: -1, at: 0, open: false }
   private aliases = new Map<number, number>()
   private known = new Map<number, string>()
   private ended: (() => void)[] = []
@@ -316,6 +318,7 @@ export class SessionRunner {
     this.setup = setup
     this.completing = completing
     this.recordedMs = 0
+    this.saved = { posMs: -1, endMs: -1, at: 0, open: false }
     this.failures = 0
     this.failedAt = -1
     this.gaveUp = this.paused = this.finishing = this.speech = false
@@ -423,7 +426,7 @@ export class SessionRunner {
       if (!this.aliases.has(e.id)) this.store().saveSample(id, e.id, e.pcm)
     } else if (e.type === 'same-voice') this.unite(id, e.from, e.into)
     else if (e.type === 'progress') {
-      this.store().setProgress(id, e.posMs, Math.max(this.recordedMs, e.endMs))
+      this.saveProgress(id, e.posMs, Math.max(this.recordedMs, e.endMs))
       if (this.completing) {
         this.progress = { posMs: e.doneMs, endMs: e.endMs, reading: false }
         this.pushCompletion()
@@ -441,6 +444,19 @@ export class SessionRunner {
       }
       this.emit(e)
     }
+  }
+
+  /** Where to continue after a crash. Every few seconds is enough, since captions are saved at once; an unchanged position (a pause) is not written at all. */
+  private saveProgress(id: string, posMs: number, endMs: number): void {
+    if (this.saved.posMs === posMs && this.saved.endMs === endMs) return
+    this.saved = { ...this.saved, posMs, endMs, open: true }
+    if (Date.now() - this.saved.at >= PROGRESS_MS) this.flushProgress(id)
+  }
+
+  private flushProgress(id: string): void {
+    if (!this.saved.open) return
+    this.saved = { ...this.saved, open: false, at: Date.now() }
+    this.store().setProgress(id, this.saved.posMs, this.saved.endMs)
   }
 
   private get state(): EngineState {
@@ -461,6 +477,7 @@ export class SessionRunner {
     if (code === 0 && this.finishing) return this.finish(true)
     this.speech = false
     this.emit({ type: 'live', caption: null })
+    this.flushProgress(id)
     const at = this.store().resumePoint(id).startMs
     this.failures = at > this.failedAt + 3000 ? 1 : this.failures + 1
     this.failedAt = at
@@ -496,6 +513,7 @@ export class SessionRunner {
     recorder?.kill()
     if (id) {
       const store = this.store()
+      this.flushProgress(id)
       store.setDuration(id, this.recordedMs)
       const s = store.session(id)
       // Do not keep empty sessions that were cancelled at once.

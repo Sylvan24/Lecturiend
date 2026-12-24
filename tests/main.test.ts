@@ -1,7 +1,8 @@
 import { strFromU8, unzipSync, strToU8, zipSync } from 'fflate'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { AudioHistory, WavWriter } from '../src/engine/audio'
 import { RecordingReader } from '../src/engine/recording'
@@ -16,7 +17,7 @@ import type { Segment, SessionInfo, Speaker } from '../src/shared/types'
 const dir = mkdtempSync(join(tmpdir(), 'lecturiend-'))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
-const info: SessionInfo = { id: 'x', title: 'Algebra <1>', startedAt: 0, durationMs: 9000, srcLang: 'en', tgtLang: 'zh', hasAudio: false, segmentCount: 2, processedMs: 9000, incomplete: false, redoMs: null, hasPrevious: false }
+const info: SessionInfo = { id: 'x', title: 'Algebra <1>', startedAt: 0, durationMs: 9000, srcLang: 'en', tgtLang: 'zh', hasAudio: false, segmentCount: 2, processedMs: 9000, incomplete: false, redoMs: null, hasPrevious: false, oldEdits: false }
 const segs: Segment[] = [
   { id: 1, t0: 0, t1: 1500, src: 'A & B', tgt: '甲和乙', done: true },
   { id: 2, t0: 3_661_001, t1: 3_661_001, src: '=SUM(A1)', tgt: '', done: true }
@@ -195,6 +196,39 @@ describe('store', () => {
     s.editSegment(id, 1, { spk: 99 }) // nobody
     s.saveSegment(id, { ...segs[0], tgt: 'new', spk: 1 }) // the engine is still at work
     expect(s.segments(id)[0]).toMatchObject({ src: 'A and B', tgt: 'new', spk: 2, edited: 5 })
+    expect(s.editSegment(id, 1, { tgt: 'mine' })).toEqual(s.segments(id)[0])
+    expect(s.editSegment(id, 77, { tgt: 'mine' })).toBeNull()
+    s.close()
+  })
+  it('knows which transcripts are older than the record of corrections', () => {
+    const p = join(dir, 'old.db')
+    let s = new Store(p, dir)
+    const old = s.createSession('Old', 'en', 'zh')
+    s.close()
+    const db = new DatabaseSync(p)
+    db.exec('ALTER TABLE segments DROP COLUMN edited; ALTER TABLE sessions DROP COLUMN old_edits')
+    db.close()
+    s = new Store(p, dir)
+    const now = s.createSession('New', 'en', 'zh')
+    s.close()
+    s = new Store(p, dir)
+    expect([old, now].map((id) => s.session(id)!.oldEdits)).toEqual([true, false])
+    s.close()
+  })
+  it('leaves nothing of a deleted voice in the database files', () => {
+    const p = join(dir, 'voice.db')
+    const s = new Store(p, dir)
+    const id = s.createSession('L', 'en', 'zh')
+    const voice = Int16Array.from({ length: 20_000 }, (_, i) => (i * 7919) % 30_011)
+    s.saveSample(id, 1, voice)
+    s.ensureSpeaker(id, 1, null)
+    s.saveSpeaker(id, { id: 1, name: 'Ada', role: null })
+    const person = s.enrol(id, 1)!
+    const needle = Buffer.from(voice.buffer, 20_000, 64)
+    const found = (): boolean => [p, `${p}-wal`].some((f) => existsSync(f) && readFileSync(f).includes(needle))
+    expect(found()).toBe(true)
+    s.deletePerson(person.id)
+    expect(found()).toBe(false)
     s.close()
   })
   it('makes a second transcript beside the first and exchanges them only when it is complete', () => {
