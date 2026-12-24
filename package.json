@@ -1,7 +1,7 @@
 {
   "name": "lecturiend",
   "productName": "Lecturiend",
-  "version": "0.1.0",
+  "version": "0.2.0-rc.1",
   "description": "Free, fully offline real-time lecture transcription and translation",
   "license": "MIT",
   "author": "Sylvan24",
@@ -21,7 +21,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run --dir tests",
     "setup": "node scripts/fetch-runtime.mjs && node scripts/build-translator.mjs && node scripts/build-helper.mjs && node scripts/build-recognizer.mjs && node scripts/collect-redist.mjs",
-    "dist": "npm run build && electron-builder --win nsis --publish never"
+    "dist": "npm run build && electron-builder --win nsis --publish never && node scripts/release-info.mjs"
   },
   "dependencies": {
     "fflate": "^0.8.4",

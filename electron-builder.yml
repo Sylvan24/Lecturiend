@@ -29,6 +29,15 @@ extraResources:
 extraFiles:
   - { from: resources/vcruntime, to: . }
 electronLanguages: [en-US, zh-CN]
+# Nothing is uploaded and the app does not update itself, so no update addresses are written.
+publish: null
+# The finished program is Lecturiend and nothing else: it cannot be used to run other scripts, and runs only the code it was
+# packed with. The inspector stays, because scripts/smoke.mjs drives the packaged app through it.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  onlyLoadAppFromAsar: true
+  enableEmbeddedAsarIntegrityValidation: true
 win:
   target: [{ target: nsis, arch: [x64] }]
   icon: build/icon.png
@@ -39,3 +48,6 @@ nsis:
   artifactName: Lecturiend-Setup-${version}.${ext}
   installerLanguages: [zh_CN, en_US]
   deleteAppDataOnUninstall: false
+  # Installs for one user and never updates itself, so it needs no helper for administrator rights.
+  packElevateHelper: false
+  include: build/installer.nsh

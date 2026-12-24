@@ -10,7 +10,9 @@ const COMMIT = 'fcdf11ce393741db1bf7a84c9d3b6d74c6684866' // v0.6.0
 const patch = resolve('native/transcribe.patch')
 const pkg = resolve('node_modules/@transcribe-cpp/win32-x64-cpu-vulkan')
 const stamp = join(pkg, 'LECTURIEND')
-const id = createHash('sha256').update(COMMIT).update(readFileSync(patch, 'utf8').replace(/\r\n/g, '\n')).digest('hex')
+// Names of source files stay in the library. They must not tell where on this computer it was built.
+const FLAGS = (src) => `-w -ffile-prefix-map=${src.replaceAll('\\', '/')}=transcribe.cpp`
+const id = createHash('sha256').update(COMMIT).update(FLAGS('')).update(readFileSync(patch, 'utf8').replace(/\r\n/g, '\n')).digest('hex')
 
 if (existsSync(stamp) && readFileSync(stamp, 'utf8') === id) {
   console.log('speech library with glossary support already present')
@@ -33,7 +35,7 @@ run('git', 'apply', '--ignore-whitespace', patch)
 const gxx = execFileSync('where', ['g++'], { encoding: 'utf8' }).split(/\r?\n/)[0]
 run('cmake', '-S', '.', '-B', 'build', '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', `-DCMAKE_CXX_COMPILER=${gxx.replaceAll('\\', '/')}`,
   `-DCMAKE_C_COMPILER=${join(dirname(gxx), 'gcc.exe').replaceAll('\\', '/')}`, '-DTRANSCRIBE_BUILD_SHARED=ON', '-DTRANSCRIBE_BUILD_TESTS=OFF',
-  '-DTRANSCRIBE_BUILD_EXAMPLES=OFF', '-DGGML_NATIVE=OFF', '-DTRANSCRIBE_GGML_BACKEND_DL=ON', '-DCMAKE_CXX_FLAGS=-w', '-DCMAKE_C_FLAGS=-w',
+  '-DTRANSCRIBE_BUILD_EXAMPLES=OFF', '-DGGML_NATIVE=OFF', '-DTRANSCRIBE_GGML_BACKEND_DL=ON', `-DCMAKE_CXX_FLAGS=${FLAGS(src)}`, `-DCMAKE_C_FLAGS=${FLAGS(src)}`,
   '-DCMAKE_SHARED_LINKER_FLAGS=-static -s -Wl,--exclude-libs,ALL')
 run('cmake', '--build', 'build', '--target', 'transcribe')
 const built = readdirSync(join(src, 'build/bin')).find((f) => /^(lib)?transcribe\.dll$/.test(f))
