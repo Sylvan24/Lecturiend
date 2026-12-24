@@ -14,6 +14,7 @@ export interface Sentence {
   t1: number
   /** Ends with a full stop, question or exclamation mark. */
   closed: boolean
+  words: TimedWord[]
 }
 
 const ABBREVIATION = /(?:^|\s)(?:mr|mrs|ms|dr|prof|st|vs|etc|e\.g|i\.e|eq|fig|no|vol|al|approx|dept|sec|ch|[a-z])\.$/i
@@ -44,6 +45,38 @@ export function alignWords(text: string, words: { text: string; t0Ms: number; t1
   return out
 }
 
+const bareWord = (w: TimedWord): string => w.text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+const middle = (w: TimedWord): number => (w.t0 + w.t1) / 2
+/** Two hearings of one word may differ this much in time. */
+const SAME_WORD_MS = 300
+
+/**
+ * Two overlapping pieces of a recording were heard independently: `a` is what is left of the first one, `b` the second.
+ * Words at the edge of a piece are the least reliable, so change from one to the other near the middle of
+ * the overlap, at a word both have heard.
+ */
+export function joinWords(a: TimedWord[], b: TimedWord[]): TimedWord[] {
+  if (!a.length || !b.length) return a.length ? a : b
+  const seam = (Math.max(a[0].t0, b[0].t0) + a[a.length - 1].t1) / 2
+  let best: [number, number] | null = null
+  let away = Infinity
+  for (const [i, x] of a.entries()) {
+    const j = b.findIndex((y) => Math.abs(y.t0 - x.t0) <= SAME_WORD_MS && bareWord(y) !== '' && bareWord(y) === bareWord(x))
+    const d = Math.abs(x.t0 - seam)
+    if (j >= 0 && d < away) {
+      best = [i, j]
+      away = d
+    }
+  }
+  const head = best ? a.slice(0, best[0] + 1) : a.filter((w) => middle(w) < seam)
+  const tail = best ? b.slice(best[1] + 1) : b.filter((w) => middle(w) >= seam)
+  // The first word of a piece has no space before it.
+  if (head.length && tail.length && /[a-z\d.,!?;:]$/i.test(head[head.length - 1].text) && /^[a-z\d]/i.test(tail[0].text)) {
+    tail[0] = { ...tail[0], text: ' ' + tail[0].text }
+  }
+  return [...head, ...tail]
+}
+
 const joined = (w: TimedWord[]): string => w.map((x) => x.text).join('').replace(/\s+/g, ' ').trim()
 
 /** Divide a long sentence at commas, or else where the speaker paused longest. */
@@ -51,13 +84,13 @@ function divide(words: TimedWord[]): TimedWord[][] {
   const t0 = words[0].t0
   const t1 = words[words.length - 1].t1
   if (t1 - t0 <= MAX_MS || words.length < 4) return [words]
-  const middle = (t0 + t1) / 2
+  const centre = (t0 + t1) / 2
   let best = -1
   let score = -Infinity
   for (let i = 0; i < words.length - 1; i++) {
     if (words[i].t1 - t0 < MIN_PART_MS || t1 - words[i + 1].t0 < MIN_PART_MS) continue
     const gap = words[i + 1].t0 - words[i].t1
-    const s = (CLAUSE_END.test(words[i].text) ? 2 : 0) + Math.min(gap, 800) / 400 - Math.abs(words[i].t1 - middle) / 4000
+    const s = (CLAUSE_END.test(words[i].text) ? 2 : 0) + Math.min(gap, 800) / 400 - Math.abs(words[i].t1 - centre) / 4000
     if (s > score) {
       score = s
       best = i
@@ -83,6 +116,6 @@ export function toSentences(words: TimedWord[]): Sentence[] {
   })
   return groups.flatMap(divide).map((g) => {
     const text = joined(g)
-    return { text, t0: g[0].t0, t1: g[g.length - 1].t1, closed: SENTENCE_END.test(text) }
+    return { text, t0: g[0].t0, t1: g[g.length - 1].t1, closed: SENTENCE_END.test(text), words: g }
   })
 }

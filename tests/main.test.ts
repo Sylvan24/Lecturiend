@@ -9,7 +9,7 @@ import { clock, render } from '../src/main/exporters'
 import { decodeText, extractTerms, parseGlossary, readMaterial } from '../src/main/materials'
 import { Store } from '../src/main/store'
 import { toCues, wrap } from '../src/main/subtitles'
-import { MODELS, recommendTier, TIERS, tierModels } from '../src/shared/catalog'
+import { MODELS, pickRefiner, recommendTier, TIERS, tierModels } from '../src/shared/catalog'
 import { BUILTIN_GLOSSARIES } from '../src/shared/glossaries'
 import type { Segment, SessionInfo, Speaker } from '../src/shared/types'
 
@@ -250,6 +250,14 @@ describe('catalog', () => {
     for (const m of MODELS) expect(m.sha256).toMatch(/^[0-9a-f]{64}$/)
     for (const t of Object.values(TIERS)) expect(tierModels(t.id).length).toBeGreaterThanOrEqual(3)
     expect([16376, 12282, 8188, 6000, 2000, 0].map(recommendTier)).toEqual(['quality', 'balanced', 'balanced', 'light', 'cpu', 'cpu'])
+  })
+  it('uses the accurate second pass for files and the quick one live on a processor', () => {
+    const both = (): boolean => true
+    expect(pickRefiner('cpu', true, both)).toBe('refine')
+    expect(pickRefiner('cpu', false, both)).toBe('refine-n')
+    expect(pickRefiner('balanced', false, both)).toBe('refine')
+    expect(pickRefiner('cpu', true, (id) => id === 'refine-n')).toBe('refine-n')
+    expect(pickRefiner('cpu', false, () => false)).toBeUndefined()
   })
   it('has no empty or duplicate built-in terms', () => {
     for (const g of BUILTIN_GLOSSARIES) {

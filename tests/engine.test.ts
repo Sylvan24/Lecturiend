@@ -58,4 +58,24 @@ describe('translation loop', () => {
     await e.translateLoop()
     expect(e.translated).toHaveLength(2)
   })
+  it('hears a sentence again during the pause and does not repeat that work afterwards', async () => {
+    const e = bare()
+    const word = (text: string, t0: number): unknown => ({ text, t0, t1: t0 + 200 })
+    let heard = 0
+    e.refiner = { takesTerms: true, run: async () => (heard++, 'This is the end.') }
+    e.refineLoad = 0.1
+    e.segmenter.push([word('This', 0), word(' is', 300), word(' an', 600), word(' end.', 900)])
+    e.asr.decodedMs = 2000
+    e.vad.silenceMs = 100
+    expect(e.earlyDue).toBe(false)
+    e.vad.silenceMs = 300
+    expect(e.earlyDue).toBe(true)
+    await e.hearEarly()
+    expect(e.earlyDue).toBe(false)
+    e.toRefine.push({ ...(job(e.early.id, e.early.src) as object), refineFrom: 0, sure: 0 })
+    await e.refineLoop()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(heard).toBe(1)
+    expect(e.translated).toContain('This is the end.')
+  })
 })

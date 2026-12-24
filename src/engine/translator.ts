@@ -12,6 +12,8 @@ export interface TranslatorOptions {
   /** ggml device name such as "Vulkan0", or null for CPU. */
   device: string | null
   threads: number
+  /** Conversations that can be translated at the same time. */
+  lanes?: number
   srcLang: string
   tgtLang: string
   /** Give the instruction only once per conversation: fewer tokens to read, slightly less accurate. */
@@ -32,6 +34,8 @@ export interface TranslateRequest {
   /** Sentences translated before this one. */
   history?: Turn[]
   terms: GlossaryTerm[]
+  /** Which conversation this belongs to, so the server finds it in its cache. */
+  lane?: number
   /** Text the output must start with; used to keep live captions steady. */
   prefix?: string
   signal?: AbortSignal
@@ -114,12 +118,13 @@ export class Translator {
   private async launch(): Promise<void> {
     const port = await freePort()
     this.base = `http://127.0.0.1:${port}`
-    const { device, threads } = this.opt
+    const { device, threads, lanes = 1 } = this.opt
     const args = [
       'supervise', this.opt.serverPath,
       '-m', this.opt.modelPath,
       '--host', '127.0.0.1', '--port', String(port), '--api-key', this.key,
-      '-c', '4096', '-np', '1', '-t', String(threads),
+      // A conversation holds at most 5000 characters, about 2500 tokens with instructions.
+      '-c', String(lanes > 1 ? 3072 * lanes : 4096), '-np', String(lanes), '-t', String(threads),
       '--no-ui',
       // By default old prompts pile up in main memory, about 90 MB a minute and up to 8 GB.
       '--cache-ram', '0',
@@ -200,7 +205,8 @@ export class Translator {
     prefix: string,
     maxTokens: number,
     signal?: AbortSignal,
-    onToken?: (s: string) => void
+    onToken?: (s: string) => void,
+    lane = 0
   ): Promise<string> {
     const r = await this.post(
       '/completion',
@@ -210,6 +216,7 @@ export class Translator {
         temperature: 0,
         repeat_penalty: 1.05,
         cache_prompt: true,
+        id_slot: lane,
         stream: true
       },
       signal
@@ -239,7 +246,7 @@ export class Translator {
     const run = async (history: Turn[], background: string): Promise<string> => {
       const began = performance.now()
       this.work.calls++
-      const s = await this.complete(this.conversation(r, history, background), r.prefix ?? '', max, r.signal, r.onToken).finally(
+      const s = await this.complete(this.conversation(r, history, background), r.prefix ?? '', max, r.signal, r.onToken, r.lane).finally(
         () => (this.work.ms += performance.now() - began)
       )
       return s.replace(/\s*\n\s*/g, this.opt.tgtLang === 'zh' ? '' : ' ').trim()

@@ -155,10 +155,17 @@ export class Refiner {
     return widePunctuation(r.text.trim())
   }
 
-  /** Text with the time of every word; only for models that know it. */
-  async runTimed(pcm: Float32Array): Promise<{ text: string; words: { text: string; t0Ms: number; t1Ms: number }[] }> {
-    const { text, words } = await this.session.run(pcm, { language: this.lang ?? undefined, timestamps: 'word' })
-    return { text: widePunctuation(text.trim()), words }
+  /** Text with the time of every word, for several pieces at once; only for models that know word times. */
+  async runTimed(pcm: Float32Array[]): Promise<{ text: string; words: { text: string; t0Ms: number; t1Ms: number }[] }[]> {
+    const items = await this.session.runBatch(pcm, {
+      language: this.lang ?? undefined,
+      timestamps: 'word',
+      vocabulary: this.takesTerms && this.vocabulary.length ? this.vocabulary : undefined
+    })
+    return items.map((x) => {
+      if (!x.ok) throw x.error
+      return { text: widePunctuation(x.result.text.trim()), words: x.result.words }
+    })
   }
 
   get timesWords(): boolean {
@@ -202,26 +209,32 @@ export class Vad {
   }
 
   async feed(pcm: Float32Array): Promise<void> {
-    const { probs } = await this.session.streamFeed(pcm.map((v) => Math.max(-1, Math.min(1, v * VAD_GAIN))))
-    for (const p of probs) {
-      if (p >= (this.near ? 0.12 : 0.2)) {
-        this.nearMs += 32
-        this.quietMs = 0
-        if (this.nearMs >= 64) this.near = true
-      } else {
-        this.nearMs = 0
-        this.quietMs += 32
-        if (this.quietMs >= 160) this.near = false
-      }
-      if (p >= (this.speech ? 0.3 : 0.45)) {
-        this.speechMs += 32
-        this.silenceMs = 0
-        if (this.speechMs >= 64) this.speech = true
-      } else {
-        this.silenceMs += 32
-        this.speechMs = 0
-        if (this.silenceMs >= 160) this.speech = false
-      }
+    for (const p of await this.scan(pcm)) this.update(p)
+  }
+
+  /** Probability of speech for every block of 32 ms. Many blocks at once cost far fewer calls. */
+  async scan(pcm: Float32Array): Promise<ArrayLike<number> & Iterable<number>> {
+    return (await this.session.streamFeed(pcm.map((v) => Math.max(-1, Math.min(1, v * VAD_GAIN))))).probs
+  }
+
+  update(p: number): void {
+    if (p >= (this.near ? 0.12 : 0.2)) {
+      this.nearMs += 32
+      this.quietMs = 0
+      if (this.nearMs >= 64) this.near = true
+    } else {
+      this.nearMs = 0
+      this.quietMs += 32
+      if (this.quietMs >= 160) this.near = false
+    }
+    if (p >= (this.speech ? 0.3 : 0.45)) {
+      this.speechMs += 32
+      this.silenceMs = 0
+      if (this.speechMs >= 64) this.speech = true
+    } else {
+      this.silenceMs += 32
+      this.speechMs = 0
+      if (this.silenceMs >= 160) this.speech = false
     }
   }
 

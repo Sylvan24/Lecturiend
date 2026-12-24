@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { alignWords, toSentences, type TimedWord } from '../src/engine/captions'
+import { alignWords, joinWords, toSentences, type TimedWord } from '../src/engine/captions'
 import { widePunctuation } from '../src/engine/text'
 
 /** One word every 400 ms, 300 ms long. */
@@ -37,6 +37,31 @@ describe('captions from a recording', () => {
     const near = [w('Okay.', 0), w(' Let', 400), w(' us', 700), w(' start.', 1000)]
     expect(toSentences(near)).toHaveLength(1)
     expect(toSentences([near[0], ...near.slice(1).map((x) => ({ ...x, t0: x.t0 + 3000, t1: x.t1 + 3000 }))])).toHaveLength(2)
+  })
+})
+
+describe('joining pieces that overlap', () => {
+  const at = (text: string, t0: number): TimedWord[] => text.split(/(?= )/).map((t, i) => ({ text: t, t0: t0 + i * 400, t1: t0 + i * 400 + 300 }))
+  const text = (w: TimedWord[]): string => w.map((x) => x.text).join('')
+  it('changes over at a word both heard and distrusts the edges', () => {
+    // The first piece ends inside "hypothesis", the second starts inside "measured".
+    const a = at('We measured the first result and then the hypo.', 0)
+    const b = at('sure the first result and then the hypothesis was wrong.', 450)
+    b[0].t0 = 420
+    expect(text(joinWords(a, b))).toBe('We measured the first result and then the hypothesis was wrong.')
+  })
+  it('changes over by time when the two do not agree', () => {
+    const j = text(joinWords(at('one two three four', 0), at('uno due tre quattro cinque', 0)))
+    expect(j).toBe('one two tre quattro cinque')
+  })
+  it('keeps everything when there is no overlap', () => {
+    expect(text(joinWords(at('Yes.', 0), at('And now', 5000)))).toBe('Yes. And now')
+    expect(joinWords([], at('And', 0))).toHaveLength(1)
+    expect(joinWords(at('And', 0), [])).toHaveLength(1)
+  })
+  it('joins Chinese without spaces', () => {
+    const zh = (s: string, t0: number): TimedWord[] => [...s].map((t, i) => ({ text: t, t0: t0 + i * 200, t1: t0 + i * 200 + 180 }))
+    expect(text(joinWords(zh('今天讨论矩阵的特', 0), zh('论矩阵的特征值。', 600)))).toBe('今天讨论矩阵的特征值。')
   })
 })
 

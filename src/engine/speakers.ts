@@ -31,6 +31,8 @@ export interface TrackerOptions {
   /** Undisturbed speech needed before a new speaker is accepted. */
   newSpeakerMs: number
   maxSpeakers: number
+  /** Compare known voices again in every block. Worth it for long blocks; in short ones it costs more than the model. */
+  check: boolean
 }
 
 export interface TrackerHooks {
@@ -42,11 +44,13 @@ export interface TrackerHooks {
   embed?: ((pcm: Float32Array) => Float32Array) | null
 }
 
-export const DEFAULT_TRACKER: TrackerOptions = { sampleMs: 8000, newSpeakerMs: 2000, maxSpeakers: 8 }
+export const DEFAULT_TRACKER: TrackerOptions = { sampleMs: 8000, newSpeakerMs: 2000, maxSpeakers: 8, check: false }
 
 const GAP_MS = 400
 /** Samples from this length on are compared with each other. */
 const UNITE_MS = 3000
+/** Undisturbed speech needed to doubt what the diarizer says about a known voice. */
+const CHECK_MS = 3000
 /** Shorter samples say nothing about a voice. */
 const MIN_VOICE_MS = 1000
 const ms = (n: number): number => n * 16
@@ -142,7 +146,7 @@ export class SpeakerTracker {
       const total = solo.reduce((n, p) => n + p.t1Ms - p.t0Ms, 0)
       let id = names.get(local)
       const known = this.samples.find((s) => s.id === id)
-      if (id === undefined || known?.enrolled) {
+      if (id === undefined || known?.enrolled || (known && this.mistaken(known, pcm, solo, total))) {
         names.delete(local)
         if (total < this.opt.newSpeakerMs) continue
         const voice = cutSample(pcm, solo, this.opt.sampleMs)
@@ -162,6 +166,18 @@ export class SpeakerTracker {
       .filter((t) => t.t1Ms > freshMs)
       .map((t) => ({ ...t, t0Ms: Math.max(t.t0Ms, freshMs) }))
       .sort((a, b) => a.t0Ms - b.t0Ms)
+  }
+
+  /**
+   * The diarizer hears a newcomer as a known person when that person is silent for the rest of the block.
+   * Enough undisturbed speech lets the second model object.
+   */
+  private mistaken(known: SpeakerSample, pcm: Float32Array, solo: { t0Ms: number; t1Ms: number }[], total: number): boolean {
+    const { embed } = this.hooks
+    if (!embed || !this.opt.check || total < CHECK_MS || known.score < UNITE_MS) return false
+    const voice = cutSample(pcm, solo, CHECK_MS)
+    if (voice.length < ms(MIN_VOICE_MS)) return false
+    return similarity(embed(voice), (known.print ??= embed(known.pcm))) < OTHER_VOICE
   }
 
   /**

@@ -12,7 +12,7 @@ await initialize()
 const device = (await getAvailableBackendsAsync()).find((d) => d.deviceType === be)
 const model = await TranscribeModel.load(process.env.DIAR_MODEL!, { device })
 const session = model.createDiarizeSession({ nThreads: +threads })
-const opt = { ...DEFAULT_TRACKER, sampleMs: +sampleMs, newSpeakerMs: +(process.argv[10] ?? DEFAULT_TRACKER.newSpeakerMs) }
+const opt = { ...DEFAULT_TRACKER, sampleMs: +sampleMs, newSpeakerMs: +(process.argv[10] ?? DEFAULT_TRACKER.newSpeakerMs), check: +hop >= 60_000 }
 const print = process.env.VOICE_MODEL ? new Voiceprint(process.env.VOICE_MODEL) : null
 const tracker = new SpeakerTracker((p) => session.run(p), { embed: print && ((p) => print.embed(p)) }, opt)
 const turns: Turn[] = []

@@ -48,7 +48,19 @@ export const MODELS: ModelSpec[] = [
     license: 'Apache-2.0'
   },
   {
-    // Replaced by the model above; still listed so that an old copy can be used up or removed.
+    // Same family, a quarter of the size and 3.4 times as fast on a processor, for one point more word errors.
+    id: 'refine-n',
+    name: 'Cohere Transcribe 2.0 nano',
+    role: 'refine',
+    repo: 'handy-computer/cohere-transcribe-2.0-nano-gguf',
+    revision: 'e964315c3683c5c767418452ccce0819f455ac11',
+    file: 'cohere-transcribe-2.0-nano-Q5_K_M.gguf',
+    bytes: 385788960,
+    sha256: 'b4777c482d026ef4f9b9df26692e41abf0a214cf4324ebbee86756e97c16286f',
+    license: 'Apache-2.0'
+  },
+  {
+    // Replaced by the models above; still listed so that an old copy can be used up or removed.
     id: 'refine-l',
     name: 'Qwen3-ASR 1.7B',
     role: 'refine',
@@ -157,7 +169,7 @@ export const TIERS: Record<TierId, Tier> = {
   },
   light: {
     id: 'light',
-    models: { vad: 'vad', stream: 'stream', refine: 'refine', mt: 'mt-s', diar: 'diar', voice: 'voice' },
+    models: { vad: 'vad', stream: 'stream', refine: 'refine-n', mt: 'mt-s', diar: 'diar', voice: 'voice' },
     gpu: true,
     liveTranslation: true,
     minVramMiB: 5500,
@@ -165,7 +177,7 @@ export const TIERS: Record<TierId, Tier> = {
   },
   cpu: {
     id: 'cpu',
-    models: { vad: 'vad', stream: 'stream', refine: 'refine', mt: 'mt-s', diar: 'diar', voice: 'voice' },
+    models: { vad: 'vad', stream: 'stream', refine: 'refine-n', mt: 'mt-s', diar: 'diar', voice: 'voice' },
     gpu: false,
     liveTranslation: true,
     minVramMiB: 0,
@@ -181,6 +193,15 @@ export const model = (id: string): ModelSpec => {
 
 /** Models a session can do without. */
 export const isOptional = (m: ModelSpec): boolean => m.role === 'diar' || m.role === 'voice' || m.role === 'refine'
+
+/**
+ * Which second-pass model to use of those on disk. Nobody waits for a file, so there accuracy decides;
+ * live, the tier decides. Models of earlier versions are better than none.
+ */
+export function pickRefiner(tier: TierId, batch: boolean, installed: (id: string) => boolean): string | undefined {
+  const order = [batch ? 'refine' : TIERS[tier].models.refine, 'refine', 'refine-n', 'refine-l', 'refine-s']
+  return order.find(installed)
+}
 
 export const tierModels = (t: TierId): ModelSpec[] => Object.values(TIERS[t].models).map(model)
 

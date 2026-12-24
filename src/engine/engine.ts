@@ -29,6 +29,8 @@ const TOKEN_DELAY_MAX_MS = 850
 const PROBE_FROM_MS = 4500
 const PROBE_EVERY_MS = 4000
 const PROBE_EVERY_ECO_MS = 8000
+/** Hearing a second of speech may cost a processor this much of a second for such a look. */
+const PROBE_LOAD_MAX = 0.2
 /** Further behind than this, optional work is dropped until recognition has caught up. */
 const SHED_MS = 8000
 /**
@@ -149,6 +151,8 @@ export class Engine {
   protected live = newLive(0)
   /** Complete translation of an open sentence, made during the pause after it. */
   protected guess: { id: number; text: string; tgt: Promise<string | null> } | null = null
+  /** Second pass over an open sentence, made during the pause after it: what the stream had written, and the better text. */
+  protected early: { id: number; src: string; text: string | null } | null = null
   protected liveAgain = 0
   protected onGpu = false
   protected refineOnGpu = false
@@ -213,7 +217,7 @@ export class Engine {
     this.toRefine.push({ segment, refineFrom: segment.t0, refined: null, sure: 0, endedAt: performance.now() })
   }
 
-  protected async loadTranslator(cfg: EngineStart, threads: number): Promise<void> {
+  protected async loadTranslator(cfg: EngineStart, threads: number, lanes = 1): Promise<void> {
     if (!cfg.models.mt || cfg.srcLang === cfg.tgtLang) return
     const mtGpu = await findGpu(cfg.devices.mt)
     this.mt = new Translator({
@@ -222,6 +226,7 @@ export class Engine {
       modelPath: cfg.models.mt,
       device: mtGpu?.name ?? null,
       threads: mtGpu ? 2 : threads,
+      lanes: mtGpu ? lanes : 1,
       srcLang: cfg.srcLang,
       tgtLang: cfg.tgtLang,
       terse: !mtGpu,
@@ -253,7 +258,7 @@ export class Engine {
 
   setTerms(terms: GlossaryTerm[]): void {
     this.cfg.terms = terms
-    const vocab = [...new Set(terms.map((t) => t.src.trim()).filter((s) => s.length > 2))].slice(0, MAX_VOCABULARY)
+    const vocab = [...new Set(terms.map((t) => t.src.trim()).filter((s) => s.length > (/[\u3400-\u9fff]/.test(s) ? 1 : 2)))].slice(0, MAX_VOCABULARY)
     this.vocabulary = vocab
     if (this.asr) this.asr.vocabulary = vocab
     if (this.refiner) this.refiner.vocabulary = vocab
@@ -362,6 +367,7 @@ export class Engine {
         voicePath: this.cfg.models.voice,
         gpu,
         threads: Math.min(threads, 2),
+        file: this.cfg.batch,
         startMs,
         voices: this.cfg.voices.map((v) => ({ id: v.id, pcm: toFloat(v.pcm), score: v.pcm.length / 16, enrolled: v.enrolled })),
         slice: (a, b) => this.reader.slice(a, b),
@@ -493,7 +499,7 @@ export class Engine {
       this.finishSentence(cut)
       this.showLive()
     }
-    if (this.probeDue) void this.refineLoop()
+    if (this.probeDue || this.earlyDue) void this.refineLoop()
     if (this.paused && this.live.src !== this.live.translated) void this.translateLoop()
   }
 
@@ -502,12 +508,48 @@ export class Engine {
     return SENTENCE_END.test(this.segmenter.text) || this.segmenter.quietMs(this.asr.decodedMs, this.vad.silenceMs) >= SPECULATE_MS
   }
 
+  /**
+   * A processor needs a second or more for the second pass and the translation, and the pause that ends a
+   * sentence is only recognised after 0.4 to 0.6 s. So start in the pause; if the speaker goes on, the result is dropped.
+   */
+  protected get earlyDue(): boolean {
+    const { text } = this.segmenter
+    return (
+      this.refiner !== null &&
+      !this.refineOnGpu &&
+      !this.cfg.eco &&
+      !this.finishing &&
+      this.lagMs < CPU_LIVE_LAG_MS &&
+      this.refineLoad <= REFINE_LOAD_MAX &&
+      units(text).length > 2 &&
+      this.early?.src !== text &&
+      this.segmenter.quietMs(this.asr.decodedMs, this.vad.silenceMs) >= SPECULATE_MS
+    )
+  }
+
+  /** Whether the processor is fast enough to look for sentence ends as well. */
+  protected get canProbe(): boolean {
+    return !this.cfg.eco && this.lagMs < CPU_LIVE_LAG_MS && this.refineLoad > 0 && this.refineLoad < PROBE_LOAD_MAX
+  }
+
+  protected async hearEarly(): Promise<void> {
+    const first = this.segmenter.pending[0]
+    const early = (this.early = { id: this.nextId, src: this.segmenter.text, text: null as string | null })
+    const from = Math.max(this.lastCutEnd, first.t0 - TOKEN_DELAY_MAX_MS)
+    const last = this.segmenter.pending[this.segmenter.pending.length - 1]
+    try {
+      early.text = chooseTranscript(early.src, await this.refiner!.run(this.history.slice(from, Math.min(this.nowMs, last.t1 + 200))))
+    } catch {
+      early.text = early.src
+    }
+    void this.translateLoop()
+  }
+
   protected get probeDue(): boolean {
     const p = this.segmenter.pending
     return (
       this.refiner !== null &&
-      this.refineOnGpu &&
-      (this.finishing || this.lagMs < SHED_MS) &&
+      (this.refineOnGpu ? this.finishing || this.lagMs < SHED_MS : this.canProbe) &&
       p.length > 0 &&
       p[p.length - 1].t1 - p[0].t0 >= PROBE_FROM_MS &&
       this.nowMs - this.lastProbe >= (this.cfg.eco ? PROBE_EVERY_ECO_MS : PROBE_EVERY_MS)
@@ -605,12 +647,15 @@ export class Engine {
     for (;;) {
       const job = this.toRefine.shift()
       if (!job) {
-        if (!this.probeDue) break
-        await this.probe().catch(() => {})
+        if (this.probeDue) await this.probe().catch(() => {})
+        else if (this.earlyDue) await this.hearEarly()
+        else break
         continue
       }
       // Skip refinement when the machine cannot keep up; the draft text is usable.
-      if (this.refiner && job.refineFrom !== null && this.worthRefining(job)) {
+      const { early } = this
+      if (early?.text && early.id === job.segment.id && early.src === job.segment.src) job.refined = early.text
+      else if (this.refiner && job.refineFrom !== null && this.worthRefining(job)) {
         const audio = await this.reader.slice(job.refineFrom, job.segment.t1)
         const began = performance.now()
         if (audio.length > 4000) {
@@ -652,16 +697,14 @@ export class Engine {
    * end and is only cut now and then: as long as its start stays the same, the
    * translator does not have to read it again.
    */
-  protected context(id: number): Turn[] {
-    const c = this.conversation
+  protected context(id: number, c = this.conversation): Turn[] {
     const last = c[c.length - 1]
     // A caption that was put off belongs further back.
     if (last && last.id >= id) return c.filter((t) => t.id < id).slice(-CONTEXT_KEEP)
     return c
   }
 
-  protected remember(id: number, src: string, tgt: string): void {
-    const c = this.conversation
+  protected remember(id: number, src: string, tgt: string, c = this.conversation): void {
     if (!tgt || (c.length && c[c.length - 1].id >= id)) return
     c.push({ id, src, tgt })
     const size = c.reduce((n, t) => n + t.src.length + t.tgt.length, 0)
@@ -673,7 +716,7 @@ export class Engine {
     return this.guess?.id === s.id && this.guess.text === stripFillers(s.src)
   }
 
-  protected async translateFinal(job: Pending): Promise<void> {
+  protected async translateFinal(job: Pending, lane = 0, conversation = this.conversation): Promise<void> {
     const { segment } = job
     const text = stripFillers(segment.src)
     if (!this.mt) segment.tgt = ''
@@ -687,10 +730,11 @@ export class Engine {
           (await this.mt.translate({
             text,
             background: '',
-            history: this.context(segment.id),
-            terms: matchTerms(text, this.cfg.terms)
+            history: this.context(segment.id, conversation),
+            terms: matchTerms(text, this.cfg.terms),
+            lane
           }))
-        this.remember(segment.id, text, segment.tgt)
+        this.remember(segment.id, text, segment.tgt, conversation)
       } catch (e) {
         this.emit({ type: 'notice', code: 'translator-restart', detail: (e as Error).message })
       }
@@ -743,7 +787,10 @@ export class Engine {
     if (this.lagMs > (this.onGpu ? SHED_MS : CPU_LIVE_LAG_MS)) return false
     const { paused } = this
     if (!paused && performance.now() < this.liveAgain) return false
-    const text = stripFillers(paused ? live.src : dropOpenWord(live.src))
+    const early = this.early?.id === live.id && this.early.src === live.src ? this.early : null
+    // The better text is on its way; translating the other one now would only be in its way.
+    if (paused && (this.earlyDue || (early && !early.text))) return false
+    const text = stripFillers(paused ? (early?.text ?? live.src) : dropOpenWord(live.src))
     const grown = units(text).length - units(live.translated).length
     if (units(text).length < 3 || text === live.translated) return false
     if (!paused && grown < (CLAUSE_END.test(text) ? 2 : this.onGpu ? LIVE_WORDS_GPU : LIVE_WORDS_CPU)) return false

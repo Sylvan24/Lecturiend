@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { speakerOf } from '../src/engine/diarizer'
-import { matchSpeakers, soloParts, SpeakerTracker, type Turn } from '../src/engine/speakers'
+import { Diarizer, speakerOf } from '../src/engine/diarizer'
+import { DEFAULT_TRACKER, matchSpeakers, soloParts, SpeakerTracker, type Turn } from '../src/engine/speakers'
 import { likelyTeacher } from '../src/shared/speakers'
 
 const turn = (a: number, b: number, speakerId: number): Turn => ({ t0Ms: a, t1Ms: b, speakerId })
@@ -61,6 +61,25 @@ describe('speaker tracking', () => {
     await t.track(say([0.5, 5000]), 2500, 2500)
     expect(merges).toEqual([[2, 1]])
     expect(t.current(2)).toBe(1)
+  })
+  it('doubts the model when a newcomer sounds unlike the person it names', async () => {
+    // The model takes everybody for the known speaker; the second model hears the difference in loudness.
+    const all = async (p: Float32Array): Promise<Turn[]> => [{ t0Ms: 0, t1Ms: p.length / 16, speakerId: 1 }]
+    const embed = (p: Float32Array): Float32Array => Float32Array.from(Math.max(...p.subarray(0, 100)) > 0.6 ? [1, 0] : [0, 1])
+    for (const check of [false, true]) {
+      const t = new SpeakerTracker(all, { embed }, { ...DEFAULT_TRACKER, check })
+      t.seed([{ id: 1, pcm: say([0.7, 8000]), score: 8000 }])
+      expect((await t.track(say([0.7, 5000]), 0, 0)).map((x) => x.speakerId)).toEqual([1])
+      expect((await t.track(say([0.5, 5000]), 5000, 5000)).map((x) => x.speakerId)).toEqual([check ? 2 : 1])
+    }
+  })
+  it('keeps the speakers of a whole file, because its captions may come much later', async () => {
+    const tracker = { track: async (_: unknown, __: number, fresh: number) => [turn(fresh, fresh + 1000, 1)], current: (id: number) => id }
+    for (const file of [true, false]) {
+      const d = new (Diarizer as any)({}, tracker, { file, startMs: 0, slice: async () => new Float32Array(1) })
+      for (let i = 0; i < 6; i++) await d.advance(60_000, true)
+      expect(d.turns[0].t0Ms).toBe(file ? 0 : 240_000)
+    }
   })
   it('finds undisturbed speech', () => {
     expect(soloParts([turn(0, 1000, 1), turn(400, 600, 2)], 1)).toEqual([{ t0Ms: 0, t1Ms: 400 }, { t0Ms: 600, t1Ms: 1000 }])

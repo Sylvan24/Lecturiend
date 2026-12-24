@@ -1,12 +1,14 @@
 import { TranscribeModel, type BackendInfo } from 'transcribe-cpp'
 import { cpuDevice } from './recognizer'
-import { SpeakerTracker, type SpeakerSample, type Turn } from './speakers'
+import { DEFAULT_TRACKER, SpeakerTracker, type SpeakerSample, type Turn } from './speakers'
 import { Voiceprint } from './voiceprint'
 
 /** New audio per step, and earlier audio repeated with it. A long step costs less and answers later. */
 const CPU = { hopMs: 10_000, contextMs: 3000 }
 const GPU = { hopMs: 5000, contextMs: 8000 }
-/** Older turns are settled and no longer needed. */
+/** Nobody waits for the speakers of a file, and in a long block the model finds more of them. */
+const FILE = { hopMs: 60_000, contextMs: 3000 }
+/** Older turns are settled and no longer needed. In a file, captions may come much later than the speakers. */
 const KEEP_MS = 120_000
 
 export interface DiarizerOptions {
@@ -15,6 +17,8 @@ export interface DiarizerOptions {
   voicePath: string | null
   gpu: BackendInfo | null
   threads: number
+  /** A complete recording: long steps. */
+  file: boolean
   startMs: number
   /** Voices known from before a restart, or enrolled by the user. */
   voices: SpeakerSample[]
@@ -43,7 +47,7 @@ export class Diarizer {
     private readonly opt: DiarizerOptions
   ) {
     this.throughMs = this.endMs = opt.startMs
-    this.step = opt.gpu ? GPU : CPU
+    this.step = opt.file ? FILE : opt.gpu ? GPU : CPU
   }
 
   static async load(opt: DiarizerOptions): Promise<Diarizer> {
@@ -54,7 +58,7 @@ export class Diarizer {
       onSample: opt.onSample,
       onMerge: opt.onMerge,
       embed: print ? (pcm) => print.embed(pcm) : null
-    })
+    }, { ...DEFAULT_TRACKER, check: opt.file })
     tracker.seed(opt.voices)
     return new Diarizer(model, tracker, opt)
   }
@@ -80,7 +84,7 @@ export class Diarizer {
     if (this.speech && end > fresh) {
       const from = Math.max(0, fresh - this.step.contextMs)
       const turns = await this.tracker.track(await this.opt.slice(from, end), from, fresh)
-      this.known = [...this.known.filter((t) => t.t1Ms > end - KEEP_MS), ...turns]
+      this.known = [...this.known.filter((t) => this.opt.file || t.t1Ms > end - KEEP_MS), ...turns]
     }
     this.speech = false
     this.throughMs = end

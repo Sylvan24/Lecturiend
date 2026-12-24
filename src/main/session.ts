@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import os from 'node:os'
 import { basename, extname, join } from 'node:path'
 import type { Completion } from '../shared/api'
-import { model, TIERS } from '../shared/catalog'
+import { model, TIERS, pickRefiner } from '../shared/catalog'
 import { planSession, type Plan } from '../shared/plan'
 import type { AudioConfig, EngineCommand, EngineEvent, EngineStart, EngineState, Segment, Settings, Speaker, TierId } from '../shared/types'
 import type { RecorderEvent } from '../engine/recorder'
@@ -212,7 +212,7 @@ export class SessionRunner {
     const s = getSettings()
     const { models } = ensureDataDirs(s.dataDir)
     // Without the accurate model a recording is worked through as if it were live.
-    const batch = isInstalled(models, model('refine'))
+    const batch = ['refine', 'refine-n'].some((m) => isInstalled(models, model(m)))
     const setup = await this.prepare({ ...s, srcLang: info.srcLang, tgtLang: info.tgtLang }, batch)
     if (!setup) {
       this.queue = []
@@ -270,8 +270,7 @@ export class SessionRunner {
     const { models, gpu, liveTranslation } = TIERS[tier]
     const hw = await detectHardware()
     const card = gpu ? (hw.gpus.find((g) => !g.integrated)?.uuid ?? null) : null
-    // A refiner from an earlier version is better than none until the new one is downloaded.
-    const refiner = ['refine', 'refine-l', 'refine-s'].find((id) => isInstalled(dirs.models, model(id)))
+    const refiner = pickRefiner(tier, batch, (id) => isInstalled(dirs.models, model(id)))
     return {
       helperPath: bin('bin', 'lecturiend-helper.exe'),
       llamaServerPath: bin('llama', 'llama-server.exe'),

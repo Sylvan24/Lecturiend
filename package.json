@@ -19,8 +19,8 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run",
-    "setup": "node scripts/fetch-runtime.mjs && node scripts/build-helper.mjs && node scripts/collect-redist.mjs",
+    "test": "vitest run --dir tests",
+    "setup": "node scripts/fetch-runtime.mjs && node scripts/build-helper.mjs && node scripts/build-recognizer.mjs && node scripts/collect-redist.mjs",
     "dist": "npm run build && electron-builder --win nsis --publish never"
   },
   "dependencies": {

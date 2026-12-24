@@ -1,0 +1,351 @@
+diff --git a/src/arch/cohere_v2/align.cpp b/src/arch/cohere_v2/align.cpp
+index 8bf00b9..818755d 100644
+--- a/src/arch/cohere_v2/align.cpp
++++ b/src/arch/cohere_v2/align.cpp
+@@ -237,11 +237,14 @@ using detail::sleef_expf;
+ using detail::sleef_log1pf;
+ using detail::sleef_logf;
+ 
+-// exp(x - max) of the log-softmax sum. SLEEF's expf is exactly 0 below -104,
+-// so those terms (almost every class of a peaked CTC frame) are skipped.
++// exp(x - max) of the log-softmax sum. Lecturiend: terms below exp(-24) are
++// skipped, and with them almost every class. 16 k of them add less than 1e-6 to
++// the sum, which no word time can feel (upstream skips below -104, bit-exact).
++constexpr float kNegligible = -24.0f;
++
+ inline float exp_term(float x, float m) {
+     const float d = x - m;
+-    return d < -104.0f ? 0.0f : sleef_expf(d);
++    return d < kNegligible ? 0.0f : sleef_expf(d);
+ }
+ 
+ struct RowStats {
+@@ -286,7 +289,7 @@ RowStats log_softmax_stats(const float * x, int n) {
+         int       d    = kTorchLanes;
+         for (; d < full; d += kTorchLanes) {
+             // Four zero terms leave the lanes unchanged (acc + 0 == acc).
+-            if (x[d] - m < -104.0f && x[d + 1] - m < -104.0f && x[d + 2] - m < -104.0f && x[d + 3] - m < -104.0f) {
++            if (x[d] - m < kNegligible && x[d + 1] - m < kNegligible && x[d + 2] - m < kNegligible && x[d + 3] - m < kNegligible) {
+                 continue;
+             }
+             for (int k = 0; k < kTorchLanes; ++k) {
+diff --git a/src/arch/cohere_v2/capabilities.cpp b/src/arch/cohere_v2/capabilities.cpp
+index c0e9d5b..3c92492 100644
+--- a/src/arch/cohere_v2/capabilities.cpp
++++ b/src/arch/cohere_v2/capabilities.cpp
+@@ -21,6 +21,7 @@ void apply_family_invariants(transcribe_model & model) {
+     transcribe::set_feature(&model, TRANSCRIBE_FEATURE_CANCELLATION, true);
+     transcribe::set_feature(&model, TRANSCRIBE_FEATURE_LONG_FORM, true);
+     transcribe::set_feature(&model, TRANSCRIBE_FEATURE_TRANSCRIPT_STYLE, true);
++    transcribe::set_feature(&model, TRANSCRIBE_FEATURE_VOCABULARY, true);
+ }
+ 
+ }  // namespace transcribe::cohere_v2
+diff --git a/src/arch/cohere_v2/model.cpp b/src/arch/cohere_v2/model.cpp
+index c4386b3..70887fa 100644
+--- a/src/arch/cohere_v2/model.cpp
++++ b/src/arch/cohere_v2/model.cpp
+@@ -26,6 +26,7 @@
+ #include "transcribe-log.h"
+ #include "transcribe-mel.h"
+ #include "transcribe-meta.h"
++#include "transcribe-prompting.h"
+ #include "weights.h"
+ 
+ #include <algorithm>
+@@ -493,6 +494,8 @@ struct RunConfig {
+     int                       cap     = 0;  // total sequence cap (prompt included)
+     ggml_type                 kv_type = GGML_TYPE_F32;
+ 
++    std::vector<std::vector<int32_t>> terms;  // glossary as tokens, see check_terms
++
+     bool want_words() const { return ts_kind == TRANSCRIBE_TIMESTAMPS_WORD; }
+ };
+ 
+@@ -566,6 +569,15 @@ transcribe_status make_run_config(CohereV2Session *             s,
+         rc.prompt.push_back(lang_id);
+     }
+ 
++    if (params != nullptr) {
++        for (const std::string & term : transcribe::prompting::terms(params)) {
++            std::vector<int32_t> ids = m->text.encode(term);
++            if (!ids.empty()) {
++                rc.terms.push_back(std::move(ids));
++            }
++        }
++    }
++
+     // AUTO resolves to the finest supported kind (WORD).
+     const transcribe_timestamp_kind req = params != nullptr ? params->timestamps : TRANSCRIBE_TIMESTAMPS_AUTO;
+     rc.ts_kind =
+@@ -826,6 +838,7 @@ struct DecodeRequest {
+     ggml_type                    kv_type   = GGML_TYPE_F32;
+     DumpLevel                    dump      = DumpLevel::None;  // single stream only
+     bool                         long_form = false;
++    const std::vector<std::vector<int32_t>> * terms = nullptr;  // glossary
+ };
+ 
+ KvCache * ensure_cache(CohereV2Session * s, CohereV2Model * m, size_t idx, int n_ctx, int T, ggml_type type) {
+@@ -844,6 +857,188 @@ KvCache * ensure_cache(CohereV2Session * s, CohereV2Model * m, size_t idx, int n
+     return c.get();
+ }
+ 
++// ---------------------------------------------------------------------------
++// Glossary (Lecturiend)
++//
++// The model takes no glossary. A bonus for the tokens of every term during
++// decoding also pays for terms that are begun and never finished, which writes
++// words nobody said and can loop. Here the transcript is decoded without any
++// bonus first. Wherever a term could have begun instead, the decoder judges
++// both versions as a whole, with the same audio and the same words before:
++//
++//     words before | what was written | words after
++//     words before | the term         | words after
++//
++// The term wins if it is not much less likely; how much less is allowed is the
++// bonus of being in the glossary. The words before are still in the cache, so
++// a question costs a few tokens, not a second decoding.
++// ---------------------------------------------------------------------------
++
++// Log-probabilities of one row of a logits tensor.
++class LogProbs {
++  public:
++    LogProbs(ggml_tensor * logits, size_t row, int n) : x_(static_cast<size_t>(n)) {
++        ggml_backend_tensor_get(logits, x_.data(), row * x_.size() * sizeof(float), x_.size() * sizeof(float));
++        const float top = *std::max_element(x_.begin(), x_.end());
++        double      sum = 0;
++        for (const float v : x_) {
++            sum += std::exp(static_cast<double>(v - top));
++        }
++        log_sum_ = top + static_cast<float>(std::log(sum));
++    }
++
++    float operator[](int32_t token) const { return x_[static_cast<size_t>(token)] - log_sum_; }
++
++  private:
++    std::vector<float> x_;
++    float              log_sum_ = 0.0f;
++};
++
++struct TermStep {
++    float              own = 0.0f;  // log-probability of the token that was written
++    std::vector<float> first;       // of the first token of every term
++};
++
++transcribe_status check_terms(CohereV2Session *             s,
++                              CohereV2Model *               m,
++                              const DecodeRequest &         req,
++                              int                           P,
++                              DecStream                     stream,
++                              const std::vector<TermStep> & trail,
++                              std::vector<int32_t> &        out) {
++    // Chosen on one set of lectures and confirmed on another; docs/RESEARCH.md of Lecturiend, 15.
++    constexpr float kStart      = 9.0f;   // a term must begin at most this much less likely than what was written
++    constexpr float kGive       = 12.0f;  // hopeless after the first look, before asking about the words after
++    constexpr float kBonus      = 1.0f;
++    constexpr float kTokenBonus = 2.0f;   // rare words have many tokens, and each costs some probability
++    constexpr int   kAfter      = 4;
++    constexpr int   kWords      = 3;
++
++    const int            n = static_cast<int>(out.size());
++    std::vector<int32_t> seq(out);
++    seq.push_back(m->hparams.eos_id);
++    auto begins = [&](int i) {
++        const std::string & t = m->text.token(seq[i]);
++        return i == n || t.compare(0, 3, "\xE2\x96\x81") == 0 || (static_cast<uint8_t>(t[0]) >= 0xE3 && t.size() >= 3);
++    };
++    // Log-probabilities after each of `tokens`, which follow `past` tokens of the cache.
++    auto ask = [&](const std::vector<int32_t> & tokens, int past, std::vector<LogProbs> & lp) {
++        stream.n_past = past;
++        std::vector<DecStream> one{ stream };
++        DecodeOptions          opt;
++        opt.n_tok = static_cast<int>(tokens.size());
++        if (const auto st = new_compute_ctx(s, 65536, 16384); st != TRANSCRIBE_OK) {
++            return st;
++        }
++        DecodeGraph dg = build_decode_graph(s->compute_ctx, m->weights, m->hparams, one, opt);
++        const auto  st = alloc_and_compute(
++            s, dg.graph, [&]() { fill_decode_inputs(dg, m->hparams, one, opt.n_tok, tokens); }, "glossary");
++        for (int i = 0; st == TRANSCRIBE_OK && i < opt.n_tok; ++i) {
++            lp.emplace_back(dg.logits, static_cast<size_t>(i), m->hparams.vocab_size);
++        }
++        return st;
++    };
++
++    int limit = n;  // tokens from here on are settled
++    for (int i = n - 1; i >= 0; --i) {
++        if (!begins(i)) {
++            continue;
++        }
++        float best = -1e9f;
++        int   best_term = -1, best_end = 0;
++        for (size_t t = 0; t < req.terms->size(); ++t) {
++            const auto & term = (*req.terms)[t];
++            const int    len  = static_cast<int>(term.size());
++            if (trail[i].first[t] < trail[i].own - std::min(kStart, 1.0f + kBonus + kTokenBonus * len) || P + i + len + kAfter >= req.cap) {
++                continue;
++            }
++            if (i + len <= n && std::equal(term.begin(), term.end(), out.begin() + i) && begins(i + len)) {
++                best_term = -1;  // it is there already
++                best      = 0;
++                break;
++            }
++            // Places where the old transcript may go on.
++            std::vector<int> ends;
++            for (int k = i + 1; k <= limit && static_cast<int>(ends.size()) < kWords + len; ++k) {
++                const std::string & piece = m->text.token(seq[k]);
++                const bool punctuation = k < n && piece.size() == 1 && !std::isalnum(static_cast<unsigned char>(piece[0]));
++                if (begins(k) || punctuation) {
++                    ends.push_back(k);
++                }
++            }
++            std::vector<LogProbs> lp;
++            if (const auto st = ask(term, P + i, lp); st != TRANSCRIBE_OK) {
++                return st;
++            }
++            float score = trail[i].first[t];
++            for (int j = 1; j < len; ++j) {
++                score += lp[j - 1][term[j]];
++            }
++            // Judged by the next token first.
++            float own = 0.0f, top = -1e9f, next = -1e9f;
++            int   end = -1, next_end = -1, at = i;
++            for (const int k : ends) {
++                for (; at < k; ++at) {
++                    own += trail[at].own;
++                }
++                const float gain = score + lp[len - 1][seq[k]] - own - trail[k].own;
++                if (gain > top) {
++                    next     = top;
++                    next_end = end;
++                    top      = gain;
++                    end      = k;
++                } else if (gain > next) {
++                    next     = gain;
++                    next_end = k;
++                }
++            }
++            // And by a few more, which tell a term that swallowed a word from one that fits.
++            auto follow = [&](float & gain, int k) {
++                const int after = std::min(kAfter, n - k);
++                if (k < 0 || gain < -kGive - kTokenBonus * len) {
++                    gain = -1e9f;
++                } else if (after > 0) {
++                    std::vector<int32_t>  rest(seq.begin() + k, seq.begin() + k + after);
++                    std::vector<LogProbs> lr;
++                    if (const auto st = ask(rest, P + i + len, lr); st != TRANSCRIBE_OK) {
++                        return st;
++                    }
++                    for (int j = 0; j < after; ++j) {
++                        gain += lr[j][seq[k + j + 1]] - trail[k + j + 1].own;
++                    }
++                }
++                return TRANSCRIBE_OK;
++            };
++            if (const auto st = follow(top, end); st != TRANSCRIBE_OK) {
++                return st;
++            }
++            if (const auto st = next > top ? follow(next, next_end) : TRANSCRIBE_OK; st != TRANSCRIBE_OK) {
++                return st;
++            }
++            if (next > top) {
++                top = next;
++                end = next_end;
++            }
++            if (top < -1e8f) {
++                continue;
++            }
++            const float won = top + kBonus + kTokenBonus * static_cast<float>(len);
++            if (won > 0 && won > best) {
++                best      = won;
++                best_term = static_cast<int>(t);
++                best_end  = end;
++            }
++        }
++        if (best_term >= 0) {
++            const auto & term = (*req.terms)[best_term];
++            out.erase(out.begin() + i, out.begin() + best_end);
++            out.insert(out.begin() + i, term.begin(), term.end());
++            limit = i;
++        }
++    }
++    return TRANSCRIBE_OK;
++}
++
+ // Runs the prompt prefill and greedy steps for every stream (encs[i] ->
+ // cache i). Stops a stream at eos or when its sequence reaches req.cap
+ // (truncated). Polls cancellation between steps; on abort returns
+@@ -902,6 +1097,22 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+         return sgemm_split && n_tok < kSgemmMinRows && n_streams > 1;
+     };
+ 
++    // With a glossary, every step also keeps what check_terms needs from its logits.
++    std::vector<std::vector<TermStep>> trail(B);
++    auto                               keep = [&](int b, ggml_tensor * logits, size_t row, int32_t token) {
++        if (req.terms == nullptr || req.terms->empty()) {
++            return;
++        }
++        const LogProbs lp(logits, row, hp.vocab_size);
++        TermStep       st;
++        st.own = lp[token];
++        st.first.reserve(req.terms->size());
++        for (const auto & term : *req.terms) {
++            st.first.push_back(lp[term[0]]);
++        }
++        trail[b].push_back(std::move(st));
++    };
++
+     // ---- prefill (step 0) ----
+     std::vector<int32_t> next(B, 0);
+     {
+@@ -933,6 +1144,7 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+         for (int b = 0; b < B; ++b) {
+             next[b]           = am[static_cast<size_t>(b) * P + (P - 1)];
+             streams[b].n_past = P;
++            keep(b, dg.logits, static_cast<size_t>(b) * P + (P - 1), next[b]);
+         }
+     }
+ 
+@@ -1053,6 +1265,7 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+             const int b = active[i];
+             streams[b].n_past += 1;
+             const int cur_len = streams[b].n_past + 1;  // sequence length incl. this token
++            keep(b, dg.logits, static_cast<size_t>(i), am[i]);
+             if (am[i] == eos) {
+                 outs[b].eos = true;
+                 continue;
+@@ -1067,8 +1280,17 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+         active.swap(still);
+     }
+ 
++    for (int b = 0; b < B; ++b) {
++        if (trail[b].empty() || !outs[b].eos) {
++            continue;
++        }
++        if (const auto st = check_terms(s, m, req, P, streams[b], trail[b], outs[b].generated); st != TRANSCRIBE_OK) {
++            return st;
++        }
++    }
++
+     // ---- teacher-forced logits (debug, full level, single stream) ----
+-    if (single && !req.long_form && req.dump >= DumpLevel::Full) {
++    if (single && !req.long_form && req.dump >= DumpLevel::Full && trail[0].empty()) {
+         // One prefill pass over sequence[:-1], sequence = prompt + generated
+         // (+ eos when generation ended on it).
+         std::vector<int32_t> seq = prompt;
+@@ -1299,6 +1521,7 @@ transcribe_status transcribe_one(CohereV2Session * s,
+         dr.kv_type   = rc.kv_type;
+         dr.dump      = dump;
+         dr.long_form = long_form;
++        dr.terms     = &rc.terms;
+         st           = decode_streams(s, m, { &enc }, dr, outs);
+         if (!outs.empty()) {
+             pr.text      = m->text.decode(outs[0].generated.data(), outs[0].generated.size());
+@@ -1473,6 +1696,7 @@ transcribe_status run_batch(transcribe_session *          session,
+         dr.prompt          = &rc.prompt;
+         dr.cap             = rc.cap;
+         dr.kv_type         = rc.kv_type;
++        dr.terms           = &rc.terms;
+         const auto    st   = decode_streams(s, m, ep, dr, outs);
+         const int64_t dt   = ggml_time_us() - t_dec0;
+         const int64_t dper = dt / static_cast<int64_t>(ok_idx.size());
