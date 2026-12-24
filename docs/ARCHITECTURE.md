@@ -10,7 +10,7 @@ flowchart LR
   S -->|words as they are spoken| U[Captions]
   S --> G[Segmenter]
   G -->|one sentence of audio| R[Refinement with glossary<br/>Cohere Transcribe 2.0]
-  R --> T[Translation<br/>Hy-MT3 in llama-server]
+  R --> T[Translation<br/>Hy-MT3 in llama.cpp]
   S -->|unfinished sentence| T
   T --> U
   P -->|who said it| U
@@ -23,7 +23,8 @@ flowchart LR
 | Recorder (utility process) | Writes the sound to disk and does nothing else |
 | Engine (utility process) | Follows the recording: recognition, refinement, translation, speakers |
 | `lecturiend-helper.exe` (C) | Microphone and loopback capture; decoding of media files; job object that ends its children with the app |
-| `llama-server.exe` (C++) | Translation model, bound to 127.0.0.1 with a random port and key |
+| `lecturiend-translate.exe` (C++) | Translation model for live captions, over standard input and output. Checks the earlier translation instead of writing it again (RESEARCH.md, 27) |
+| `llama-server.exe` (C++) | Translation model for files, and the fallback for live captions. Bound to 127.0.0.1 with a random port and key |
 | Renderer | Main window and floating captions, sandboxed, no Node access |
 
 ## Decisions

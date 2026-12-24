@@ -146,4 +146,6 @@ if (energy) {
 }
 const audioMs = Math.max(...events.map(({ e }) => (e.type === 'progress' ? e.endMs : 0)))
 console.error(`work     refinement heard ${((work.refine.audioMs ?? 0) / audioMs).toFixed(2)} s and ran ${((work.refine.ms ?? 0) / audioMs).toFixed(3)} s, translation ran ${((work.translate.ms ?? 0) / audioMs).toFixed(3)} s in ${(((work.translate.calls ?? 0) * 60000) / audioMs).toFixed(0)} calls a minute, ${work.translate.reused} finals reused   (per second of audio)`)
+const mt = work.translate
+console.error(`pieces   read ${mt.read} written ${mt.written} in ${mt.steps} steps, checked ${mt.checked}, accepted ${mt.accepted}`)
 process.exit(0)

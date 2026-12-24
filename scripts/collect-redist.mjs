@@ -29,7 +29,7 @@ for (const [path, p] of Object.entries(lock)) {
 }
 const MIT = readFileSync('LICENSE', 'utf8').split('\n').slice(4).join('\n')
 out += part('llama.cpp and ggml (MIT)', `Copyright (c) 2023-2026 The ggml authors\n\n${MIT}`)
-out += part('GCC runtime libraries (GPL-3.0 with GCC Runtime Library Exception)', 'transcribe.dll and lecturiend-helper.exe are built with MinGW-w64 and contain parts of libgcc and libstdc++.\nThe exception allows this without conditions on the program itself: https://www.gnu.org/licenses/gcc-exception-3.1.html')
+out += part('GCC runtime libraries (GPL-3.0 with GCC Runtime Library Exception)', 'transcribe.dll, lecturiend-helper.exe and lecturiend-translate.exe are built with MinGW-w64 and contain parts of libgcc and libstdc++.\nThe exception allows this without conditions on the program itself: https://www.gnu.org/licenses/gcc-exception-3.1.html')
 // The sherpa-onnx package names its licence (Apache-2.0, full text under pdfjs-dist) but not that of the runtime inside.
 out += part('ONNX Runtime, part of sherpa-onnx (MIT)', `Copyright (c) Microsoft Corporation\n\n${MIT}`)
 if (existsSync('resources/llama/LICENSE-LLVM-OpenMP')) out += part('LLVM OpenMP runtime', readFileSync('resources/llama/LICENSE-LLVM-OpenMP', 'utf8'))

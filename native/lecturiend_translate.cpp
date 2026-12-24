@@ -1,0 +1,394 @@
+// Translator for live captions, on top of llama.cpp (MIT), whose published libraries it uses unchanged.
+//
+// A live caption is translated again and again while its sentence grows, and once more when the sentence is final.
+// Most of each translation was already written the time before. A general server writes it anew, one word piece at a
+// time. Here the caller hands in the earlier translation, and the model checks many of its pieces in a single step.
+// What it would have written itself is kept. Where it disagrees it writes on alone until its text meets the earlier
+// one again, and checking goes on from there. The result is what greedy decoding gives; nothing is kept on trust.
+//
+//   lecturiend-translate <model.gguf> <device or cpu> <context> <threads>
+//
+// Says "OK <bytes>\n<chat template>" when the model is loaded.
+// Requests on standard input:  Q <id> <max pieces> <max characters or 0> <flags> <slack> <prompt bytes> <draft bytes>\n<prompt><draft>
+//   flags: 1 = use the efficiency cores, if there are any
+//   slack: an earlier piece also stands if it is at most this much less likely than the best one (thousandths of a
+//          natural logarithm). Zero for final text. Above zero, live text stops wavering between equally good wordings.
+//   X <id>\n  gives up a request
+// Answers on standard output:  R <id> <status> <read> <steps> <checked> <accepted> <written> <microseconds> <bytes>\n<text>
+//   status: 0 finished, 1 length reached, 2 given up, 3 error
+// The end of standard input ends the program, so it never outlives the app.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <shellapi.h>
+#include <fcntl.h>
+#include <io.h>
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+#include "llama.h"
+#include "ggml-backend.h"
+
+namespace {
+
+constexpr float kRepeat = 1.05f;     // the same penalty as before, over the same number of pieces
+constexpr int   kRepeatLast = 64;
+constexpr int   kCheckMax = 24;      // most pieces checked in one step
+constexpr int   kCheckFirst = 8;
+constexpr int   kCheckMin = 3;
+constexpr int   kReach = 12;         // how far ahead the earlier text is searched for a common piece
+
+using Tokens = std::vector<llama_token>;
+
+struct Request {
+    long long   id = 0;
+    int         max = 0;
+    int         chars = 0;
+    int         flags = 0;
+    int         slack = 0;
+    std::string prompt, draft;
+};
+
+std::mutex              g_lock;
+std::condition_variable g_wake;
+std::deque<Request>     g_queue;
+std::atomic<long long>  g_running{ -1 };
+std::atomic<bool>       g_give_up{ false };
+
+bool read_bytes(std::string & out, size_t n) {
+    out.resize(n);
+    return n == 0 || fread(&out[0], 1, n, stdin) == n;
+}
+
+void write_all(const std::string & s) {
+    fwrite(s.data(), 1, s.size(), stdout);
+    fflush(stdout);
+}
+
+void read_requests() {
+    char line[256];
+    while (fgets(line, sizeof line, stdin)) {
+        Request r;
+        size_t p = 0, d = 0;
+        long long id = 0;
+        if (sscanf(line, "Q %lld %d %d %d %d %zu %zu", &r.id, &r.max, &r.chars, &r.flags, &r.slack, &p, &d) == 7) {
+            if (!read_bytes(r.prompt, p) || !read_bytes(r.draft, d)) break;
+            std::lock_guard<std::mutex> l(g_lock);
+            g_queue.push_back(std::move(r));
+            g_wake.notify_one();
+        } else if (sscanf(line, "X %lld", &id) == 1) {
+            std::lock_guard<std::mutex> l(g_lock);
+            if (g_running == id) g_give_up = true;
+            for (auto & q : g_queue) if (q.id == id) q.max = 0;
+        }
+    }
+    ExitProcess(0);
+}
+
+Tokens tokenize(const llama_vocab * v, const std::string & s, bool special) {
+    Tokens t(s.size() + 8);
+    int n = llama_tokenize(v, s.data(), (int) s.size(), t.data(), (int) t.size(), special, special);
+    if (n < 0) {
+        t.resize(-n);
+        n = llama_tokenize(v, s.data(), (int) s.size(), t.data(), (int) t.size(), special, special);
+    }
+    t.resize(std::max(n, 0));
+    return t;
+}
+
+// Cores by kind. On processors without efficiency cores the second list is empty.
+void core_kinds(std::vector<int> & fast, std::vector<int> & frugal) {
+    DWORD len = 0;
+    GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &len);
+    std::vector<char> buf(len);
+    if (!len || !GetLogicalProcessorInformationEx(RelationProcessorCore, (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX) buf.data(), &len)) return;
+    int best = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        for (DWORD at = 0; at < len;) {
+            auto * i = (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX) (buf.data() + at);
+            at += i->Size;
+            const int kind = i->Processor.EfficiencyClass;
+            if (pass == 0) { best = std::max(best, kind); continue; }
+            if (i->Processor.GroupMask[0].Group != 0) continue;
+            // One thread per core is enough: two on one core share its arithmetic units.
+            const KAFFINITY m = i->Processor.GroupMask[0].Mask;
+            for (int c = 0; c < 64; c++) if (m >> c & 1) { (kind == best ? fast : frugal).push_back(c); break; }
+        }
+    }
+}
+
+class Translator {
+  public:
+    bool load(const char * path, const std::string & device, int n_ctx, int threads) {
+        llama_model_params mp = llama_model_default_params();
+        ggml_backend_dev_t devices[2] = { nullptr, nullptr };
+        gpu_ = device != "cpu";
+        if (gpu_ && !(devices[0] = ggml_backend_dev_by_name(device.c_str()))) return false;
+        mp.devices = devices;
+        mp.n_gpu_layers = gpu_ ? 99 : 0;
+        mp.progress_callback = [](float, void *) { return true; };
+        model_ = llama_model_load_from_file(path, mp);
+        if (!model_) return false;
+        vocab_ = llama_model_get_vocab(model_);
+        n_vocab_ = llama_vocab_n_tokens(vocab_);
+        llama_context_params cp = llama_context_default_params();
+        cp.n_ctx = n_ctx;
+        cp.n_batch = 512;
+        cp.n_ubatch = 512;
+        cp.n_seq_max = 1;
+        cp.n_outputs_max = kCheckMax + 1;
+        cp.n_threads = cp.n_threads_batch = threads;
+        cp.abort_callback = [](void *) { return g_give_up.load(std::memory_order_relaxed); };
+        ctx_ = llama_init_from_model(model_, cp);
+        if (!ctx_) return false;
+        batch_ = llama_batch_ext_init(ctx_);
+        n_ctx_ = (int) llama_n_ctx(ctx_);
+        threads_ = threads;
+        if (!gpu_) make_pools(threads);
+        return true;
+    }
+
+    std::string chat_template() const {
+        const char * t = llama_model_chat_template(model_, nullptr);
+        return t ? t : "";
+    }
+
+    void answer(const Request & r) {
+        LARGE_INTEGER f, a, b;
+        QueryPerformanceFrequency(&f);
+        QueryPerformanceCounter(&a);
+        read_ = steps_ = checked_ = accepted_ = 0;
+        text_.clear();
+        written_ = characters_ = 0;
+        const int status = r.max > 0 ? run(r) : 2;
+        QueryPerformanceCounter(&b);
+        char head[256];
+        snprintf(head, sizeof head, "R %lld %d %d %d %d %d %d %lld %zu\n", r.id, status, read_, steps_, checked_, accepted_, written_,
+                 (long long) ((b.QuadPart - a.QuadPart) * 1000000 / f.QuadPart), text_.size());
+        write_all(head + text_);
+    }
+
+  private:
+    // Work can move between two sets of cores from one request to the next.
+    void make_pools(int threads) {
+        auto * reg = ggml_backend_reg_by_name("CPU");
+        if (!reg) return;
+        using New = ggml_threadpool_t (*)(ggml_threadpool_params *);
+        const auto make = (New) ggml_backend_reg_get_proc_address(reg, "ggml_threadpool_new");
+        if (!make) return;
+        std::vector<int> fast, frugal;
+        core_kinds(fast, frugal);
+        if (frugal.empty()) return;
+        const auto pool = [&](const std::vector<int> & cores, int n) {
+            ggml_threadpool_params p = ggml_threadpool_params_default(n);
+            for (int c : cores) p.cpumask[c] = true;
+            p.poll = 0;
+            return make(&p);
+        };
+        frugal_threads_ = std::min<int>((int) frugal.size(), std::max(threads, 4));
+        frugal_ = pool(frugal, frugal_threads_);
+        // Both sets share one group of worker threads, which stay where they were last sent. So this one names its cores
+        // too: all of them, since some laptops have only two fast ones.
+        DWORD_PTR own = 0, system = 0;
+        GetProcessAffinityMask(GetCurrentProcess(), &own, &system);
+        std::vector<int> all;
+        for (int c = 0; c < 64; c++) if (own >> c & 1) all.push_back(c);
+        free_ = pool(all, threads);
+    }
+
+    void choose_cores(bool frugal) {
+        if (!frugal_ || !free_) return;
+        const auto pool = frugal ? frugal_ : free_;
+        if (pool == attached_) return;
+        const int n = frugal ? frugal_threads_ : threads_;
+        llama_set_n_threads(ctx_, n, n);
+        llama_attach_threadpool(ctx_, pool, pool);
+        attached_ = pool;
+    }
+
+    // The most likely piece, after making the latest ones less likely.
+    llama_token pick(float * logits, const Tokens & said) const {
+        const size_t from = said.size() > kRepeatLast ? said.size() - kRepeatLast : 0;
+        // Each distinct piece once, as the usual sampler does.
+        llama_token seen[kRepeatLast];
+        int n = 0;
+        for (size_t i = from; i < said.size(); i++) {
+            const llama_token t = said[i];
+            if (std::find(seen, seen + n, t) != seen + n) continue;
+            seen[n++] = t;
+            logits[t] = logits[t] <= 0 ? logits[t] * kRepeat : logits[t] / kRepeat;
+        }
+        return (llama_token) (std::max_element(logits, logits + n_vocab_) - logits);
+    }
+
+    bool forget_from(int pos) {
+        if (!llama_memory_seq_rm(llama_get_memory(ctx_), 0, pos, -1)) {
+            llama_memory_clear(llama_get_memory(ctx_), false);
+            kv_.clear();
+            return false;
+        }
+        kv_.resize(pos);
+        return true;
+    }
+
+    // Reads `in`; the last `outputs` pieces get a prediction.
+    int feed(const llama_token * in, int n, int outputs) {
+        llama_batch_ext_clear(batch_);
+        for (int i = 0; i < n; i++) {
+            const int at = llama_batch_ext_add_token(batch_, 0, in[i]);
+            const llama_pos pos = (llama_pos) kv_.size() + i;
+            if (at < 0 || !llama_batch_ext_set_pos(batch_, at, &pos)) return -1;
+            llama_batch_ext_set_output_logits(batch_, at, i >= n - outputs);
+        }
+        steps_++;
+        const int before = (int) kv_.size();
+        const int rc = llama_process(ctx_, LLAMA_PROCESS_TYPE_DECODE, batch_);
+        if (rc != 0) {
+            forget_from(before);
+            return rc;
+        }
+        kv_.insert(kv_.end(), in, in + n);
+        return 0;
+    }
+
+    bool full(const Request & r) const { return written_ >= r.max || (r.chars > 0 && characters_ >= r.chars); }
+
+    void append(llama_token t) {
+        char buf[128];
+        const int n = llama_token_to_piece(vocab_, t, buf, sizeof buf, 0, false);
+        if (n > 0) text_.append(buf, n);
+        for (int i = 0; i < n; i++) if ((buf[i] & 0xC0) != 0x80) characters_++;
+        written_++;
+    }
+
+    int run(const Request & r) {
+        choose_cores(r.flags & 1);
+        Tokens said = tokenize(vocab_, r.prompt, true);
+        const Tokens old = r.draft.empty() ? Tokens() : tokenize(vocab_, r.draft, false);
+        if (said.empty() || (int) said.size() + r.max + kCheckMax >= n_ctx_) return 3;
+        size_t same = 0;
+        while (same < kv_.size() && same + 1 < said.size() && kv_[same] == said[same]) same++;
+        if (same < kv_.size() && !forget_from((int) same)) same = 0;
+        read_ = (int) (said.size() - same);
+
+        // All but the last few hundred pieces of a long prompt need no prediction.
+        Tokens next(said.begin() + same, said.end());
+        while (next.size() > 400) {
+            const int rc = feed(next.data(), 256, 0);
+            if (rc) return rc == 2 ? 2 : 3;
+            next.erase(next.begin(), next.begin() + 256);
+        }
+
+        size_t at = 0;               // place in the earlier text
+        bool   together = !old.empty();
+        int    length = kCheckFirst;
+        for (;;) {
+            if (g_give_up) return 2;
+            const int n = together ? std::min<int>({ length, (int) (old.size() - at), r.max - written_ - 1, kCheckMax }) : 0;
+            const int check = std::max(n, 0);
+            next.insert(next.end(), old.begin() + at, old.begin() + at + check);
+            const int rc = feed(next.data(), (int) next.size(), check + 1);
+            if (rc) return rc == 2 ? 2 : 3;
+            checked_ += check;
+            const int first = (int) next.size() - check - 1;
+            int agreed = 0;
+            llama_token t = 0;
+            for (;; agreed++) {
+                float * logits = llama_get_logits_ith(ctx_, first + agreed);
+                t = pick(logits, said);
+                if (agreed < check && logits[t] - logits[old[at + agreed]] <= r.slack * 0.001f) t = old[at + agreed];
+                if (llama_vocab_is_eog(vocab_, t)) break;
+                append(t);
+                said.push_back(t);
+                if (agreed == check || t != old[at + agreed]) break;
+                if (full(r)) break;
+            }
+            accepted_ += std::min(agreed, check);
+            if (agreed < check) forget_from((int) kv_.size() - (check - agreed));
+            if (llama_vocab_is_eog(vocab_, t)) return 0;
+            if (full(r)) return 1;
+            at += std::min(agreed, check);
+            if (check) length = agreed == check ? std::min(length * 2, kCheckMax) : std::max(length / 2, kCheckMin);
+            together = meet(old, at, said, t);
+            next.assign(1, t);
+        }
+    }
+
+    // After the model wrote `t`: does the earlier text go on from here, perhaps a little further on?
+    bool meet(const Tokens & old, size_t & at, const Tokens & said, llama_token t) const {
+        for (size_t i = at; i < old.size() && i < at + kReach; i++) {
+            if (old[i] != t) continue;
+            // One common piece may be chance; the further away, the more is asked for.
+            if (i > at + 3 && !(i > 0 && said.size() > 1 && old[i - 1] == said[said.size() - 2])) continue;
+            at = i + 1;
+            return at < old.size();
+        }
+        return false;
+    }
+
+    llama_model *       model_ = nullptr;
+    const llama_vocab * vocab_ = nullptr;
+    llama_context *     ctx_ = nullptr;
+    llama_batch_ext *   batch_ = nullptr;
+    int                 n_vocab_ = 0, n_ctx_ = 0, threads_ = 0, frugal_threads_ = 0;
+    bool                gpu_ = false;
+    ggml_threadpool_t   frugal_ = nullptr, free_ = nullptr, attached_ = nullptr;
+    Tokens              kv_;     // what the model has read, piece by piece
+    std::string         text_;
+    int                 read_ = 0, steps_ = 0, checked_ = 0, accepted_ = 0, written_ = 0, characters_ = 0;
+};
+
+} // namespace
+
+int main(int argc, char ** argv) {
+    int      n = 0;
+    LPWSTR * w = CommandLineToArgvW(GetCommandLineW(), &n);
+    if (n != 5) {
+        fprintf(stderr, "usage: lecturiend-translate model device context threads\n");
+        return 2;
+    }
+    (void) argc; (void) argv;
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+    std::vector<std::string> arg;
+    for (int i = 0; i < n; i++) {
+        std::string s(WideCharToMultiByte(CP_UTF8, 0, w[i], -1, nullptr, 0, nullptr, nullptr), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, w[i], -1, &s[0], (int) s.size(), nullptr, nullptr);
+        s.pop_back();
+        arg.push_back(s);
+    }
+    llama_log_set([](ggml_log_level l, const char * t, void *) { if (l == GGML_LOG_LEVEL_ERROR && !g_give_up) fputs(t, stderr); }, nullptr);
+    // After a step the worker threads wait actively for the next one. The library asks for 200 ms of that. Requests are
+    // short here and pauses long, so nearly all of it would be wasted.
+    if (!getenv("KMP_BLOCKTIME")) _putenv_s("KMP_BLOCKTIME", "1");
+    ggml_backend_load_all();
+    llama_backend_init();
+    static Translator t;
+    if (!t.load(arg[1].c_str(), arg[2], atoi(arg[3].c_str()), atoi(arg[4].c_str()))) {
+        fprintf(stderr, "cannot load the model\n");
+        return 1;
+    }
+    const std::string chat = t.chat_template();
+    write_all("OK " + std::to_string(chat.size()) + "\n" + chat);
+    std::thread(read_requests).detach();
+    for (;;) {
+        Request r;
+        {
+            std::unique_lock<std::mutex> l(g_lock);
+            g_running = -1;
+            g_wake.wait(l, [] { return !g_queue.empty(); });
+            r = std::move(g_queue.front());
+            g_queue.pop_front();
+            g_give_up = false;
+            g_running = r.id;
+        }
+        t.answer(r);
+    }
+}

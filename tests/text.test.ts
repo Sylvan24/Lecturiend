@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { chooseTranscript, commonPrefix, distance, dropOpenWord, isLooping, maskTail, matchTerms, repairEdges, stripFillers, restoreTerms } from '../src/engine/text'
-import { buildPrompt } from '../src/engine/translator'
+import { buildPrompt, templateOf } from '../src/engine/translator'
 
 describe('transcript choice', () => {
   const heard = 'the eigen value of this matrix is always positive'
@@ -86,5 +86,13 @@ describe('restoreTerms', () => {
     expect(fix('put glue on the paper', 'Put glue on the paper.', 'NLP', 'BLEU')).toBe('Put glue on the paper.')
     expect(fix('we heard nlp here', 'We heard another word there and here.', 'NLP')).toBe('We heard another word there and here.')
     expect(fix('', 'The realm of physics. Realm is a word.', 'REALM')).toBe('The realm of physics. Realm is a word.')
+  })
+})
+
+describe('chat template', () => {
+  it('knows both translation models and nothing else', () => {
+    expect(templateOf("{% if message['role'] == 'user' %}<｜hy_User｜>{{ message['content'] }}")?.ask).toBe('<｜hy_Assistant｜>')
+    expect(templateOf("{% set content = '<|startoftext|>' + content + '<|extra_0|>' %}")?.next).toBe('<|eos|><|startoftext|>')
+    expect(templateOf('{{ messages }}')).toBeNull()
   })
 })

@@ -51,6 +51,13 @@ const LIVE_WORDS_CPU = 3
 const LIVE_WORDS_CPU_ECO = 7
 /** After this much silence the open sentence is translated as if it were finished. */
 const SPECULATE_MS = 200
+/** A draft writes at least this many new characters. */
+const LIVE_CHARS_MIN = 6
+/**
+ * How much less likely (natural logarithm) the wording on screen may be than the best one and still stay: half as likely.
+ * Without this, drafts waver between two equally good wordings. Final text never uses it.
+ */
+const LIVE_SLACK = 0.7
 /** A sentence whose least certain word is this probable is usually right. */
 const SURE = 0.91
 /** On a processor that needs REFINE_LOAD_MAX or more, only the least certain 30 % are worth the wait: 6.7 % errors, 9.6 without. */
@@ -80,8 +87,10 @@ interface Live {
   translated: string
   hypothesis: string
   stable: string
+  /** Of a draft that was not written to its end: how many characters behind the stable part may be shown. */
+  cut: number | null
 }
-const newLive = (id: number): Live => ({ id, src: '', translated: '', hypothesis: '', stable: '' })
+const newLive = (id: number): Live => ({ id, src: '', translated: '', hypothesis: '', stable: '', cut: null })
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
@@ -156,6 +165,8 @@ export class Engine {
   /** Second pass over an open sentence, made during the pause after it: what the stream had written, and the better text. */
   protected early: { id: number; src: string; text: string | null } | null = null
   protected liveAgain = 0
+  /** Characters of translation per character of speech, learned from finished captions. */
+  protected growth = 0
   protected onGpu = false
   protected refineOnGpu = false
   protected conversation: (Turn & { id: number })[] = []
@@ -222,6 +233,8 @@ export class Engine {
   protected async loadTranslator(cfg: EngineStart, threads: number, lanes = 1): Promise<void> {
     if (!cfg.models.mt || cfg.srcLang === cfg.tgtLang) return
     const mtGpu = await findGpu(cfg.devices.mt)
+    // Chinese needs fewer characters than English. The lecture itself corrects this.
+    this.growth = cfg.tgtLang === 'zh' ? 0.42 : 3.6
     this.mt = new Translator({
       helperPath: cfg.helperPath,
       serverPath: cfg.llamaServerPath,
@@ -738,8 +751,11 @@ export class Engine {
             background: '',
             history: this.context(segment.id, conversation),
             terms: matchTerms(text, this.cfg.terms),
+            // What is on screen until then. Much of it is right and only has to be checked.
+            draft: segment.tgt,
             lane
           }))
+        if (text.length >= 20 && segment.tgt) this.growth += (segment.tgt.length / text.length - this.growth) * 0.15
         this.remember(segment.id, text, segment.tgt, conversation)
       } catch (e) {
         this.emit({ type: 'notice', code: 'translator-restart', detail: (e as Error).message })
@@ -764,7 +780,7 @@ export class Engine {
   }
 
   protected emitLive(): void {
-    const { id, src, stable, hypothesis } = this.live
+    const { id, src, stable, hypothesis, cut } = this.live
     if (!src) return this.clearLive()
     this.emit({
       type: 'live',
@@ -773,7 +789,7 @@ export class Engine {
         t0: this.cfg.startOffsetMs + Math.max(0, (this.segmenter.pending[0]?.t0 ?? this.nowMs) - TOKEN_DELAY_MS),
         src,
         tgtStable: stable,
-        tgtTentative: maskTail(hypothesis.slice(stable.length))
+        tgtTentative: cut !== null ? hypothesis.slice(stable.length, Math.max(stable.length, cut)) : maskTail(hypothesis.slice(stable.length))
       }
     })
   }
@@ -800,6 +816,10 @@ export class Engine {
     const grown = units(text).length - units(live.translated).length
     if (units(text).length < 3 || text === live.translated) return false
     if (!paused && grown < (CLAUSE_END.test(text) ? 2 : this.onGpu ? LIVE_WORDS_GPU : this.cfg.eco ? LIVE_WORDS_CPU_ECO : LIVE_WORDS_CPU)) return false
+    // Half of what is not settled yet would be hidden (maskTail), so a draft ends there. In a pause the sentence is probably complete.
+    const from = live.stable.length
+    const half = Math.max(0, Math.floor((this.growth * text.length - from) / 2))
+    const chars = paused ? 0 : Math.max(LIVE_CHARS_MIN, half)
     const ac = (this.liveAbort = new AbortController())
     const began = performance.now()
     try {
@@ -809,6 +829,12 @@ export class Engine {
         history: this.context(live.id),
         terms: matchTerms(text, this.cfg.terms),
         prefix: live.stable,
+        draft: live.hypothesis.slice(live.stable.length),
+        chars,
+        // A pause may make this the final text.
+        slack: paused ? 0 : LIVE_SLACK,
+        // Saves a little more, but text comes almost a second later.
+        frugal: !paused && !!this.cfg.eco,
         signal: ac.signal
       })
       if (paused) this.guess = { id: live.id, text, tgt: request.catch(() => null) }
@@ -819,6 +845,7 @@ export class Engine {
       const agreed = commonPrefix(live.hypothesis, body)
       if (agreed.length > live.stable.length) live.stable = agreed
       live.hypothesis = body.startsWith(live.stable) ? body : live.stable
+      live.cut = chars > 0 && out.length - from >= chars ? from + half : null
       this.emitLive()
       return true
     } catch {
