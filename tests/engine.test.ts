@@ -45,6 +45,22 @@ describe('translation loop', () => {
       expect(j.segment.src).toBe(result)
     }
   })
+  it('gives a caption to the person it sounds like once everything has been heard', async () => {
+    const e = bare()
+    e.cfg.models.diar = 'x'
+    e.toRefine = { push: () => {} }
+    e.refineLoop = async () => {}
+    e.captions = [{ id: 1, t0: 0, t1: 5000, spk: 1 }, { id: 2, t0: 5000, t1: 10_000, spk: 2 }, { id: 3, t0: 10_000, t1: 15_000, spk: 1 }, { id: 4, t0: 15_000, t1: 20_000, spk: 2 }, { id: 5, t0: 20_000, t1: 28_000, spk: 1 }]
+    const sent: unknown[] = []
+    e.emit = (x: { type: string }) => x.type === 'segment' && sent.push(x)
+    e.report = () => {}
+    e.reader = { slice: async (a: number) => a }
+    // The last caption was given to the first speaker but sounds like the second.
+    e.voices = (at: number) => Float32Array.from(at < 5000 || (at >= 10_000 && at < 15_000) ? [1, 0] : [0, 1])
+    await e.recheck({ current: (n: number) => n, voiceprint: e.voices })
+    expect(e.captions.map((c: { spk: number }) => c.spk)).toEqual([1, 2, 1, 2, 2])
+    expect(sent).toHaveLength(1)
+  })
   it('looks for sentence ends less often where there are hardly any', async () => {
     for (const [answer, least, most] of [['and so on without an end', 25, 45], ['One sentence. And the next', 100, 100]] as const) {
       const e = bare()
@@ -119,6 +135,46 @@ describe('translation loop', () => {
     await new Promise((r) => setTimeout(r, 10))
     expect(heard).toBe(1)
     expect(e.translated).toContain('This is the end.')
+  })
+})
+
+describe('several files', () => {
+  const model = (log: string[], name: string): object => ({ renew: () => log.push(`renew ${name}`), dispose: () => log.push(`dispose ${name}`), stop: () => log.push(`stop ${name}`) })
+  const made = (log: string[]): any => {
+    const e = new BatchEngine(() => {}) as any
+    e.cfg = { terms: [], models: { mt: 'm' }, devices: {}, srcLang: 'en', tgtLang: 'zh', voices: [] }
+    e.starting = e.following = Promise.resolve()
+    e.refiner = model(log, 'refiner')
+    e.mt = model(log, 'mt')
+    return e
+  }
+  it('keeps the models of a finished file', async () => {
+    const log: string[] = []
+    const e = made(log)
+    await e.finish()
+    expect(e.kept.refiner).toBeTruthy()
+    expect(log).toEqual([])
+  })
+  it('keeps nothing after a failure or when models were unloaded for lack of memory', async () => {
+    const log: string[] = []
+    const failed = made(log)
+    failed.stopped = true
+    await expect(failed.finish()).rejects.toThrow()
+    expect(failed.kept).toBeNull()
+    const small = made(log)
+    small.refiner = null
+    await small.finish()
+    expect(small.kept).toBeNull()
+    expect(log).toContain('stop mt')
+  })
+  it('may be told twice that the recording is over', async () => {
+    const e = made([])
+    await expect(Promise.all([e.finish(), e.finish()])).resolves.toBeTruthy()
+  })
+  it('passes an error on, so that the file does not count as complete', async () => {
+    const e = made([])
+    e.following = Promise.reject(new Error('device lost'))
+    await expect(e.finish()).rejects.toThrow('device lost')
   })
 })
 

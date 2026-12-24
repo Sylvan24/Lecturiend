@@ -129,7 +129,8 @@ export class Refiner {
 
   private constructor(
     private readonly model: TranscribeModel,
-    private readonly session: Session,
+    private session: Session,
+    private readonly nThreads: number,
     private readonly lang: string | null
   ) {
     // Qwen takes terms as a prompt and then writes them where nobody said them. Cohere, which also knows word times, checks them.
@@ -138,9 +139,16 @@ export class Refiner {
 
   static async load(path: string, gpu: BackendInfo | null, lang: string, threads: number): Promise<Refiner> {
     const model = await TranscribeModel.load(path, { device: gpu ?? (await cpuDevice()) })
-    const r = new Refiner(model, model.createSession({ nThreads: gpu ? GPU_HOST_THREADS : threads }), language(lang).asr)
+    const nThreads = gpu ? GPU_HOST_THREADS : threads
+    const r = new Refiner(model, model.createSession({ nThreads }), nThreads, language(lang).asr)
     await r.run(new Float32Array(16000)) // compile GPU pipelines before the first sentence
     return r
+  }
+
+  /** Forget what the last recording left behind. The weights stay in memory. */
+  renew(): void {
+    this.session.dispose()
+    this.session = this.model.createSession({ nThreads: this.nThreads })
   }
 
   async run(pcm: Float32Array): Promise<string> {

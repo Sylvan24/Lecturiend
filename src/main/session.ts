@@ -68,6 +68,10 @@ export class SessionRunner {
   completing = false
   private recorder: UtilityProcess | null = null
   private engine: UtilityProcess | null = null
+  /** An engine that has finished a file and still holds its models, with the setup it was started with. */
+  private spare: { proc: UtilityProcess; key: string | null; setup: EngineSetup } | null = null
+  /** What decides the setup of a file, or null once a failure has changed it. */
+  private setupKey: string | null = null
   private setup: EngineSetup | null = null
   private plan: Plan | null = null
   private audio: AudioConfig | null = null
@@ -125,6 +129,8 @@ export class SessionRunner {
         this.pushCompletion()
       }
       if (this.sessionId) return this.sessionId
+      // It holds the models of a file, and their memory.
+      await this.dropSpare()
       const setup = await this.prepare(s, false)
       if (setup) return this.listen(s, title, setup)
       this.emit({ type: 'state', state: 'error', code: 'model-missing' })
@@ -208,7 +214,8 @@ export class SessionRunner {
 
   /** Start on the next waiting recording if nothing is running. */
   private async next(): Promise<void> {
-    if (this.hold || this.sessionId || !this.queue.length) return
+    if (this.hold || this.sessionId) return
+    if (!this.queue.length) return void this.dropSpare()
     this.hold = true
     const id = this.queue.shift()!
     let started = false
@@ -231,7 +238,12 @@ export class SessionRunner {
     const { models } = ensureDataDirs(s.dataDir)
     // Without the accurate model a recording is worked through as if it were live.
     const batch = ['refine', 'refine-n'].some((m) => isInstalled(models, model(m)))
-    const setup = await this.prepare({ ...s, srcLang: info.srcLang, tgtLang: info.tgtLang }, batch)
+    const key = JSON.stringify([s.tier, s.speakers, s.dataDir, info.srcLang, info.tgtLang, batch])
+    // The memory that a waiting engine holds would look like memory that is missing, so its setup is taken as it is.
+    if (this.spare?.key !== key) await this.dropSpare()
+    const setup = this.spare
+      ? { ...this.spare.setup, terms: store.activeTerms(), eco: powerMonitor.isOnBatteryPower() }
+      : await this.prepare({ ...s, srcLang: info.srcLang, tgtLang: info.tgtLang }, batch)
     if (!setup) {
       this.queue = []
       this.push.engine({ type: 'notice', code: 'model-missing' })
@@ -243,6 +255,7 @@ export class SessionRunner {
       return false
     }
     this.begin(id, { ...setup, batch, wavPath: store.audioPath(id) }, true)
+    this.setupKey = batch ? key : null
     this.finishing = true
     if (from) void this.read(id, from)
     else this.transcribe(id)
@@ -375,10 +388,17 @@ export class SessionRunner {
     if (!id) return
     const store = this.store()
     const { startMs, nextId, unfinished } = store.resumePoint(id)
-    const proc = utilityProcess.fork(join(import.meta.dirname, 'engine.js'), [], { serviceName: 'Lecturiend Engine' })
-    this.engine = proc
-    proc.on('message', (e: EngineEvent) => this.engine === proc && this.onEngine(e))
-    proc.on('exit', (code) => this.onEngineExit(proc, code))
+    if (this.spare) this.engine = this.spare.proc
+    else {
+      const proc = utilityProcess.fork(join(import.meta.dirname, 'engine.js'), [], { serviceName: 'Lecturiend Engine' })
+      this.engine = proc
+      proc.on('message', (e: EngineEvent) => this.engine === proc && this.onEngine(e))
+      proc.on('exit', (code) => {
+        if (this.spare?.proc === proc) this.spare = null
+        this.onEngineExit(proc, code)
+      })
+    }
+    this.spare = null
     const voices = new Map<number, { pcm: Int16Array; enrolled: boolean }>()
     for (const [n, person] of this.known) {
       const pcm = store.personSample(person)
@@ -395,6 +415,16 @@ export class SessionRunner {
     this.send({ type: 'start', config })
     if (this.finishing) this.send({ type: 'finish' })
     this.watch()
+  }
+
+  /** Resolves when its memory is free again. */
+  private async dropSpare(): Promise<void> {
+    const proc = this.spare?.proc
+    this.spare = null
+    if (!proc) return
+    const gone = new Promise<void>((r) => proc.once('exit', () => r()))
+    proc.kill()
+    await Promise.race([gone, new Promise((r) => setTimeout(r, 3000))])
   }
 
   private send(c: EngineCommand): void {
@@ -425,7 +455,11 @@ export class SessionRunner {
     } else if (e.type === 'voice') {
       if (!this.aliases.has(e.id)) this.store().saveSample(id, e.id, e.pcm)
     } else if (e.type === 'same-voice') this.unite(id, e.from, e.into)
-    else if (e.type === 'progress') {
+    else if (e.type === 'kept') {
+      this.spare = { proc: this.engine!, key: this.setupKey, setup: this.setup! }
+      this.engine = null
+      this.finish(true)
+    } else if (e.type === 'progress') {
       this.saveProgress(id, e.posMs, Math.max(this.recordedMs, e.endMs))
       if (this.completing) {
         this.progress = { posMs: e.doneMs, endMs: e.endMs, reading: false }
@@ -487,6 +521,7 @@ export class SessionRunner {
         const { batch, models } = this.setup!
         this.setup = { ...this.setup!, devices: { stream: null, refine: null, mt: null }, models: { ...models, refine: batch ? models.refine : null } }
         this.failures = 0
+        this.setupKey = null
         this.emit({ type: 'notice', code: 'cpu-fallback' })
       } else {
         this.gaveUp = true

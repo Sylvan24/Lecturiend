@@ -155,6 +155,8 @@ export type EngineEvent =
   /** Two speaker numbers turned out to be the same person. */
   | { type: 'same-voice'; from: number; into: number }
   | { type: 'stats'; stats: EngineStats }
+  /** A file is complete. The models stay loaded for another one in the same languages. */
+  | { type: 'kept' }
   | { type: 'notice'; code: ErrorCode; detail?: string }
 
 export type ErrorCode =
@@ -219,7 +221,7 @@ export type EngineCommand =
   | { type: 'start'; config: EngineStart }
   /** Complete the open sentence once the recording has been read. */
   | { type: 'settle' }
-  /** The recording is complete: process the rest, then exit. */
+  /** The recording is complete: process the rest, then exit, or say "kept" and wait for the next file. */
   | { type: 'finish' }
   | { type: 'set-terms'; terms: GlossaryTerm[] }
   | { type: 'set-eco'; eco: boolean }

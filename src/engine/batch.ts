@@ -5,8 +5,8 @@ import { findGpu, Refiner, StreamRecognizer, Vad } from './recognizer'
 import { toFloat } from './recording'
 import { chooseTranscript, restoreTerms, units } from './text'
 import type { BackendInfo } from 'transcribe-cpp'
-import type { EngineStart } from '../shared/types'
-import type { Turn } from './translator'
+import type { EngineEvent, EngineStart } from '../shared/types'
+import type { Translator, Turn } from './translator'
 
 const VAD_BLOCK = 512
 /** The recogniser was trained on pieces of up to half a minute; more context means fewer mistakes. */
@@ -34,6 +34,23 @@ const TOGETHER_CPU = 2
 const LANES = 4
 const RUN = 12
 
+/** Models that stay loaded from one file to the next, which saves 5 to 12 seconds each time. */
+export interface Kept {
+  key: string
+  refiner: Refiner
+  wording: Refiner | null
+  witness: StreamRecognizer | null
+  mt: Translator | null
+}
+
+const keyOf = ({ models, devices, srcLang, tgtLang }: EngineStart): string =>
+  JSON.stringify([models.refine, models.wording, models.stream, models.mt, devices, srcLang, tgtLang])
+
+function drop(k: Kept): void {
+  k.mt?.stop()
+  for (const m of [k.refiner, k.wording, k.witness]) m?.dispose()
+}
+
 interface Piece {
   from: number
   to: number
@@ -60,6 +77,8 @@ interface Pause {
  */
 export class BatchEngine extends Engine {
   private witness: StreamRecognizer | null = null
+  /** Set when the end is near; before that, stopping means that something went wrong. */
+  private keeping = false
   /** A model that knows the words better than `refiner`, but not when they were said. */
   private wording: Refiner | null = null
   private recognisedMs = 0
@@ -71,10 +90,20 @@ export class BatchEngine extends Engine {
   private busy = false
   /** The end of the last piece, heard but not yet a caption because the next piece may know better. */
   private open: TimedWord[] = []
+  /** Set at the end, if the models can serve another file. */
+  kept: Kept | null = null
+
+  constructor(emit: (e: EngineEvent) => void, private inherited: Kept | null = null) {
+    super(emit)
+  }
 
   protected override async loadModels(cfg: EngineStart, gpu: BackendInfo | null, threads: number): Promise<void> {
     const lanes = (await findGpu(cfg.devices.mt)) ? LANES : 1
     this.lanes = Array.from({ length: lanes }, () => ({ talk: [], busy: false }))
+    const old = this.inherited
+    this.inherited = null
+    if (old && old.key === keyOf(cfg) && !cfg.translateLater) return this.adopt(old, cfg, gpu, threads)
+    if (old) drop(old)
     await this.loadTranslator(cfg, threads, lanes)
     const jobs: Promise<unknown>[] = [
       Vad.load(cfg.models.vad).then((v) => (this.vad = v)),
@@ -87,6 +116,24 @@ export class BatchEngine extends Engine {
     if (this.mt && !cfg.translateLater) jobs.push(this.mt.start())
     const bad = (await Promise.allSettled(jobs)).find((r) => r.status === 'rejected')
     if (bad) throw (bad as PromiseRejectedResult).reason
+  }
+
+  private async adopt(old: Kept, cfg: EngineStart, gpu: BackendInfo | null, threads: number): Promise<void> {
+    this.refineOnGpu = (await findGpu(cfg.devices.refine)) !== null
+    this.mt = old.mt
+    this.refiner = old.refiner
+    this.wording = old.wording
+    this.witness = old.witness
+    this.refiner.renew()
+    this.wording?.renew()
+    if (this.witness) this.asr = this.witness
+    else if (cfg.terms.length && !this.refiner.takesTerms) this.witness = this.asr = await StreamRecognizer.load(cfg.models.stream, gpu, cfg.srcLang, threads)
+    this.vad = await Vad.load(cfg.models.vad)
+  }
+
+  override finish(): Promise<void> {
+    this.keeping = true
+    return super.finish()
   }
 
   /** The words of an unfinished caption are final already. */
@@ -216,6 +263,12 @@ export class BatchEngine extends Engine {
   }
 
   override async dispose(): Promise<void> {
+    // Models that were unloaded to make room for the translator are gone; then the next file starts anew.
+    if (this.keeping && !this.stopped && this.refiner && (this.mt ? !this.mt.failed : this.cfg.srcLang === this.cfg.tgtLang)) {
+      this.kept = { key: keyOf(this.cfg), refiner: this.refiner, wording: this.wording, witness: this.witness, mt: this.mt }
+      this.mt = this.refiner = this.wording = this.witness = null
+      this.asr = undefined!
+    }
     await super.dispose()
     this.wording?.dispose()
   }

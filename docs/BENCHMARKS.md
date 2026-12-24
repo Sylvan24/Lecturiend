@@ -43,6 +43,9 @@ Measured again with the idle power taken before the program starts (32 to 34 W f
 no difference. The values for the other rows and for phase III were taken with the old method and are probably too low as well.
 The TED recordings are TED-LIUM's long-form test (CC BY-NC-ND), used locally only.
 
+**Phase VII** changed nothing here: 4.0 and 8.2 %, BLEU 59.2 and 58.7, 64 and 62 s; live 1.4 % after refinement on the balanced and processor tiers. Its energy readings were disturbed by other programs and are not given.
+Several files in one queue no longer load the models again: three files of 40 s took 8.8 s instead of 16.1 s (RESEARCH.md, 36).
+
 **A long file in the app**: an MP3 of 3 h 33 min (the development set four times). Reading it took 18 s. During the run it was paused, the engine was
 killed, a live session was started in between, the whole app was killed, and it was restarted twice. The result: 2037 captions, none overlapping,
 repeated, untranslated or out of order, longest gap 2.1 s, error rate 4.1 to 4.7 % in each of the four passes. The engine's working memory stayed

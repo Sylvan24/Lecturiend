@@ -1,6 +1,6 @@
 import { FileUp, Languages, Plus, Trash2, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import type { Glossary } from '../../shared/types'
+import { memo, useCallback, useEffect, useState } from 'react'
+import type { Glossary, GlossaryTerm } from '../../shared/types'
 import { api, useT } from './store'
 import { morph } from './motion'
 import { Confirm, Switch } from './ui'
@@ -62,18 +62,35 @@ export function GlossaryView() {
   )
 }
 
+/** A list may have 2000 terms; typing in one must not draw the others. */
+const TermRow = memo(function TermRow({ i, x, set, remove }: { i: number; x: GlossaryTerm; set(i: number, p: Partial<GlossaryTerm>): void; remove(i: number): void }) {
+  const t = useT()
+  return (
+    <tr>
+      <td><input aria-label={t('termSrc')} value={x.src} onChange={(e) => set(i, { src: e.target.value })} /></td>
+      <td><input aria-label={t('termTgt')} value={x.tgt} onChange={(e) => set(i, { tgt: e.target.value })} /></td>
+      <td><button className="icon" aria-label={t('remove')} title={t('remove')} onClick={() => remove(i)}><X size={15} /></button></td>
+    </tr>
+  )
+})
+
 function Editor({ initial, note, close }: { initial: Glossary; note?: string; close(): void }) {
   const t = useT()
   const [g, setG] = useState(initial)
   const [busy, setBusy] = useState(false)
-  const [confirm, setConfirm] = useState(false)
-  const set = (i: number, p: Partial<{ src: string; tgt: string }>): void => setG({ ...g, terms: g.terms.map((x, k) => (k === i ? { ...x, ...p } : x)) })
+  const [confirm, setConfirm] = useState<'delete' | 'discard' | null>(null)
+  const [failed, setFailed] = useState(false)
+  const set = useCallback((i: number, p: Partial<GlossaryTerm>): void => setG((c) => ({ ...c, terms: c.terms.map((x, k) => (k === i ? { ...x, ...p } : x)) })), [])
+  const remove = useCallback((i: number): void => setG((c) => ({ ...c, terms: c.terms.filter((_, k) => k !== i) })), [])
   const fill = async (): Promise<void> => {
     setBusy(true)
+    setFailed(false)
     try {
       const terms = await api.translateTerms(g.terms.filter((x) => x.src.trim()))
       setG((c) => ({ ...c, terms }))
-    } catch { /* models are not available; the list stays as it is */ } finally {
+    } catch {
+      setFailed(true) // the list stays as it is
+    } finally {
       setBusy(false)
     }
   }
@@ -82,27 +99,23 @@ function Editor({ initial, note, close }: { initial: Glossary; note?: string; cl
       <header>
         <input className="title" autoFocus={!initial.name} aria-label={t('name')} placeholder={t('name')} value={g.name} onChange={(e) => setG({ ...g, name: e.target.value })} />
         <button className="btn" disabled={busy || !g.terms.some((x) => x.src && !x.tgt)} onClick={() => void fill()}><Languages size={16} /> {t(busy ? 'filling' : 'fillTranslations')}</button>
-        <button className="btn" onClick={close}>{t('cancel')}</button>
+        <button className="btn" onClick={() => (g === initial ? close() : setConfirm('discard'))}>{t('cancel')}</button>
         <button className="btn primary" disabled={busy || !g.name.trim()} onClick={() => void api.saveGlossary(g).then(close)}>{t('save')}</button>
-        {g.id && <button className="icon" aria-label={t('delete')} title={t('delete')} onClick={() => setConfirm(true)}><Trash2 size={17} /></button>}
+        {g.id && <button className="icon" aria-label={t('delete')} title={t('delete')} onClick={() => setConfirm('delete')}><Trash2 size={17} /></button>}
       </header>
       {note && <p className="hint wide">{note}</p>}
+      {failed && <p className="warn" role="alert">{t('fillFailed')}</p>}
       <div className="scroll">
         <table className="terms">
           <thead><tr><th>{t('termSrc')}</th><th>{t('termTgt')}</th><th /></tr></thead>
           <tbody>
-            {g.terms.map((x, i) => (
-              <tr key={i}>
-                <td><input aria-label={t('termSrc')} value={x.src} onChange={(e) => set(i, { src: e.target.value })} /></td>
-                <td><input aria-label={t('termTgt')} value={x.tgt} onChange={(e) => set(i, { tgt: e.target.value })} /></td>
-                <td><button className="icon" aria-label={t('remove')} title={t('remove')} onClick={() => setG({ ...g, terms: g.terms.filter((_, k) => k !== i) })}><X size={15} /></button></td>
-              </tr>
-            ))}
+            {g.terms.map((x, i) => <TermRow key={i} i={i} x={x} set={set} remove={remove} />)}
           </tbody>
         </table>
         <button className="btn" onClick={() => setG({ ...g, terms: [...g.terms, { src: '', tgt: '' }] })}><Plus size={16} /> {t('addTerm')}</button>
       </div>
-      {confirm && <Confirm text={t('deleteGlossary', { name: g.name })} action={t('delete')} onNo={() => setConfirm(false)} onYes={() => void api.deleteGlossary(g.id).then(close)} />}
+      {confirm === 'discard' && <Confirm text={t('discardText')} action={t('discard')} onNo={() => setConfirm(null)} onYes={close} />}
+      {confirm === 'delete' && <Confirm text={t('deleteGlossary', { name: g.name })} action={t('delete')} onNo={() => setConfirm(null)} onYes={() => void api.deleteGlossary(g.id).then(close)} />}
     </section>
   )
 }

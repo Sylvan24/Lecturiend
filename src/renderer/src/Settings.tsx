@@ -121,6 +121,7 @@ export function SettingsView() {
   const { models, missing, reload } = useModels()
   const [hw, setHw] = useState<HardwareInfo | null>(null)
   const [update, setUpdate] = useState<UpdateResult | null>(null)
+  const [drop, setDrop] = useState<ModelStatus | null>(null)
   useEffect(() => void api.hardware().then(setHw), [])
   const gpu = hw?.gpus.find((g) => !g.integrated)
   const o = s.overlay
@@ -151,11 +152,12 @@ export function SettingsView() {
               <td className="num">{gb(m.bytes)}</td>
               <td>{m.license}</td>
               <td>{t(m.installed ? 'installed' : 'notInstalled')}</td>
-              <td>{m.installed && !running && <button className="link" onClick={() => void api.removeModel(m.id).then(reload)}>{t('remove')}</button>}</td>
+              <td>{m.installed && !running && <button className="link" onClick={() => setDrop(m)}>{t('remove')}</button>}</td>
             </tr>
           ))}
         </tbody>
       </table>
+      {drop && <Confirm text={t('removeModel', { name: drop.name, size: gb(drop.bytes) })} action={t('remove')} onNo={() => setDrop(null)} onYes={() => void api.removeModel(drop.id).then(() => { setDrop(null); reload() })} />}
 
       <h2>{t('storage')}</h2>
       <DataFolder />

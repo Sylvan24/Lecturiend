@@ -60,7 +60,7 @@ or strays too far from the stream, the stream's text stays (`text.ts`, `chooseTr
 terms and a check against invented text. Live on a processor nano hears everything, and the small Qwen only the sentences where nano and the stream differ
 in a fifth of the characters or more (`doubtful` in `engine.ts`; RESEARCH.md, 30). Not on battery, with little memory, or when the computer falls behind.
 
-**Speakers of a file are checked once more at the end** (`recheck.ts`): each caption against the average voice of everybody in the recording. Found late means wrong early (RESEARCH.md, 31).
+**Speakers are checked once more at the end** of a file or a lecture (`recheck.ts`): each caption against the average voice of everybody in the recording. Found late means wrong early (RESEARCH.md, 31 and 35).
 
 **A second transcript never touches the first until it is complete.** It is a hidden session on the same recording. Then `src/main/merge.ts` divides both where
 they are cut between the same words and takes each part from one of them; parts the user corrected stay (RESEARCH.md, 29). The earlier version is kept.
@@ -81,6 +81,7 @@ open sentence is translated as a whole; that result is reused if the sentence en
 accurate model hear four at a time. Where the speaker made no pause, pieces overlap by some seconds and are joined at a word that both heard
 (`joinWords`). Four conversations are translated at once, each a run of 12 sentences. Speakers are found in blocks of a minute. An imported file is a session whose recording is made by copying its sound (`main/decode.ts`), so pausing, crash recovery and
 retries are those of an interrupted lecture. Files wait in a queue and give way to a live session (`main/session.ts`).
+Between two files with the same settings the engine keeps its models (`Kept` in `batch.ts`, `spare` in `session.ts`). It ends when the queue is empty, and before a live session starts, because that needs the memory.
 
 **Subtitles are made at export** (`main/subtitles.ts`): lines of at most 42 columns, long captions divided where the text allows it, time to
 read added when nothing follows. The text itself is never changed.

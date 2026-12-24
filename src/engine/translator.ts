@@ -322,6 +322,8 @@ class ServerBackend implements Backend {
 export class Translator {
   private backend: Backend | null = null
   private closed = false
+  /** It ended too often and will not come back. */
+  failed = false
   private restarts = 0
   private ready: Promise<void> = Promise.resolve()
   private template: Template | null = null
@@ -356,12 +358,16 @@ export class Translator {
         // Should our own program fail, the general server takes over.
         this.native = null
         if (++this.restarts > 3) {
+          this.failed = true
           this.opt.onFatal(`exit ${code}`)
           return
         }
         this.opt.onRestart(`exit ${code}`)
         this.ready = this.launch()
-        this.ready.catch((e: Error) => this.opt.onFatal(e.message))
+        this.ready.catch((e: Error) => {
+          this.failed = true
+          this.opt.onFatal(e.message)
+        })
       })
       running = true
       // The first request compiles GPU pipelines; do it before the user speaks.

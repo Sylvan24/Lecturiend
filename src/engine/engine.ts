@@ -196,7 +196,7 @@ export class Engine {
   protected conversation: (Turn & { id: number })[] = []
   protected unlabelled: Segment[] = []
   protected labelled: Segment[] = []
-  /** All captions of a file. */
+  /** All captions with a speaker, for the comparison at the end. */
   protected captions: Segment[] = []
   protected speechAt: number[] = []
   protected tracking = false
@@ -206,6 +206,7 @@ export class Engine {
   protected lastCutEnd = 0
   /** The recording is complete, so quality matters more than speed. */
   protected finishing = false
+  private ending: Promise<void> | null = null
   protected heardAt = 0
   protected settling = false
   protected stopped = false
@@ -320,11 +321,17 @@ export class Engine {
     this.settling = true
   }
 
-  /** Process the rest of the recording, then release all resources. */
-  async finish(): Promise<void> {
+  /** Process the rest of the recording, then release all resources. Asked twice when a recording is stopped: once it is closed and once its process has ended. */
+  finish(): Promise<void> {
+    return (this.ending ??= this.end())
+  }
+
+  private async end(): Promise<void> {
     this.finishing = true
     await this.starting
     await this.following
+    // The models could not be loaded, so nothing is complete.
+    if (this.stopped) throw new Error('stopped')
     await this.dispose()
     this.emit({ type: 'state', state: 'idle' })
   }
@@ -426,7 +433,8 @@ export class Engine {
           if (this.speakersFlushed) {
             await d.flush()
             this.label(d.throughMs + 1000)
-            if (this.cfg.batch) await this.recheck(d)
+            // Also after a lecture; a pause ends here as well, and then more is to come.
+            if (this.finishing) await this.recheck(d)
             this.speakersFlushed()
             this.speakersFlushed = null
           } else await sleep(60)
@@ -470,7 +478,11 @@ export class Engine {
   protected async recheck(d: Diarizer): Promise<void> {
     const { captions } = this
     for (const c of captions) if (c.spk) c.spk = d.current(c.spk)
-    const moved = await recheckSpeakers(captions, async (t0, t1) => (this.stopped ? null : d.voiceprint(await this.reader.slice(t0, t1))))
+    const moved = await recheckSpeakers(captions, async (t0, t1) => {
+      // A day of sound takes minutes here, and an engine that says nothing for long is taken for a stuck one.
+      this.report()
+      return this.stopped ? null : d.voiceprint(await this.reader.slice(t0, t1))
+    })
     if (this.stopped) return
     for (const [i, spk] of moved) {
       captions[i].spk = spk
@@ -712,7 +724,10 @@ export class Engine {
       sure: cut.sure,
       endedAt: performance.now()
     }
-    if (this.cfg.models.diar) this.unlabelled.push(segment)
+    if (this.cfg.models.diar) {
+      this.unlabelled.push(segment)
+      this.captions.push(segment)
+    }
     this.toRefine.push(job)
     void this.refineLoop()
   }
