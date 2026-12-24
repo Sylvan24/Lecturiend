@@ -117,7 +117,7 @@ export class BatchEngine extends Engine {
           heard += VAD_BLOCK / 16
           if (this.vad.near) {
             if (start < 0) start = Math.max(planned, heard - 64 - MARGIN_MS)
-            this.speechAt.push(heard)
+            if (this.cfg.models.diar) this.speechAt.push(heard)
           } else if (start >= 0) {
             const quiet = this.vad.silenceMs
             const last = pauses[pauses.length - 1]

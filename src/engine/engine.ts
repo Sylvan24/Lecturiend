@@ -507,7 +507,8 @@ export class Engine {
     const whole = joined.length - (joined.length % VAD_BLOCK)
     if (whole) await this.vad.feed(joined.subarray(0, whole))
     this.vadRest = joined.slice(whole)
-    if (this.vad.near) this.speechAt.push(this.reader.posMs)
+    // Only the speaker model reads this list and shortens it.
+    if (this.vad.near && this.cfg.models.diar) this.speechAt.push(this.reader.posMs)
     if (this.vad.speech !== this.speaking) {
       this.speaking = this.vad.speech
       this.emit({ type: 'speech', speech: this.speaking })
