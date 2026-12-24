@@ -122,6 +122,8 @@ export class StreamRecognizer {
 /** Offline recogniser that decodes each finished sentence again with full context. */
 export class Refiner {
   vocabulary: string[] = []
+  /** Runs, computing time and audio heard, for benchmarks. */
+  readonly work = { calls: 0, ms: 0, audioMs: 0 }
   /** Whether the model itself can be given terms. */
   readonly takesTerms: boolean
 
@@ -141,11 +143,15 @@ export class Refiner {
   }
 
   async run(pcm: Float32Array): Promise<string> {
+    const began = performance.now()
     const r = await this.session.run(pcm, {
       language: this.lang ?? undefined,
       timestamps: 'none',
       vocabulary: this.takesTerms && this.vocabulary.length ? this.vocabulary : undefined
     })
+    this.work.calls++
+    this.work.ms += performance.now() - began
+    this.work.audioMs += pcm.length / 16
     return widePunctuation(r.text.trim())
   }
 
@@ -163,6 +169,12 @@ export class Refiner {
     this.model.dispose()
   }
 }
+
+/**
+ * Voice activity detection hears an amplified copy. At its own level it slept through whole
+ * sentences of people far from the microphone: 15 % of the words in one meeting, 4 % with this.
+ */
+const VAD_GAIN = 8
 
 /** Voice activity tracker built on Silero VAD with start/stop hysteresis. */
 export class Vad {
@@ -190,7 +202,7 @@ export class Vad {
   }
 
   async feed(pcm: Float32Array): Promise<void> {
-    const { probs } = await this.session.streamFeed(pcm)
+    const { probs } = await this.session.streamFeed(pcm.map((v) => Math.max(-1, Math.min(1, v * VAD_GAIN))))
     for (const p of probs) {
       if (p >= (this.near ? 0.12 : 0.2)) {
         this.nearMs += 32

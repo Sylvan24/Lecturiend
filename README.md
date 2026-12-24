@@ -8,14 +8,15 @@
 
 - **全部在本机运行。** 不需要账号、API Key 或订阅，没有时长限制。模型下载完成后可以断网使用。
 - **边听边出字幕。** 原文随讲话逐词出现，一句话说完后自动校正并定稿，译文同步更新。
-- **两种声音来源。** 识别电脑正在播放的声音（网课、会议、视频）或麦克风（现场听课）。
+- **两种实时声音来源。** 识别电脑正在播放的声音（网课、会议、视频）或麦克风（现场听课）。
+- **转写音视频文件。** 拖入 MP3、M4A、WAV、FLAC、MP4、MKV、MOV、WebM 等文件，一次可选多个。支持暂停，程序或电脑意外关闭后可从断点继续，原文件不会被修改。
 - **分清谁在说话。** 自动区分不同说话人，可命名、标为老师或学生、合并、筛选；经你确认后可在以后的课上认出同一个人。声音样本只存在本机，可随时删除。
 - **录音不怕崩溃。** 录音与识别分开运行，识别出错或电脑太慢时录音照常，缺的字幕可以事后补全。
 - **悬浮字幕。** 始终置顶，字号、行数、颜色、透明度可调，可让鼠标穿透。
 - **术语表。** 内置六个学科，可导入 CSV 或 TXT 术语表，也可从 PDF、Word、PowerPoint 课件提取术语。
 - **课后回看。** 搜索、编辑、对照录音回放，导出 SRT、WebVTT、Word、TXT、Markdown、CSV、JSON。
 
-英语到简体中文是重点优化方向，另支持中、日、韩、法、德、西等共 15 种语言。
+目前专注英语与简体中文互译。
 
 ## 安装
 
@@ -28,10 +29,10 @@
 
 | 档位 | 建议显存 | 模型下载 |
 | --- | --- | --- |
-| 高质量 | 16 GB 以上 | 8.2 GB |
-| 均衡 | 8 GB | 5.0 GB |
-| 轻量 | 4 GB 以上 | 3.1 GB |
-| 无独立显卡 | 不需要 | 2.2 GB |
+| 高质量 | 16 GB 以上 | 7.7 GB |
+| 均衡 | 8 GB | 4.5 GB |
+| 轻量 | 4 GB 以上 | 3.9 GB |
+| 无独立显卡 | 不需要，内存建议 16 GB | 3.9 GB |
 
 程序会按显卡、开课时的空闲显存和内存自动选择档位，也可以手动指定；12 GB 显存能运行高质量档，但默认选均衡。显卡驱动需要支持 Vulkan。录音前请确认讲课者和学校允许。
 
@@ -51,8 +52,8 @@ npm run dev
 
 Lecturiend turns lectures into live bilingual captions on your own Windows 11 PC. Speech recognition and translation both run
 locally: no account, no API key, no time limit, and no network after the models are downloaded. It listens to system audio or a
-microphone, shows captions in the app and in a floating window, tells speakers apart, uses glossaries and terms taken from your slides, and keeps
-searchable transcripts that you can edit, replay and export. The interface is available in Chinese and English.
+microphone, or transcribes audio and video files, shows captions in the app and in a floating window, tells speakers apart, uses glossaries and terms taken from your slides, and keeps
+searchable transcripts that you can edit, replay and export. The spoken languages are English and Chinese, and so are those of the interface.
 
 Download the installer from [Releases](https://github.com/Sylvan24/Lecturiend/releases/latest). It is not code-signed, so
 Windows SmartScreen may ask for confirmation.
@@ -61,7 +62,7 @@ Windows SmartScreen may ask for confirmation.
 
 Code: [MIT](LICENSE). Models are downloaded from Hugging Face under their own licences:
 [Silero VAD](https://github.com/snakers4/silero-vad) (MIT), NVIDIA Nemotron 3.5 ASR Streaming and
-Nemotron 3 Diarization (OpenMDW-1.1), Qwen3-ASR, 3D-Speaker CAM++ and Tencent Hy-MT3 (Apache-2.0). They run on
+Nemotron 3 Diarization (OpenMDW-1.1), [Cohere Transcribe 2.0](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf), 3D-Speaker CAM++ and Tencent Hy-MT3 (Apache-2.0). They run on
 [Transcribe.cpp](https://www.npmjs.com/package/transcribe-cpp), [llama.cpp](https://github.com/ggml-org/llama.cpp) and
-[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). Test audio comes from the ACL 60/60 set and the AMI corpus (both
-CC BY 4.0) and is not part of this repository.
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). Test audio comes from the ACL 60/60 set, the AMI corpus, FLEURS
+(all CC BY 4.0) and AISHELL-4 (Apache-2.0) and is not part of this repository.

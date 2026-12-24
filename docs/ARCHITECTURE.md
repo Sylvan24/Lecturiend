@@ -3,12 +3,13 @@
 ```mermaid
 flowchart LR
   A[WASAPI capture<br/>C helper] -->|16 kHz PCM| W[(Recording<br/>WAV on disk)]
+  F[Audio or video file] -->|C helper, Media Foundation| W
   W --> V[Voice activity<br/>Silero]
   V --> S[Streaming recognition<br/>Nemotron 3.5]
   W --> P[Speaker tracking<br/>Nemotron 3 Diarization, CAM++]
   S -->|words as they are spoken| U[Captions]
   S --> G[Segmenter]
-  G -->|one sentence of audio| R[Refinement<br/>Qwen3-ASR]
+  G -->|one sentence of audio| R[Refinement<br/>Cohere Transcribe 2.0]
   R --> T[Translation<br/>Hy-MT3 in llama-server]
   S -->|unfinished sentence| T
   T --> U
@@ -21,7 +22,7 @@ flowchart LR
 | Main (Electron) | Windows, settings, model downloads, database, export, restarts the other processes |
 | Recorder (utility process) | Writes the sound to disk and does nothing else |
 | Engine (utility process) | Follows the recording: recognition, refinement, translation, speakers |
-| `lecturiend-helper.exe` (C) | Microphone and loopback capture; job object that ends its children with the app |
+| `lecturiend-helper.exe` (C) | Microphone and loopback capture; decoding of media files; job object that ends its children with the app |
 | `llama-server.exe` (C++) | Translation model, bound to 127.0.0.1 with a random port and key |
 | Renderer | Main window and floating captions, sandboxed, no Node access |
 
@@ -50,11 +51,22 @@ engine's main thread over a 40 s real-time run showed it idle 96.5 % of the time
 could save at most about 3.5 % of one core and would not change latency.
 
 **Two recognisers.** The streaming model never revises a word, which keeps captions calm, but it makes more mistakes. When a
-sentence ends, a stronger model hears it again with the glossary and replaces the text once. If its output is empty, loops,
+sentence ends, a stronger model hears it again and replaces the text once. That model accepts no glossary, so terms are put back where the
+streaming model heard them (`restoreTerms`). If its output is empty, loops,
 or strays too far from the stream, the stream's text stays (`text.ts`, `chooseTranscript`).
 
-**Sentence ends are found early.** While someone speaks without pausing, the refiner reads the unfinished part every two
+**Sentence ends are found early.** While someone speaks without pausing, and only on a graphics card, the refiner reads the unfinished part every two
 seconds. If it finds a finished sentence, that text is used at once.
+
+**Live translation follows the words, not a clock.** It runs when enough new words have arrived, at a clause end, and in a pause, where the
+open sentence is translated as a whole; that result is reused if the sentence ends there.
+
+**Files are not treated as lectures.** `batch.ts` hears each stretch of up to 28 s once with the accurate model instead of streaming and
+correcting. An imported file is a session whose recording is made by copying its sound (`main/decode.ts`), so pausing, crash recovery and
+retries are those of an interrupted lecture. Files wait in a queue and give way to a live session (`main/session.ts`).
+
+**Subtitles are made at export** (`main/subtitles.ts`): lines of at most 42 columns, long captions divided where the text allows it, time to
+read added when nothing follows. The text itself is never changed.
 
 **Live translation locks its prefix.** What two consecutive translations agree on is fixed and becomes the forced start of the
 next one. The unsure tail is dimmed and shortened. This trades a little delay for much less flicker.

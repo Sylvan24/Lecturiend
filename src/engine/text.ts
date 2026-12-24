@@ -2,6 +2,7 @@ import type { GlossaryTerm } from '../shared/types'
 
 const CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]/
 
+export const SENTENCE_END = /[.?!。？！؟।]["'”’)]*$/
 export const CLAUSE_END = /[,;:，；：、،]$/
 
 /** Comparable units: lower-cased words, or single characters for CJK. */

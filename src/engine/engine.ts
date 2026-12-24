@@ -6,7 +6,7 @@ import { Diarizer, speakerOf } from './diarizer'
 import { findGpu, Refiner, StreamRecognizer, Vad } from './recognizer'
 import { RecordingReader, toFloat } from './recording'
 import { lastInnerSentenceEnd, locateBoundary, Segmenter, type Cut } from './segmenter'
-import { chooseTranscript, CLAUSE_END, commonPrefix, dropOpenWord, maskTail, matchTerms, restoreTerms, stripFillers, units } from './text'
+import { chooseTranscript, CLAUSE_END, commonPrefix, dropOpenWord, maskTail, matchTerms, restoreTerms, SENTENCE_END, stripFillers, units } from './text'
 import { Translator, type Turn } from './translator'
 
 const VAD_BLOCK = 512
@@ -27,8 +27,8 @@ const TOKEN_DELAY_MS = 400
 const TOKEN_DELAY_MAX_MS = 850
 /** Look for a sentence end inside unfinished speech from this length on, and how often. */
 const PROBE_FROM_MS = 4500
-const PROBE_EVERY_MS = 2000
-const PROBE_EVERY_ECO_MS = 4000
+const PROBE_EVERY_MS = 4000
+const PROBE_EVERY_ECO_MS = 8000
 /** Further behind than this, optional work is dropped until recognition has caught up. */
 const SHED_MS = 8000
 /**
@@ -43,12 +43,14 @@ const REST_ECO = 2
  * comma or a pause. Translating after every word costs a multiple of the energy
  * and mostly rewrites what is not certain yet.
  */
-const LIVE_WORDS_GPU = Number(process.env.LW ?? 2)
-const LIVE_WORDS_CPU = Number(process.env.LW ?? 5)
+const LIVE_WORDS_GPU = 2
+const LIVE_WORDS_CPU = 3
 /** After this much silence the open sentence is translated as if it were finished. */
-const SPECULATE_MS = Number(process.env.SPEC ?? 200)
+const SPECULATE_MS = 200
 /** A sentence whose least certain word is this probable is usually right. */
 const SURE = 0.91
+/** On a processor that needs REFINE_LOAD_MAX or more, only the least certain 30 % are worth the wait: 6.7 % errors, 9.6 without. */
+const SURE_SLOW = 0.86
 /** Refinement on a processor may take this share of the speaking time before sentences are left out. */
 const REFINE_LOAD_MAX = 0.4
 /** On a processor, live translation waits while recognition is behind by more than this. */
@@ -59,7 +61,9 @@ const CONTEXT_KEEP = 4
 const CONTEXT_MAX_CHARS = 5000
 /** With more finished sentences waiting than this, the newest is translated first. */
 const TRANSLATE_NEWEST_FROM = 4
-const IDLE_POLL_MS = 20
+/** How often to look for new sound: while someone speaks, while nobody does, and while recording is paused. */
+const POLL_MS = { speech: 40, quiet: 80, paused: 250 }
+const PAUSED_AFTER_MS = 1000
 /** Speakers of captions this recent are corrected when more is known. */
 const RELABEL_MS = 60_000
 /** Behind for this long means the computer is too slow. */
@@ -134,6 +138,7 @@ export class Engine {
 
   protected toRefine: Pending[] = []
   protected refining = false
+  protected reused = 0
   /** Computing time per second of refined audio. */
   protected refineLoad = 0
   protected vocabulary: string[] = []
@@ -146,6 +151,7 @@ export class Engine {
   protected guess: { id: number; text: string; tgt: Promise<string | null> } | null = null
   protected liveAgain = 0
   protected onGpu = false
+  protected refineOnGpu = false
   protected conversation: (Turn & { id: number })[] = []
   protected unlabelled: Segment[] = []
   protected labelled: Segment[] = []
@@ -157,6 +163,7 @@ export class Engine {
   protected lastCutEnd = 0
   /** The recording is complete, so quality matters more than speed. */
   protected finishing = false
+  protected heardAt = 0
   protected settling = false
   protected stopped = false
   protected speaking = false
@@ -178,7 +185,7 @@ export class Engine {
     this.emit({ type: 'state', state: 'loading' })
     try {
       await initialize()
-      const gpu = await findGpu(cfg.gpuUuid)
+      const gpu = await findGpu(cfg.devices.stream)
       this.onGpu = gpu !== null
       const threads = Math.max(2, Math.min(8, Math.floor(os.availableParallelism() / 3)))
       await this.loadModels(cfg, gpu, threads)
@@ -206,9 +213,9 @@ export class Engine {
     this.toRefine.push({ segment, refineFrom: segment.t0, refined: null, sure: 0, endedAt: performance.now() })
   }
 
-  protected async loadTranslator(cfg: EngineStart, gpu: BackendInfo | null, threads: number): Promise<void> {
+  protected async loadTranslator(cfg: EngineStart, threads: number): Promise<void> {
     if (!cfg.models.mt || cfg.srcLang === cfg.tgtLang) return
-    const mtGpu = cfg.translateOnCpu ? null : gpu
+    const mtGpu = await findGpu(cfg.devices.mt)
     this.mt = new Translator({
       helperPath: cfg.helperPath,
       serverPath: cfg.llamaServerPath,
@@ -223,14 +230,20 @@ export class Engine {
     })
   }
 
+  protected async loadRefiner(cfg: EngineStart, threads: number): Promise<void> {
+    const gpu = await findGpu(cfg.devices.refine)
+    this.refineOnGpu = gpu !== null
+    this.refiner = await Refiner.load(cfg.models.refine!, gpu, cfg.srcLang, threads)
+  }
+
   protected async loadModels(cfg: EngineStart, gpu: BackendInfo | null, threads: number): Promise<void> {
-    await this.loadTranslator(cfg, gpu, threads)
+    await this.loadTranslator(cfg, threads)
     const jobs: Promise<unknown>[] = [
       coded('model-load', Vad.load(cfg.models.vad)).then((v) => (this.vad = v)),
       coded('model-load', StreamRecognizer.load(cfg.models.stream, gpu, cfg.srcLang, threads)).then((a) => (this.asr = a))
     ]
     if (cfg.models.refine) {
-      jobs.push(coded('model-load', Refiner.load(cfg.models.refine, gpu, cfg.srcLang, threads)).then((r) => (this.refiner = r)))
+      jobs.push(coded('model-load', this.loadRefiner(cfg, threads)))
     }
     if (this.mt && !cfg.translateLater) jobs.push(coded('translator-start', this.mt.start()))
     const results = await Promise.allSettled(jobs)
@@ -244,6 +257,11 @@ export class Engine {
     this.vocabulary = vocab
     if (this.asr) this.asr.vocabulary = vocab
     if (this.refiner) this.refiner.vocabulary = vocab
+  }
+
+  /** What the models had to do so far, for benchmarks. */
+  get work(): Record<string, Record<string, number>> {
+    return { refine: { ...this.refiner?.work }, translate: { ...this.mt?.work, reused: this.reused } }
   }
 
   setEco(eco: boolean): void {
@@ -276,9 +294,11 @@ export class Engine {
           await this.closeSentence()
         }
         this.report()
-        await sleep(IDLE_POLL_MS)
+        const paused = performance.now() - this.heardAt > PAUSED_AFTER_MS && !this.finishing
+        await sleep(paused ? POLL_MS.paused : this.vad.near || this.finishing ? POLL_MS.speech : POLL_MS.quiet)
         continue
       }
+      this.heardAt = performance.now()
       const f = toFloat(pcm)
       this.history.push(f)
       try {
@@ -477,16 +497,16 @@ export class Engine {
     if (this.paused && this.live.src !== this.live.translated) void this.translateLoop()
   }
 
-  /** The speaker stopped for a moment, so the open text may well be a whole sentence. */
+  /** A full stop or a moment of silence: the open text may well be a whole sentence. */
   protected get paused(): boolean {
-    return this.segmenter.quietMs(this.asr.decodedMs, this.vad.silenceMs) >= SPECULATE_MS
+    return SENTENCE_END.test(this.segmenter.text) || this.segmenter.quietMs(this.asr.decodedMs, this.vad.silenceMs) >= SPECULATE_MS
   }
 
   protected get probeDue(): boolean {
     const p = this.segmenter.pending
     return (
       this.refiner !== null &&
-      this.onGpu &&
+      this.refineOnGpu &&
       (this.finishing || this.lagMs < SHED_MS) &&
       p.length > 0 &&
       p[p.length - 1].t1 - p[0].t0 >= PROBE_FROM_MS &&
@@ -575,8 +595,8 @@ export class Engine {
     if (this.finishing) return true
     const patience = this.onGpu ? SHED_MS : CPU_LIVE_LAG_MS
     if (this.toRefine.length > 3 || this.lagMs > patience) return false
-    const scarce = !this.onGpu && (this.cfg.eco || this.refineLoad > REFINE_LOAD_MAX || this.toRefine.length > 0)
-    return !scarce || job.sure < SURE
+    const scarce = !this.refineOnGpu && (this.cfg.eco || this.refineLoad > REFINE_LOAD_MAX || this.toRefine.length > 0)
+    return !scarce || job.sure < (this.refineLoad > REFINE_LOAD_MAX ? SURE_SLOW : SURE)
   }
 
   protected async refineLoop(): Promise<void> {
@@ -595,7 +615,8 @@ export class Engine {
         const began = performance.now()
         if (audio.length > 4000) {
           job.refined = await this.refiner.run(audio).catch(() => null)
-          this.refineLoad += ((performance.now() - began) / (audio.length / 16) - this.refineLoad) * 0.3
+          const load = (performance.now() - began) / (audio.length / 16)
+          this.refineLoad = this.refineLoad ? this.refineLoad + (load - this.refineLoad) * 0.3 : load
         }
       }
       if (job.refined !== null) {
@@ -660,6 +681,7 @@ export class Engine {
     else {
       try {
         const guess = this.guessed(segment) ? await this.guess!.tgt : null
+        if (guess) this.reused++
         segment.tgt =
           guess ??
           (await this.mt.translate({

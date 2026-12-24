@@ -1,4 +1,4 @@
-import { app, BrowserWindow, nativeTheme, screen, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, nativeTheme, powerMonitor, screen, shell, systemPreferences } from 'electron'
 import os from 'node:os'
 import { join } from 'node:path'
 import type { Look, PushEvents } from '../shared/api'
@@ -38,7 +38,7 @@ const dark = (): boolean => nativeTheme.shouldUseDarkColors
 /** Mica needs Windows 11 22H2. Older systems get a solid window. */
 const mica = Number(os.release().split('.')[2]) >= 22621
 const solid = (): string => (dark() ? '#202020' : '#f3f3f3')
-export const look = (): Look => ({ accent: `#${systemPreferences.getAccentColor().slice(0, 6)}`, mica })
+export const look = (): Look => ({ accent: `#${systemPreferences.getAccentColor().slice(0, 6)}`, mica, calm: powerMonitor.isOnBatteryPower() })
 
 const barColors = (): { color: string; symbolColor: string; height: number } => ({
   color: '#00000000',
@@ -68,6 +68,8 @@ export function createMain(): BrowserWindow {
   })
   nativeTheme.on('updated', () => main && !main.isDestroyed() && main.setTitleBarOverlay(barColors()))
   systemPreferences.on('accent-color-changed', () => push('look', look()))
+  powerMonitor.on('on-battery', () => push('look', look()))
+  powerMonitor.on('on-ac', () => push('look', look()))
   main.once('ready-to-show', () => main?.show())
   main.on('closed', () => {
     main = null

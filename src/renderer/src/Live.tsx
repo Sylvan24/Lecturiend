@@ -2,12 +2,11 @@ import { ArrowDown, ArrowLeftRight, Mic, MonitorSpeaker, Pause, PictureInPicture
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { LANGUAGES } from '../../shared/languages'
 import type { AudioDevice, CaptionMode, Segment, Speaker } from '../../shared/types'
-import { errorText } from './i18n'
-import { api, clock, notify, setSettings, useStore, useT } from './store'
+import { api, clock, getState, setSettings, useStore, useT } from './store'
 import { Panel } from './glass'
 import { Ink, useVoice, VoiceLight } from './motion'
 import { SpeakerEditor, SpeakerTag, startsTurn } from './speakers'
-import { Segmented } from './ui'
+import { Notice, Segmented } from './ui'
 
 const Caption = memo(function Caption({ s, mode, named, speakers, onSpeaker }: { s: Segment; mode: CaptionMode; named: boolean; speakers: Speaker[]; onSpeaker(id: number, anchor: HTMLElement): void }) {
   return (
@@ -121,7 +120,6 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
   const elapsed = useStore((x) => x.elapsedMs)
   const speech = useStore((x) => x.speech)
   const stats = useStore((x) => x.stats)
-  const notice = useStore((x) => x.notice)
   const overlay = useStore((x) => x.overlay)
   const box = useRef<HTMLDivElement>(null)
   const [follow, setFollow] = useState(true)
@@ -139,7 +137,7 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
     if (!follow || !b || gliding.current) return
     const step = (): void => {
       const left = b.scrollHeight - b.clientHeight - b.scrollTop
-      if (left < 1 || document.hidden) {
+      if (left < 1 || document.hidden || getState().calm) {
         b.scrollTop = b.scrollHeight
         gliding.current = 0
         return
@@ -212,15 +210,7 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
         </button>
       )}
 
-      {notice && (
-        <div className="notice" role="alert">
-          <span>{errorText(s.uiLang, notice.code)}</span>
-          {['model-missing', 'model-load', 'slow-hardware', 'translator-start'].includes(notice.code) && (
-            <button className="btn small" onClick={openSettings}>{t('settings')}</button>
-          )}
-          <button className="btn small" onClick={() => notify(null)}>{t('close')}</button>
-        </div>
-      )}
+      <Notice openSettings={openSettings} />
 
       {editing && sessionId && <SpeakerEditor key={editing.id} sessionId={sessionId} {...editing} speakers={speakers} segments={segments} onClose={() => setEditing(null)} />}
 

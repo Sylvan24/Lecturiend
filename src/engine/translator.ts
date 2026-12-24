@@ -91,6 +91,9 @@ export class Translator {
   /** Text before a question, between question and answer, and between answer and next question. */
   private template: { head: string; ask: string; next: string } | null = null
 
+  /** Requests sent and the time spent on them, for benchmarks. */
+  readonly work = { calls: 0, ms: 0 }
+
   constructor(private readonly opt: TranslatorOptions) {}
 
   start(): Promise<void> {
@@ -234,12 +237,10 @@ export class Translator {
     await this.ready
     const max = 48 + r.text.length
     const run = async (history: Turn[], background: string): Promise<string> => {
-      const s = await this.complete(
-        this.conversation(r, history, background),
-        r.prefix ?? '',
-        max,
-        r.signal,
-        r.onToken
+      const began = performance.now()
+      this.work.calls++
+      const s = await this.complete(this.conversation(r, history, background), r.prefix ?? '', max, r.signal, r.onToken).finally(
+        () => (this.work.ms += performance.now() - began)
       )
       return s.replace(/\s*\n\s*/g, this.opt.tgtLang === 'zh' ? '' : ' ').trim()
     }

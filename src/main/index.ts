@@ -10,6 +10,7 @@ import type { Api } from '../shared/api'
 import { TIERS } from '../shared/catalog'
 import type { AudioDevice, GlossaryTerm, Speaker } from '../shared/types'
 import { Translator } from '../engine/translator'
+import { MEDIA_EXTENSIONS } from './decode'
 import { render } from './exporters'
 import { detectHardware } from './hardware'
 import { extractTerms, parseGlossary, readMaterial } from './materials'
@@ -169,7 +170,20 @@ const api: Api = {
   },
   stopSession: () => runner.stop(),
   deferSession: () => runner.defer(),
-  completeSession: (id) => runner.complete(id),
+  async completeSession(id) {
+    runner.complete(id)
+  },
+  async importMedia(paths) {
+    let files = paths
+    if (!files) {
+      const r = await dialog.showOpenDialog(mainWindow()!, {
+        properties: ['openFile', 'multiSelections'],
+        filters: [{ name: 'Audio, Video', extensions: MEDIA_EXTENSIONS }, { name: '*', extensions: ['*'] }]
+      })
+      files = r.canceled ? [] : r.filePaths
+    }
+    runner.import(files.filter((f) => existsSync(f) && statSync(f).isFile()))
+  },
   async sessions(query) {
     return store.sessions(String(query))
   },
@@ -180,7 +194,9 @@ const api: Api = {
     store.rename(id, String(title).slice(0, 200))
   },
   async deleteSession(id) {
-    if (id !== runner.sessionId) store.deleteSession(id)
+    if (id === runner.sessionId) return
+    runner.forget(id)
+    store.deleteSession(id)
   },
   async saveSegment(id, s) {
     store.saveSegment(id, s)
@@ -325,6 +341,7 @@ void app.whenReady().then(() => {
 let quitting = false
 app.on('before-quit', (e) => {
   downloader.cancel()
+  runner.close()
   if (runner.sessionId && !quitting) {
     e.preventDefault()
     quitting = true

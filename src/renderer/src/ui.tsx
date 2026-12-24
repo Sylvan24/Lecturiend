@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { useT } from './store'
+import { errorText } from './i18n'
+import { notify, useStore, useT } from './store'
 
 export function Switch({ on, onChange, label, disabled }: { on: boolean; onChange(v: boolean): void; label: string; disabled?: boolean }) {
   return (
@@ -30,6 +31,24 @@ export function Segmented<V extends string>({ value, options, onChange, label }:
           {o.label}
         </button>
       ))}
+    </div>
+  )
+}
+
+export function Notice({ openSettings }: { openSettings(): void }) {
+  const t = useT()
+  const lang = useStore((s) => s.settings.uiLang)
+  const notice = useStore((s) => s.notice)
+  if (!notice) return null
+  // For files the detail is their name; elsewhere it is technical.
+  const name = notice.code.startsWith('import') || notice.code === 'job-failed' ? notice.detail : undefined
+  return (
+    <div className="notice" role="alert">
+      <span>{name && <strong>{name} </strong>}{errorText(lang, notice.code)}</span>
+      {['model-missing', 'model-load', 'slow-hardware', 'translator-start'].includes(notice.code) && (
+        <button className="btn small" onClick={openSettings}>{t('settings')}</button>
+      )}
+      <button className="btn small" onClick={() => notify(null)}>{t('close')}</button>
     </div>
   )
 }

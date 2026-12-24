@@ -52,7 +52,7 @@ function App() {
           </nav>
           <main>
             {tab === 'live' && <LiveView openSettings={() => setTab('settings')} />}
-            {tab === 'history' && <HistoryView />}
+            {tab === 'history' && <HistoryView openSettings={() => setTab('settings')} />}
             {tab === 'glossary' && <GlossaryView />}
             {tab === 'settings' && <SettingsView />}
           </main>

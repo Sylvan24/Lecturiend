@@ -1,4 +1,4 @@
-import { CLAUSE_END } from './text'
+import { CLAUSE_END, SENTENCE_END } from './text'
 
 /**
  * Decides where a continuous stream of recognised tokens is cut into captions.
@@ -42,7 +42,6 @@ export const DEFAULT_SEGMENTER: SegmenterOptions = {
   minClauseMs: 3500
 }
 
-const SENTENCE_END = /[.?!。？！؟।]["'”’)]*$/
 const ABBREVIATION =
   /(?:^|\s)(?:mr|mrs|ms|dr|prof|st|vs|etc|e\.g|i\.e|eq|fig|no|vol|al|approx|dept|sec|ch|[a-z])\.$/i
 const CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/

@@ -21,7 +21,7 @@ const zh = {
   deleteGlossary: '删除术语表“{name}”？', tooMany: '启用的术语较多，识别时优先使用前 120 个，翻译时全部生效。',
   appearance: '外观', uiLang: '界面语言', theme: '主题', system: '跟随系统', light: '浅色', dark: '深色',
   performance: '性能与模型', perfAuto: '自动（推荐）', tierQuality: '高质量', tierBalanced: '均衡', tierLight: '轻量', tierCpu: '无独立显卡',
-  tierQualityD: '需要约 11 GB 显存', tierBalancedD: '需要约 7.5 GB 显存', tierLightD: '需要约 4 GB 显存', tierCpuD: '用处理器运行，句子结束后再翻译',
+  tierQualityD: '需要约 10 GB 空闲显存', tierBalancedD: '需要约 6 GB 空闲显存', tierLightD: '需要约 4 GB 空闲显存', tierCpuD: '全部用处理器运行，译文出现得慢一些',
   detected: '检测到 {gpu}，自动选择“{tier}”。', detectedCpu: '未检测到独立显卡，自动选择“{tier}”。',
   models: '离线模型', installed: '已下载', notInstalled: '未下载', download: '下载', remove: '移除', downloading: '正在下载', verifying: '正在校验',
   downloadAll: '下载所需模型（{size}）', remaining: '约剩 {t}', mirror: '优先使用国内镜像下载', needModels: '还需要下载 {size} 的离线模型，下载一次后可一直断网使用。',
@@ -37,7 +37,8 @@ const zh = {
   likelyTeacher: '说话时间最长，可能是老师。', mergeInto: '其实是同一个人，合并到…', remember: '记住这个声音', remembered: '已记住', rememberName: '先填写名字，才能记住这个声音。',
   rememberHint: '保存约 8 秒声音样本，以后上课自动认出此人。样本只存在这台电脑上，可在“设置”中删除。请先征得本人同意。',
   noPeople: '还没有记住任何声音。在字幕中点说话人的名字，即可选择记住。', peopleHint: '以后上课会自动认出这些人。声音样本只保存在这台电脑上。', recognise: '识别{name}', deletePerson: '删除“{name}”的声音样本？以后不会再自动认出此人，已有字幕中的名字会保留。',
-  timeline: '说话人时间线', onlySpeaker: '只看此人的发言', incomplete: '未完成', incompleteHint: '录音已完整保存，还有约 {t} 没有转写。', completeNow: '现在补全', completing: '正在补全，已处理 {p}%',
+  timeline: '说话人时间线', onlySpeaker: '只看此人的发言', incomplete: '未完成', incompleteHint: '录音已完整保存，还有约 {t} 没有转写。', completeNow: '现在转写', transcribing: '正在转写 {p}%', readingFile: '正在读取文件 {p}%', waiting: '排队中', notRead: '这个文件还没有开始转写。',
+  importMedia: '转写音视频文件', importMediaHint: '也可以把文件拖到这里，支持一次选多个。原文件不会被修改。',
   later: '稍后补全', laterHint: '录音已保存。之后可在“历史记录”里继续转写。', catchingUp: '还有 {t} 待转写', alreadyRecording: '已经开始录音，加载完成后会从头转写。'
 }
 
@@ -62,7 +63,7 @@ const en: typeof zh = {
   deleteGlossary: 'Delete the glossary “{name}”?', tooMany: 'Many terms are on. Recognition uses the first 120; translation uses all of them.',
   appearance: 'Appearance', uiLang: 'Interface language', theme: 'Theme', system: 'System', light: 'Light', dark: 'Dark',
   performance: 'Performance and models', perfAuto: 'Automatic (recommended)', tierQuality: 'High quality', tierBalanced: 'Balanced', tierLight: 'Light', tierCpu: 'No graphics card',
-  tierQualityD: 'Needs about 11 GB of video memory', tierBalancedD: 'Needs about 7.5 GB of video memory', tierLightD: 'Needs about 4 GB of video memory', tierCpuD: 'Runs on the processor; translates after each sentence',
+  tierQualityD: 'Needs about 10 GB of free video memory', tierBalancedD: 'Needs about 6 GB of free video memory', tierLightD: 'Needs about 4 GB of free video memory', tierCpuD: 'Runs on the processor; translations take a little longer',
   detected: 'Found {gpu}. Automatic uses “{tier}”.', detectedCpu: 'No dedicated graphics card found. Automatic uses “{tier}”.',
   models: 'Offline models', installed: 'Downloaded', notInstalled: 'Not downloaded', download: 'Download', remove: 'Remove', downloading: 'Downloading', verifying: 'Verifying',
   downloadAll: 'Download models ({size})', remaining: 'about {t} left', mirror: 'Prefer the mirror in China', needModels: '{size} of offline models are still needed. Download once, then use Lecturiend without a network.',
@@ -78,7 +79,8 @@ const en: typeof zh = {
   likelyTeacher: 'Talks the most, so this may be the teacher.', mergeInto: 'Same person as…', remember: 'Remember this voice', remembered: 'Remembered', rememberName: 'Enter a name first to remember this voice.',
   rememberHint: 'Keeps about 8 seconds of this voice to recognise the person in later lectures. It stays on this computer and can be deleted in Settings. Ask the person first.',
   noPeople: 'No voices remembered yet. Click a speaker’s name in the captions to remember one.', peopleHint: 'These people are recognised in later lectures. Voice samples stay on this computer.', recognise: 'Recognise {name}', deletePerson: 'Delete the voice sample of “{name}”? They will no longer be recognised. Names in existing transcripts stay.',
-  timeline: 'Speaker timeline', onlySpeaker: 'Show only this speaker', incomplete: 'Incomplete', incompleteHint: 'The recording is safe. About {t} has not been transcribed.', completeNow: 'Complete now', completing: 'Completing, {p}% done',
+  timeline: 'Speaker timeline', onlySpeaker: 'Show only this speaker', incomplete: 'Incomplete', incompleteHint: 'The recording is safe. About {t} has not been transcribed.', completeNow: 'Transcribe now', transcribing: 'Transcribing, {p}%', readingFile: 'Reading the file, {p}%', waiting: 'Waiting', notRead: 'This file has not been transcribed yet.',
+  importMedia: 'Transcribe files', importMediaHint: 'Or drop audio and video files here, several at once if you like. The originals are never changed.',
   later: 'Complete later', laterHint: 'The recording is saved. Continue any time from History.', catchingUp: '{t} still to transcribe', alreadyRecording: 'Recording has started. It is transcribed from the beginning once loading is done.'
 }
 
@@ -101,6 +103,10 @@ const errorsZh: Record<ErrorCode, string> = {
   'cpu-fallback': '显卡无法正常工作，已改用处理器继续。字幕会慢一些。',
   'low-vram': '显卡内存被其他程序占用，本次使用较轻的模型。',
   'low-memory': '电脑空闲内存不足。现在只显示原文，译文会在停止后补上。',
+  'import-failed': 'Windows 无法读取这个文件里的声音。文件可能已损坏、没有音轨，或使用了系统不支持的编码。',
+  'import-missing': '找不到原文件，可能已被移动或删除。放回原处后可以继续。',
+  'import-disk': '磁盘空间不足，无法读取。每小时声音约需要 115 MB。',
+  'job-failed': '转写多次中断，已停下。完成的部分已保存，可以稍后继续。',
   'was-slow': '上次这台电脑跟不上讲话，本次使用较轻的模型。可在“设置”中更改。'
 }
 const errorsEn: Record<ErrorCode, string> = {
@@ -120,6 +126,10 @@ const errorsEn: Record<ErrorCode, string> = {
   'cpu-fallback': 'The graphics card is not working properly, so the processor has taken over. Captions will be slower.',
   'low-vram': 'Other programs hold most of the graphics memory, so this session uses lighter models.',
   'low-memory': 'This computer is short of free memory. You see the original text now; the translation follows after you stop.',
+  'import-failed': 'Windows cannot read the sound in this file. It may be damaged, have no sound track, or use an unsupported format.',
+  'import-missing': 'The original file was not found; it may have been moved or deleted. Put it back to continue.',
+  'import-disk': 'There is not enough disk space to read this file. An hour of sound needs about 115 MB.',
+  'job-failed': 'Transcription failed several times and has stopped. Finished parts are saved, and you can continue later.',
   'was-slow': 'This computer could not keep up last time, so this session uses lighter models. You can change this in Settings.'
 }
 

@@ -1,4 +1,4 @@
-import { CLAUSE_END } from './text'
+import { CLAUSE_END, SENTENCE_END } from './text'
 
 /** A word with its place in the recording. */
 export interface TimedWord {
@@ -16,7 +16,6 @@ export interface Sentence {
   closed: boolean
 }
 
-const SENTENCE_END = /[.?!。？！؟।]["'”’)]*$/
 const ABBREVIATION = /(?:^|\s)(?:mr|mrs|ms|dr|prof|st|vs|etc|e\.g|i\.e|eq|fig|no|vol|al|approx|dept|sec|ch|[a-z])\.$/i
 /** Longer sentences are divided so that a caption can be read in one go. */
 const MAX_MS = 12_000

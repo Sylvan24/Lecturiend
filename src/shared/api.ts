@@ -24,6 +24,8 @@ export interface Look {
   accent: string
   /** The window has a Mica backdrop, so the page must leave its background open. */
   mica: boolean
+  /** On battery: nothing moves by itself, which saves about 1.7 W while captions run. */
+  calm: boolean
 }
 
 export interface UpdateResult {
@@ -48,8 +50,10 @@ export interface Api {
   stopSession(): Promise<void>
   /** Stop now and complete the transcript later from the recording. */
   deferSession(): Promise<void>
-  /** Transcribe the rest of an interrupted session. */
-  completeSession(id: string): Promise<boolean>
+  /** Transcribe the rest of an interrupted session, now or when its turn comes. */
+  completeSession(id: string): Promise<void>
+  /** Transcribe media files; without paths the user picks them. */
+  importMedia(paths: string[] | null): Promise<void>
   sessions(query: string): Promise<SessionInfo[]>
   segments(id: string): Promise<Segment[]>
   renameSession(id: string, title: string): Promise<void>
@@ -77,11 +81,23 @@ export interface Api {
 
 export const API_METHODS = [
   'snapshot', 'setSettings', 'devices', 'hardware', 'chooseDataDir', 'modelStatus', 'downloadModels', 'cancelDownload',
-  'removeModel', 'startSession', 'pauseSession', 'resumeSession', 'stopSession', 'deferSession', 'completeSession', 'sessions', 'segments', 'renameSession',
+  'removeModel', 'startSession', 'pauseSession', 'resumeSession', 'stopSession', 'deferSession', 'completeSession', 'importMedia', 'sessions', 'segments', 'renameSession',
   'deleteSession', 'saveSegment', 'speakers', 'saveSpeaker', 'mergeSpeakers', 'enrolSpeaker', 'people', 'savePerson',
   'deletePerson', 'exportSession', 'glossaries', 'saveGlossary', 'deleteGlossary', 'importTerms',
   'translateTerms', 'toggleOverlay', 'openLink', 'revealFile', 'checkUpdate'
 ] as const satisfies readonly (keyof Api)[]
+
+/** Recordings that are being transcribed. */
+export interface Completion {
+  /** The current one, or empty. */
+  id: string
+  posMs: number
+  endMs: number
+  /** The sound is still being copied out of the media file. */
+  reading: boolean
+  /** Sessions that follow. */
+  queue: string[]
+}
 
 export interface PushEvents {
   engine: EngineEvent
@@ -89,7 +105,7 @@ export interface PushEvents {
   download: DownloadProgress
   session: string | null
   speakers: { id: string; speakers: Speaker[] }
-  completion: { id: string; posMs: number; endMs: number } | null
+  completion: Completion | null
   overlay: boolean
   look: Look
 }

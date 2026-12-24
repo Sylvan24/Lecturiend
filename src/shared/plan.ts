@@ -5,6 +5,8 @@ import type { TierId } from './types'
 export interface Conditions {
   /** Tier picked by the user, or null for automatic. */
   chosen: TierId | null
+  /** A finished recording: accuracy counts, and the translator can wait until recognition is done. */
+  batch: boolean
   vramTotalMiB: number
   /** Free right now; other programs may hold a lot. 0 = unknown. */
   vramFreeMiB: number
@@ -27,6 +29,8 @@ export interface Plan {
 
 /** Measured on the processor tier: 1.8 GB for recognition and 1.6 GB for translation, plus room for the system. */
 export const CPU_RAM_MIB = 4200
+/** The accurate model takes another 1.5 GB. */
+export const CPU_REFINE_RAM_MIB = 6000
 
 const ORDER: TierId[] = ['quality', 'balanced', 'light', 'cpu']
 
@@ -38,8 +42,11 @@ const ORDER: TierId[] = ['quality', 'balanced', 'light', 'cpu']
 export function planSession(c: Conditions): Plan {
   const usual = c.chosen ?? recommendTier(c.vramTotalMiB)
   const plan = (tier: TierId, refine: boolean, reason: Plan['reason']): Plan => {
-    const later = !TIERS[tier].gpu && c.ramFreeMiB > 0 && c.ramFreeMiB < CPU_RAM_MIB
-    return { tier, refine, translateLater: later, reason: later ? 'low-memory' : reason }
+    const short = (mib: number): boolean => !TIERS[tier].gpu && c.ramFreeMiB > 0 && c.ramFreeMiB < mib
+    // Files need the accurate model but not the streaming one.
+    if (c.batch) return { tier, refine: true, translateLater: !refine || short(CPU_REFINE_RAM_MIB), reason }
+    const later = short(CPU_RAM_MIB)
+    return { tier, refine: refine && !short(CPU_REFINE_RAM_MIB), translateLater: later, reason: later ? 'low-memory' : reason }
   }
   // A choice made by hand is respected.
   if (c.chosen || !TIERS[usual].gpu) return plan(usual, true, null)

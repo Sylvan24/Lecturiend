@@ -1,10 +1,11 @@
-import { ArrowLeft, Download, Pause, Play, Search, Trash2 } from 'lucide-react'
+import { ArrowLeft, Download, FileAudio, Pause, Play, Search, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { CaptionMode, ExportFormat, Segment, SessionInfo, Speaker } from '../../shared/types'
 import { api, clock, useStore, useT } from './store'
 import { morph } from './motion'
 import { SpeakerEditor, SpeakerTag, SpeakerTimeline, startsTurn } from './speakers'
-import { Confirm, Segmented } from './ui'
+import { LanguagePair } from './Live'
+import { Confirm, Notice, Segmented } from './ui'
 
 function mark(text: string, q: string): ReactNode {
   const w = q.trim().toLowerCase()
@@ -19,25 +20,54 @@ function mark(text: string, q: string): ReactNode {
   return out.length ? [...out, text.slice(from)] : text
 }
 
-export function HistoryView() {
+export function HistoryView({ openSettings }: { openSettings(): void }) {
   const [open, setOpen] = useState<SessionInfo | null>(null)
   const [query, setQuery] = useState('')
-  return open ? <Transcript info={open} query={query} back={() => morph('back', () => setOpen(null))} /> : <SessionList query={query} setQuery={setQuery} open={(s) => morph('forward', () => setOpen(s))} />
+  return open ? <Transcript info={open} query={query} back={() => morph('back', () => setOpen(null))} /> : <SessionList query={query} setQuery={setQuery} openSettings={openSettings} open={(s) => morph('forward', () => setOpen(s))} />
 }
 
-function SessionList({ query, setQuery, open }: { query: string; setQuery(q: string): void; open(s: SessionInfo): void }) {
+function SessionList({ query, setQuery, openSettings, open }: { query: string; setQuery(q: string): void; openSettings(): void; open(s: SessionInfo): void }) {
   const t = useT()
   const lang = useStore((s) => s.settings.uiLang)
   const current = useStore((s) => s.sessionId)
-  const completing = useStore((s) => s.completion?.id)
+  const completion = useStore((s) => s.completion)
+  const jobs = completion ? [completion.id, completion.reading, ...completion.queue].join() : ''
+  const [over, setOver] = useState(false)
   const [list, setList] = useState<SessionInfo[] | null>(null)
   useEffect(() => {
     const h = setTimeout(() => void api.sessions(query).then(setList), query ? 180 : 0)
     return () => clearTimeout(h)
-  }, [query, current, completing])
+  }, [query, current, jobs])
+  const status = (s: SessionInfo): string | null => {
+    if (!s.incomplete || s.id === current) return null
+    if (completion?.queue.includes(s.id)) return t('waiting')
+    if (completion?.id !== s.id) return t('incomplete')
+    const p = Math.round((completion.posMs / Math.max(1, completion.endMs)) * 100)
+    return t(completion.reading ? 'readingFile' : 'transcribing', { p })
+  }
   return (
-    <section className="page">
+    <section
+      className={`page${over ? ' dropping' : ''}`}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return
+        e.preventDefault()
+        setOver(true)
+      }}
+      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(false)}
+      onDrop={(e) => {
+        e.preventDefault()
+        setOver(false)
+        const paths = [...e.dataTransfer.files].map((f) => api.pathOf(f)).filter(Boolean)
+        if (paths.length) void api.importMedia(paths)
+      }}
+    >
       <h1>{t('history')}</h1>
+      <Notice openSettings={openSettings} />
+      <div className="import">
+        <button className="btn primary" onClick={() => void api.importMedia(null)}><FileAudio size={17} /> {t('importMedia')}</button>
+        <LanguagePair disabled={false} />
+        <p className="hint">{t('importMediaHint')}</p>
+      </div>
       <label className="search">
         <Search size={16} />
         <input type="search" placeholder={t('search')} value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -47,7 +77,7 @@ function SessionList({ query, setQuery, open }: { query: string; setQuery(q: str
         {list?.map((s) => (
           <li key={s.id}>
             <button onClick={() => open(s)}>
-              <strong>{s.title}{s.incomplete && s.id !== current && <em>{t('incomplete')}</em>}</strong>
+              <strong>{s.title}{status(s) && <em className={completion?.id === s.id || completion?.queue.includes(s.id) ? 'going' : ''}>{status(s)}</em>}</strong>
               <span>{new Date(s.startedAt).toLocaleString(lang === 'zh' ? 'zh-CN' : 'en', { dateStyle: 'medium', timeStyle: 'short' })}</span>
               <span className="num">{clock(s.durationMs)}</span>
               <span className="num">{t('captionsN', { n: s.segmentCount })}</span>
@@ -115,6 +145,7 @@ function Transcript({ info: opened, query, back }: { info: SessionInfo; query: s
     void api.speakers(info.id).then(setSpeakers)
   }
   const mine = completion?.id === info.id
+  const queued = completion?.queue.includes(info.id) ?? false
   useEffect(load, [info.id, mine])
   useEffect(() => api.on('speakers', (x) => x.id === info.id && setSpeakers(x.speakers)), [info.id])
   useEffect(() => {
@@ -186,10 +217,10 @@ function Transcript({ info: opened, query, back }: { info: SessionInfo; query: s
       )}
       {info.incomplete && info.id !== current && (
         <div className="notice" role="status">
-          <span>{mine ? t('completing', { p: Math.round((completion.posMs / Math.max(1, completion.endMs)) * 100) }) : t('incompleteHint', { t: clock(info.durationMs - Math.max(info.processedMs, segs.at(-1)?.t1 ?? 0)) })}</span>
+          <span>{mine ? t(completion.reading ? 'readingFile' : 'transcribing', { p: Math.round((completion.posMs / Math.max(1, completion.endMs)) * 100) }) : queued ? t('waiting') : !info.durationMs ? t('notRead') : t('incompleteHint', { t: clock(info.durationMs - Math.max(info.processedMs, segs.at(-1)?.t1 ?? 0)) })}</span>
           {mine
             ? <button className="btn small" onClick={() => void api.deferSession()}>{t('pause')}</button>
-            : <button className="btn small" disabled={current !== null || completion !== null} onClick={() => void api.completeSession(info.id)}>{t('completeNow')}</button>}
+            : <button className="btn small" disabled={current !== null || queued} onClick={() => void api.completeSession(info.id)}>{t('completeNow')}</button>}
         </div>
       )}
       <SpeakerTimeline segments={segs} speakers={speakers} durationMs={info.durationMs} posMs={pos} only={only} onOnly={setOnly} onSeek={seek} onOpen={(id, anchor) => setEditing({ id, anchor })} />

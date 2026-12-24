@@ -1,6 +1,7 @@
 import { strToU8, zipSync } from 'fflate'
 import { speakerLabel } from '../shared/speakers'
 import type { ExportFormat, Segment, SessionInfo, Speaker, UiLang } from '../shared/types'
+import { toCues, type Cue } from './subtitles'
 
 type Mode = 'both' | 'source' | 'target'
 
@@ -70,15 +71,14 @@ export function render(
   const shown = speakers.length > 1 || speakers.some((s) => s.name || s.role)
   const who = (s: Segment): string => (shown ? speakerLabel(speakers, s.spk, lang) : '')
   const colon = lang === 'zh' ? '：' : ': '
-  const text = (s: Segment, map = (x: string): string => x): string[] =>
-    lines(s, mode).map((l, i) => (i === 0 && who(s) ? map(who(s)) + colon : '') + map(l))
-  const end = (s: Segment): number => Math.max(s.t1, s.t0 + 300)
+  const text = (s: Segment): string[] => lines(s, mode).map((l, i) => (i === 0 && who(s) ? who(s) + colon : '') + l)
+  const cues = (named: boolean): Cue[] => toCues(segs, (s) => lines(s, mode).map((l, i) => (named && i === 0 && who(s) ? who(s) + colon : '') + l))
   switch (format) {
     case 'srt':
-      return segs.map((s, i) => `${i + 1}\r\n${clock(s.t0, ',')} --> ${clock(end(s), ',')}\r\n${text(s).join('\r\n')}\r\n`).join('\r\n')
+      return cues(true).map((c, i) => `${i + 1}\r\n${clock(c.t0, ',')} --> ${clock(c.t1, ',')}\r\n${c.lines.join('\r\n')}\r\n`).join('\r\n')
     case 'vtt': {
       const voice = (s: Segment): string => (who(s) ? `<v ${xml(who(s))}>` : '')
-      return 'WEBVTT\n\n' + segs.map((s) => `${clock(s.t0, '.')} --> ${clock(end(s), '.')}\n${voice(s)}${lines(s, mode).map(xml).join('\n')}\n`).join('\n')
+      return 'WEBVTT\n\n' + cues(false).map((c) => `${clock(c.t0, '.')} --> ${clock(c.t1, '.')}\n${voice(c.segment)}${c.lines.map(xml).join('\n')}\n`).join('\n')
     }
     case 'txt':
       return `${info.title}\n\n` + segs.map((s) => `[${clock(s.t0)}] ${text(s).join('\n')}\n`).join('\n')

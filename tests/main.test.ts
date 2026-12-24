@@ -8,6 +8,7 @@ import { RecordingReader } from '../src/engine/recording'
 import { clock, render } from '../src/main/exporters'
 import { decodeText, extractTerms, parseGlossary, readMaterial } from '../src/main/materials'
 import { Store } from '../src/main/store'
+import { toCues, wrap } from '../src/main/subtitles'
 import { MODELS, recommendTier, TIERS, tierModels } from '../src/shared/catalog'
 import { BUILTIN_GLOSSARIES } from '../src/shared/glossaries'
 import type { Segment, SessionInfo, Speaker } from '../src/shared/types'
@@ -26,7 +27,7 @@ describe('export', () => {
   it('writes SRT with both languages and a minimum duration', () => {
     const s = render('srt', info, segs, 'both') as string
     expect(s).toContain('1\r\n00:00:00,000 --> 00:00:01,500\r\nA & B\r\n甲和乙\r\n')
-    expect(s).toContain('01:01:01,001 --> 01:01:01,301')
+    expect(s).toContain('01:01:01,001 --> 01:01:02,001')
   })
   it('escapes VTT and disarms spreadsheet formulas', () => {
     expect(render('vtt', info, segs, 'source')).toContain('A &amp; B')
@@ -37,6 +38,33 @@ describe('export', () => {
     expect(x).toContain('Algebra &lt;1&gt;')
     expect(x).toContain('甲和乙')
   })
+})
+
+describe('subtitles', () => {
+  const plain = (x: string): string => x.replace(/\s+/g, '')
+  const src = 'Today we look at the eigenvalues of a symmetric matrix, and why they are always real, which is what makes the spectral theorem work. After that, there is a short example with numbers.'
+  const tgt = '今天我们来看对称矩阵的特征值，以及它们为什么总是实数，这正是谱定理成立的原因。之后有一个带数字的简短例子，用到 NumPy 2.0 和 GPT-4。'
+  const long: Segment = { id: 1, t0: 1000, t1: 13_000, src, tgt, done: true }
+  it('fits the screen without losing a word', () => {
+    const cues = toCues([long], (s) => [s.src, s.tgt])
+    expect(cues.length).toBeGreaterThan(1)
+    expect(plain(toCues([long], (s) => [s.src]).flatMap((c) => c.lines).join(''))).toBe(plain(src))
+    expect(plain(toCues([long], (s) => [s.tgt]).flatMap((c) => c.lines).join(''))).toBe(plain(tgt))
+    for (const l of cues.flatMap((c) => c.lines)) {
+      expect([...l].reduce((n, c) => n + (c > '\u2e80' ? 2 : 1), 0)).toBeLessThanOrEqual(42)
+      expect(l).not.toMatch(/^[，。,.]/)
+    }
+    expect(cues[0].t0).toBe(1000)
+    expect(cues.at(-1)!.t1).toBeGreaterThanOrEqual(13_000)
+    cues.slice(1).forEach((c, i) => expect(c.t0).toBeGreaterThanOrEqual(cues[i].t1))
+  })
+  it('leaves words whole and time to read', () => {
+    expect(wrap('一个很长的句子里提到了 Transformer 模型以及它在机器翻译领域中的各种应用').join('|')).toMatch(/Transformer/)
+    const quick = { ...long, t0: 0, t1: 400, src: 'That is a rather quick remark.' }
+    expect(toCues([quick], (s) => [s.src])[0].t1).toBeGreaterThan(1500)
+    expect(toCues([quick, { ...quick, id: 2, t0: 700, t1: 1100 }], (s) => [s.src])[0].t1).toBe(700)
+  })
+  it('copes with text that has no place to break', () => expect(wrap('x'.repeat(100))).toEqual(['x'.repeat(100)]))
 })
 
 describe('export with speakers', () => {

@@ -1,11 +1,11 @@
 import { useSyncExternalStore } from 'react'
-import type { Api, Look, PushEvents } from '../../shared/api'
+import type { Api, Completion, Look, PushEvents } from '../../shared/api'
 import type { DownloadProgress, EngineState, EngineStats, ErrorCode, LiveCaption, Segment, Settings, Speaker, TierId } from '../../shared/types'
 import { translator, type T } from './i18n'
 
 declare global {
   interface Window {
-    api: Api & { on<K extends keyof PushEvents>(c: K, fn: (d: PushEvents[K]) => void): () => void }
+    api: Api & { on<K extends keyof PushEvents>(c: K, fn: (d: PushEvents[K]) => void): () => void; pathOf(file: File): string }
   }
 }
 export const api = window.api
@@ -16,11 +16,13 @@ export interface UiState {
   tier: TierId
   sessionId: string | null
   overlay: boolean
+  /** Running on battery, so motion is left out. */
+  calm: boolean
   engine: EngineState
   segments: Segment[]
   speakers: Speaker[]
-  /** An interrupted session that is being completed in the background. */
-  completion: { id: string; posMs: number; endMs: number } | null
+  /** Files and interrupted sessions that are being transcribed in the background. */
+  completion: Completion | null
   live: LiveCaption | null
   elapsedMs: number
   speech: boolean
@@ -52,6 +54,8 @@ export function useStore<R>(pick: (s: UiState) => R): R {
 function applyLook(l: Look): void {
   document.documentElement.style.setProperty('--system-accent', l.accent)
   document.documentElement.classList.toggle('mica', l.mica)
+  document.documentElement.classList.toggle('calm', l.calm)
+  if (state && state.calm !== l.calm) patch({ calm: l.calm })
 }
 
 export const useT = (): T => translator(useStore((s) => s.settings.uiLang))
@@ -75,7 +79,7 @@ function upsert(list: Segment[], s: Segment): Segment[] {
 export async function initStore(): Promise<void> {
   const snap = await api.snapshot()
   state = {
-    settings: snap.settings, version: snap.version, tier: snap.tier, sessionId: snap.sessionId, overlay: snap.overlayVisible,
+    settings: snap.settings, version: snap.version, tier: snap.tier, sessionId: snap.sessionId, overlay: snap.overlayVisible, calm: snap.look.calm,
     engine: snap.sessionId ? 'running' : 'idle', segments: snap.sessionId ? await api.segments(snap.sessionId) : [],
     speakers: snap.sessionId ? await api.speakers(snap.sessionId) : [], completion: null,
     live: null, elapsedMs: 0, speech: false, backlog: 0, stats: null, notice: null, download: null
@@ -126,7 +130,7 @@ export async function initStore(): Promise<void> {
         patch({ stats: e.stats, backlog: e.stats.asrLagMs })
         break
       case 'notice':
-        notify(e.code, e.detail, e.code === 'recording-only')
+        notify(e.code, e.detail, e.code === 'recording-only' || e.code.startsWith('import') || e.code === 'job-failed')
         break
     }
   })

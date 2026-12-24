@@ -1,11 +1,14 @@
 import { app, powerMonitor, powerSaveBlocker, utilityProcess, type UtilityProcess } from 'electron'
+import { existsSync } from 'node:fs'
 import os from 'node:os'
-import { join } from 'node:path'
+import { basename, extname, join } from 'node:path'
+import type { Completion } from '../shared/api'
 import { model, TIERS } from '../shared/catalog'
 import { planSession, type Plan } from '../shared/plan'
 import type { AudioConfig, EngineCommand, EngineEvent, EngineStart, EngineState, Segment, Settings, Speaker, TierId } from '../shared/types'
 import type { RecorderEvent } from '../engine/recorder'
 import type { RecorderCommand } from '../recorder'
+import { decodeMedia, type Decoding } from './decode'
 import { detectHardware, freeVramMiB } from './hardware'
 import { isInstalled, missingFor, modelPath } from './models'
 import { bin } from './paths'
@@ -25,11 +28,12 @@ export async function resolveTier(s: Settings): Promise<TierId> {
   return s.tier === 'auto' ? (await detectHardware()).recommended : s.tier
 }
 
-async function plan(s: Settings, models: string): Promise<Plan> {
+async function plan(s: Settings, models: string, batch: boolean): Promise<Plan> {
   const gpu = (await detectHardware()).gpus.find((g) => !g.integrated)
   const tiers = Object.keys(TIERS) as TierId[]
   return planSession({
     chosen: s.tier === 'auto' ? null : s.tier,
+    batch,
     vramTotalMiB: gpu ? gpu.memoryTotal / 1048576 : 0,
     vramFreeMiB: gpu ? await freeVramMiB() : 0,
     ramFreeMiB: os.freemem() / 1048576,
@@ -47,12 +51,6 @@ const audioOf = (s: Settings): AudioConfig =>
     : { kind: s.audioKind, deviceId: s.audioKind === 'mic' ? s.micId : s.loopbackId }
 
 type EngineSetup = Omit<EngineStart, 'startOffsetMs' | 'firstSegmentId' | 'unfinished' | 'voices'>
-
-export interface Completion {
-  id: string
-  posMs: number
-  endMs: number
-}
 
 /**
  * Runs one session at a time with two processes that share nothing but a file:
@@ -81,6 +79,11 @@ export class SessionRunner {
   private ended: (() => void)[] = []
   private watchdog: NodeJS.Timeout | undefined
   private blocker = -1
+  private decoding: Decoding | null = null
+  /** Recordings waiting to be transcribed. */
+  private queue: string[] = []
+  /** A session is about to begin, so nothing else may. */
+  private hold = false
 
   constructor(
     private readonly store: () => Store,
@@ -105,45 +108,168 @@ export class SessionRunner {
   }
 
   async start(s: Settings, title: string): Promise<string | null> {
-    if (this.completing) await this.defer()
-    if (this.sessionId) return this.sessionId
-    const setup = await this.prepare(s)
-    if (!setup) {
+    if (this.hold) return null
+    this.hold = true
+    try {
+      // Files give way to a lecture and continue after it.
+      if (this.completing) {
+        const waiting = [this.sessionId!, ...this.queue]
+        await this.defer()
+        this.queue = waiting
+        this.pushCompletion()
+      }
+      if (this.sessionId) return this.sessionId
+      const setup = await this.prepare(s, false)
+      if (setup) return this.listen(s, title, setup)
       this.emit({ type: 'state', state: 'error', code: 'model-missing' })
       return null
+    } finally {
+      this.hold = false
+      void this.next()
     }
+  }
+
+  private listen(s: Settings, title: string, setup: Omit<EngineSetup, 'wavPath' | 'batch'>): string {
     const store = this.store()
     const id = store.createSession(title, s.srcLang, s.tgtLang, s.recordAudio)
     this.begin(id, { ...setup, batch: false, wavPath: store.audioPath(id) }, false)
-    store.people().filter((p) => p.enabled).slice(0, MAX_KNOWN_VOICES).forEach((p, i) => this.known.set(i + 1, p.id))
+    this.expectKnown(id)
     this.audio = audioOf(s)
     this.launchRecorder()
     if (this.plan?.reason) this.emit({ type: 'notice', code: this.plan.reason })
     return id
   }
 
+  /** Give remembered voices a number, the one they already have if they spoke in this session. */
+  private expectKnown(id: string): void {
+    const store = this.store()
+    const used = store.speakers(id)
+    let next = Math.max(0, ...used.map((x) => x.id), ...store.samples(id).map((x) => x.id)) + 1
+    for (const p of store.people().filter((x) => x.enabled).slice(0, MAX_KNOWN_VOICES)) {
+      this.known.set(used.find((x) => x.personId === p.id)?.id ?? next++, p.id)
+    }
+  }
+
+  /** Transcribe media files, one after the other. */
+  import(paths: string[]): void {
+    const s = getSettings()
+    for (const path of paths) {
+      const title = basename(path, extname(path)).slice(0, 200)
+      this.queue.push(this.store().createSession(title, s.srcLang, s.tgtLang, s.recordAudio, path))
+    }
+    this.pushCompletion()
+    void this.next()
+  }
+
   /** Transcribe what an interrupted session recorded but never processed. */
-  async complete(id: string): Promise<boolean> {
-    if (this.sessionId) return false
+  complete(id: string): void {
+    if (id === this.sessionId || this.queue.includes(id) || !this.store().session(id)?.incomplete) return
+    this.queue.push(id)
+    this.pushCompletion()
+    void this.next()
+  }
+
+  /** The app is about to quit: begin nothing new. */
+  close(): void {
+    this.hold = true
+    this.queue = []
+  }
+
+  /** Take a recording out of the queue. */
+  forget(id: string): void {
+    this.queue = this.queue.filter((x) => x !== id)
+    this.pushCompletion()
+  }
+
+  private progress = { posMs: 0, endMs: 0, reading: false }
+
+  private pushCompletion(): void {
+    const id = this.completing ? this.sessionId! : ''
+    this.push.completion(id || this.queue.length ? { id, ...this.progress, queue: this.queue } : null)
+  }
+
+  /** Start on the next waiting recording if nothing is running. */
+  private async next(): Promise<void> {
+    if (this.hold || this.sessionId || !this.queue.length) return
+    this.hold = true
+    const id = this.queue.shift()!
+    let started = false
+    try {
+      started = await this.work(id)
+    } finally {
+      this.hold = false
+      if (!started) {
+        this.pushCompletion()
+        void this.next()
+      }
+    }
+  }
+
+  private async work(id: string): Promise<boolean> {
     const store = this.store()
     const info = store.session(id)
     if (!info?.incomplete) return false
     const s = getSettings()
-    const setup = await this.prepare({ ...s, srcLang: info.srcLang, tgtLang: info.tgtLang })
-    if (!setup) return false
-    this.begin(id, { ...setup, batch: setup.models.refine === modelPath(ensureDataDirs(s.dataDir).models, 'refine'), wavPath: store.audioPath(id) }, true)
+    const { models } = ensureDataDirs(s.dataDir)
+    // Without the accurate model a recording is worked through as if it were live.
+    const batch = isInstalled(models, model('refine'))
+    const setup = await this.prepare({ ...s, srcLang: info.srcLang, tgtLang: info.tgtLang }, batch)
+    if (!setup) {
+      this.queue = []
+      this.push.engine({ type: 'notice', code: 'model-missing' })
+      return false
+    }
+    const from = store.importPath(id)
+    if (from && !existsSync(from)) {
+      this.push.engine({ type: 'notice', code: 'import-missing', detail: info.title })
+      return false
+    }
+    this.begin(id, { ...setup, batch, wavPath: store.audioPath(id) }, true)
     this.finishing = true
-    this.launchEngine()
+    if (from) void this.read(id, from)
+    else this.transcribe(id)
     return true
   }
 
-  private async prepare(s: Settings): Promise<Omit<EngineSetup, 'wavPath' | 'batch'> | null> {
+  /** Copy the sound out of a media file, then transcribe the copy. */
+  private async read(id: string, from: string): Promise<void> {
+    const store = this.store()
+    this.progress.reading = true
+    this.pushCompletion()
+    const d = (this.decoding = decodeMedia(from, this.setup!.wavPath, (posMs, endMs) => {
+      if (this.decoding !== d) return
+      this.progress = { posMs, endMs, reading: true }
+      this.pushCompletion()
+    }))
+    const result = await d.result
+    if (this.decoding !== d) return
+    this.decoding = null
+    if (typeof result === 'number') {
+      store.setImported(id, result)
+      this.progress = { posMs: 0, endMs: result, reading: false }
+      this.pushCompletion()
+      return this.transcribe(id)
+    }
+    this.push.engine({ type: 'notice', code: result ?? 'import-failed', detail: store.session(id)?.title })
+    this.finish(false)
+    // Windows cannot read this file, so there is nothing to keep. A full disk can be dealt with.
+    if (result === 'import-failed') store.deleteSession(id)
+  }
+
+  private transcribe(id: string): void {
+    this.recordedMs = this.store().session(id)?.durationMs ?? 0
+    this.expectKnown(id)
+    this.launchEngine()
+  }
+
+  private async prepare(s: Settings, batch: boolean): Promise<Omit<EngineSetup, 'wavPath' | 'batch'> | null> {
     const dirs = ensureDataDirs(s.dataDir)
-    const p = (this.plan = await plan(s, dirs.models))
+    const p = (this.plan = await plan(s, dirs.models, batch))
     const { tier } = p
     if (missingFor(dirs.models, tier).length) return null
     const { models, gpu, liveTranslation } = TIERS[tier]
     const hw = await detectHardware()
+    const card = gpu ? (hw.gpus.find((g) => !g.integrated)?.uuid ?? null) : null
     // A refiner from an earlier version is better than none until the new one is downloaded.
     const refiner = ['refine', 'refine-l', 'refine-s'].find((id) => isInstalled(dirs.models, model(id)))
     return {
@@ -157,8 +283,7 @@ export class SessionRunner {
         diar: s.speakers && isInstalled(dirs.models, model(models.diar)) ? modelPath(dirs.models, models.diar) : null,
         voice: isInstalled(dirs.models, model(models.voice)) ? modelPath(dirs.models, models.voice) : null
       },
-      gpuUuid: gpu ? (hw.gpus.find((g) => !g.integrated)?.uuid ?? null) : null,
-      translateOnCpu: false,
+      devices: { stream: card, refine: card, mt: card },
       srcLang: s.srcLang,
       tgtLang: s.tgtLang,
       terms: this.store().activeTerms(),
@@ -179,7 +304,8 @@ export class SessionRunner {
     this.aliases.clear()
     this.known.clear()
     this.blocker = powerSaveBlocker.start('prevent-app-suspension')
-    if (completing) this.push.completion({ id, posMs: 0, endMs: 0 })
+    this.progress = { posMs: 0, endMs: 0, reading: false }
+    if (completing) this.pushCompletion()
     else {
       this.push.session(id)
       this.emit({ type: 'state', state: 'loading' })
@@ -280,7 +406,10 @@ export class SessionRunner {
     } else if (e.type === 'same-voice') this.unite(id, e.from, e.into)
     else if (e.type === 'progress') {
       this.store().setProgress(id, e.posMs, Math.max(this.recordedMs, e.endMs))
-      if (this.completing) this.push.completion({ id, posMs: e.doneMs, endMs: e.endMs })
+      if (this.completing) {
+        this.progress = { posMs: e.doneMs, endMs: e.endMs, reading: false }
+        this.pushCompletion()
+      }
       this.emit(e)
     } else if (e.type === 'speech') this.speech = e.speech
     else if (e.type === 'state') {
@@ -318,13 +447,15 @@ export class SessionRunner {
     this.failures = at > this.failedAt + 3000 ? 1 : this.failures + 1
     this.failedAt = at
     if (this.failures > TRIES) {
-      if (this.setup!.gpuUuid) {
+      if (Object.values(this.setup!.devices).some(Boolean)) {
         // The graphics card or its driver is the likeliest cause: go on without it.
-        this.setup = { ...this.setup!, gpuUuid: null, models: { ...this.setup!.models, refine: null } }
+        const { batch, models } = this.setup!
+        this.setup = { ...this.setup!, devices: { stream: null, refine: null, mt: null }, models: { ...models, refine: batch ? models.refine : null } }
         this.failures = 0
         this.emit({ type: 'notice', code: 'cpu-fallback' })
       } else {
         this.gaveUp = true
+        if (this.completing) this.push.engine({ type: 'notice', code: 'job-failed', detail: this.store().session(id)?.title })
         if (this.finishing) return this.finish(false)
         this.emit({ type: 'notice', code: 'recording-only' })
         this.emit({ type: 'state', state: this.state })
@@ -341,6 +472,8 @@ export class SessionRunner {
     clearTimeout(this.watchdog)
     const { engine, recorder } = this
     this.engine = this.recorder = null
+    this.decoding?.stop()
+    this.decoding = null
     engine?.kill()
     recorder?.kill()
     if (id) {
@@ -348,19 +481,20 @@ export class SessionRunner {
       store.setDuration(id, this.recordedMs)
       const s = store.session(id)
       // Do not keep empty sessions that were cancelled at once.
-      if (s && s.segmentCount === 0 && s.durationMs < 5000) store.deleteSession(id)
+      if (s && !this.completing && s.segmentCount === 0 && s.durationMs < 5000) store.deleteSession(id)
       else if (complete) store.setComplete(id)
     }
     if (powerSaveBlocker.isStarted(this.blocker)) powerSaveBlocker.stop(this.blocker)
     const completing = this.completing
     this.sessionId = this.setup = null
     this.completing = false
-    if (completing) this.push.completion(null)
+    if (completing) this.pushCompletion()
     else {
       this.push.session(null)
       this.push.engine({ type: 'state', state: 'idle' })
     }
     this.ended.splice(0).forEach((f) => f())
+    void this.next()
   }
 
   pause(): void {
@@ -424,8 +558,10 @@ export class SessionRunner {
     return done
   }
 
-  /** Leave the rest of the transcript for later. The recording is safe on disk. */
+  /** Leave the rest of the transcript for later; for files, those that wait as well. The recording is safe on disk. */
   async defer(): Promise<void> {
+    if (this.completing || !this.sessionId) this.queue = []
+    if (!this.sessionId) this.pushCompletion()
     if (!this.sessionId) return
     if (this.recorder) {
       const closed = new Promise<void>((r) => this.recorder!.once('exit', () => r()))

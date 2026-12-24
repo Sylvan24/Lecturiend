@@ -1,7 +1,7 @@
 import type { Segment } from '../shared/types'
 import { alignWords, toSentences, type Sentence } from './captions'
 import { Engine } from './engine'
-import { Refiner, StreamRecognizer, Vad } from './recognizer'
+import { StreamRecognizer, Vad } from './recognizer'
 import { toFloat } from './recording'
 import { restoreTerms, units } from './text'
 import type { BackendInfo } from 'transcribe-cpp'
@@ -36,10 +36,10 @@ export class BatchEngine extends Engine {
   private recognisedMs = 0
 
   protected override async loadModels(cfg: EngineStart, gpu: BackendInfo | null, threads: number): Promise<void> {
-    await this.loadTranslator(cfg, gpu, threads)
+    await this.loadTranslator(cfg, threads)
     const jobs: Promise<unknown>[] = [
       Vad.load(cfg.models.vad).then((v) => (this.vad = v)),
-      Refiner.load(cfg.models.refine!, gpu, cfg.srcLang, threads).then((r) => (this.refiner = r))
+      this.loadRefiner(cfg, threads)
     ]
     // The accurate model takes no glossary, so with terms the streaming model listens as well.
     if (cfg.terms.length) jobs.push(StreamRecognizer.load(cfg.models.stream, gpu, cfg.srcLang, threads).then((a) => (this.witness = this.asr = a)))
@@ -62,6 +62,7 @@ export class BatchEngine extends Engine {
     this.recognisedMs = heard
     while (!this.stopped) {
       const pcm = await this.reader.next(512)
+      this.lagMs = (await this.reader.endMs()) - this.reader.posMs
       const end = pcm.length === 0
       if (!end) {
         const f = toFloat(pcm)
@@ -98,7 +99,6 @@ export class BatchEngine extends Engine {
         break
       }
       if (start < 0) this.recognisedMs = Math.max(this.recognisedMs, heard - this.vad.silenceMs)
-      this.lagMs = (await this.reader.endMs()) - this.reader.posMs
       this.report()
     }
     if (this.stopped) return

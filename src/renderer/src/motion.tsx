@@ -10,8 +10,9 @@ import { level, useStore } from './store'
 export function useVoice(on: boolean, draw: (v: number, now: number) => void): void {
   const fn = useRef(draw)
   fn.current = draw
+  const calm = useStore((s) => s.calm)
   useEffect(() => {
-    if (!on || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (!on || calm || matchMedia('(prefers-reduced-motion: reduce)').matches) return
     voices.add(fn)
     if (voices.size === 1) timer = setInterval(tick, 66)
     return () => {
@@ -19,7 +20,7 @@ export function useVoice(on: boolean, draw: (v: number, now: number) => void): v
       if (!voices.size) clearInterval(timer)
       fn.current(0, 0)
     }
-  }, [on])
+  }, [on, calm])
 }
 const voices = new Set<{ current: (v: number, now: number) => void }>()
 let timer: ReturnType<typeof setInterval> | undefined

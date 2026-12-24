@@ -52,6 +52,8 @@ export class Store {
     this.addColumn('sessions', 'processed_ms', 'INTEGER NOT NULL DEFAULT 0')
     this.addColumn('sessions', 'incomplete', 'INTEGER NOT NULL DEFAULT 0')
     this.addColumn('sessions', 'keep_audio', 'INTEGER NOT NULL DEFAULT 1')
+    // The media file whose sound still has to be copied; NULL once the working copy is complete.
+    this.addColumn('sessions', 'import_path', 'TEXT')
     this.recover()
   }
 
@@ -62,7 +64,7 @@ export class Store {
 
   /** After a crash of the whole app the length of a session is known only from its recording. */
   private recover(): void {
-    for (const { id } of this.db.prepare('SELECT id FROM sessions WHERE incomplete = 1').all() as { id: string }[]) {
+    for (const { id } of this.db.prepare('SELECT id FROM sessions WHERE incomplete = 1 AND import_path IS NULL').all() as { id: string }[]) {
       const path = this.audioPath(id)
       if (existsSync(path)) this.setDuration(id, (statSync(path).size - 44) / 32)
       else this.db.prepare('UPDATE sessions SET incomplete = 0 WHERE id = ?').run(id)
@@ -78,14 +80,24 @@ export class Store {
     return join(this.audioDir, `${id}.wav`)
   }
 
-  createSession(title: string, srcLang: string, tgtLang: string, keepAudio = true): string {
+  createSession(title: string, srcLang: string, tgtLang: string, keepAudio = true, importPath: string | null = null): string {
     const id = randomUUID()
     this.db
       .prepare(
-        `INSERT INTO sessions (id, title, started_at, src_lang, tgt_lang, incomplete, keep_audio) VALUES (?, ?, ?, ?, ?, 1, ?)`
+        `INSERT INTO sessions (id, title, started_at, src_lang, tgt_lang, incomplete, keep_audio, import_path) VALUES (?, ?, ?, ?, ?, 1, ?, ?)`
       )
-      .run(id, title, Date.now(), srcLang, tgtLang, keepAudio ? 1 : 0)
+      .run(id, title, Date.now(), srcLang, tgtLang, keepAudio ? 1 : 0, importPath)
     return id
+  }
+
+  /** The media file that still has to be read before this session can be transcribed. */
+  importPath(id: string): string | null {
+    const r = this.db.prepare('SELECT import_path AS p FROM sessions WHERE id = ?').get(id) as Row | undefined
+    return (r?.p as string | null) ?? null
+  }
+
+  setImported(id: string, durationMs: number): void {
+    this.db.prepare('UPDATE sessions SET import_path = NULL, duration_ms = ? WHERE id = ?').run(Math.round(durationMs), id)
   }
 
   /** Where a new engine has to continue, and which captions are missing something. */
@@ -240,7 +252,8 @@ export class Store {
 
   deleteSession(id: string): void {
     this.db.prepare('DELETE FROM sessions WHERE id = ?').run(id)
-    rmSync(this.audioPath(id), { force: true })
+    // A process that was just stopped may hold the file for another moment.
+    rmSync(this.audioPath(id), { force: true, recursive: true, maxRetries: 10, retryDelay: 50 })
   }
 
   /** Sessions whose title or any caption contains every word of the query. */

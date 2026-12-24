@@ -144,7 +144,7 @@ export const TIERS: Record<TierId, Tier> = {
     models: { vad: 'vad', stream: 'stream', refine: 'refine', mt: 'mt-l', diar: 'diar', voice: 'voice' },
     gpu: true,
     liveTranslation: true,
-    minVramMiB: 11000,
+    minVramMiB: 9600,
     leanVramMiB: 7800
   },
   balanced: {
@@ -152,7 +152,7 @@ export const TIERS: Record<TierId, Tier> = {
     models: { vad: 'vad', stream: 'stream', refine: 'refine', mt: 'mt-m', diar: 'diar', voice: 'voice' },
     gpu: true,
     liveTranslation: true,
-    minVramMiB: 7500,
+    minVramMiB: 6200,
     leanVramMiB: 4400
   },
   light: {
@@ -160,7 +160,7 @@ export const TIERS: Record<TierId, Tier> = {
     models: { vad: 'vad', stream: 'stream', refine: 'refine', mt: 'mt-s', diar: 'diar', voice: 'voice' },
     gpu: true,
     liveTranslation: true,
-    minVramMiB: 4800,
+    minVramMiB: 5500,
     leanVramMiB: 3400
   },
   cpu: {

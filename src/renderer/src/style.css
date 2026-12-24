@@ -136,6 +136,9 @@ option::checkmark { display: none; }
 .caption.live .tgt { color: var(--accent); min-height: 1.55em; }
 .tentative { opacity: 0.62; }
 /* Steps: on a 240 Hz display a smooth fade is composited 240 times a second. */
+/* On battery */
+.calm .ink, .calm .caption { animation: none !important; }
+.calm .voice-light, .calm .meter { display: none; }
 .ink { animation: surface 0.4s steps(6) both; }
 .caption:not(.live) { animation: settle 0.4s steps(6); }
 .mode-source .src { font-size: var(--cap); color: var(--ink); }
@@ -187,6 +190,10 @@ option::checkmark { display: none; }
 .who span:hover .link, .who .link:focus-visible { opacity: 1; }
 .people li { display: flex; align-items: center; gap: 12px; padding: 6px 0; }
 .people input { flex: 1; min-width: 0; }
+.import { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 14px 16px; border: 1px dashed var(--line); border-radius: 12px; transition: border-color 0.2s, background 0.2s; }
+.import .hint { flex-basis: 100%; }
+.dropping .import { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.sessions em.going { color: var(--accent); }
 .sessions em { margin-left: 10px; font-style: normal; font-weight: 400; font-size: 12px; color: var(--red); }
 
 /* Pages */

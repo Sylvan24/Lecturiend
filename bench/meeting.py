@@ -1,0 +1,52 @@
+"""Captions of a Chinese meeting against its annotation: meeting.py run.json annotation.TextGrid
+
+Prints the character error rate and how many spoken characters are shown under the right speaker (AISHELL-4).
+Characters are spread evenly over their utterance, because the annotation times whole utterances only.
+"""
+import json, re, sys
+import jiwer
+import numpy as np
+from scipy.optimize import linear_sum_assignment
+
+text = open(sys.argv[2], encoding="utf8").read()
+d = json.load(open(sys.argv[1], encoding="utf8"))
+end = max(e["e"]["endMs"] for e in d["events"] if e["e"]["type"] == "progress") / 1000
+chars = lambda t: re.findall(r"[\u3400-\u9fff]|[a-z]+|\d", re.sub(r"<[^>]*>", "", t).lower())
+filler = set("嗯呃啊哦唉哎噢呀")
+
+ref = []
+for tier in re.split(r"item \[\d+\]:", text)[1:]:
+    who = re.search(r'name = "(.*?)"', tier)[1]
+    for a, b, t in re.findall(r'xmin = ([\d.]+)\s+xmax = ([\d.]+)\s+text = "(.*?)"\s', tier, re.S):
+        c = chars(t)
+        if c and float(b) <= end:
+            ref.append((float(a), float(b), who, c))
+ref.sort()
+segs = {}
+for e in d["events"]:
+    if e["e"]["type"] == "segment":
+        segs[e["e"]["segment"]["id"]] = e["e"]["segment"]
+segs = sorted(segs.values(), key=lambda s: s["t0"])
+clean = lambda c: " ".join(x for x in c if x not in filler)
+cer = jiwer.process_words(clean([x for r in ref for x in r[3]]), clean([x for s in segs for x in chars(s["src"])]))
+total = sum(len(r[3]) for r in ref)
+n = int(end * 100)
+busy = np.zeros(n, int)
+for a, b, _, _ in ref:
+    busy[int(a * 100):int(b * 100)] += 1
+print(f"{end:.0f} s, {total} characters, {len({r[2] for r in ref})} people, {100 * (busy > 1).sum() / max(1, (busy > 0).sum()):.0f} % of speech overlaps")
+print(f"character error rate {100 * cer.wer:.1f} % (left out {100 * cer.deletions / total:.1f}, added {100 * cer.insertions / total:.1f}, wrong {100 * cer.substitutions / total:.1f})")
+
+names = sorted({r[2] for r in ref})
+ids = sorted({s.get("spk") or 0 for s in segs} | {0})
+at = np.zeros(n + 1, int)  # caption speaker at every 10 ms, 0 = none
+for s in segs:
+    at[int(s["t0"] / 10):int(s["t1"] / 10)] = s.get("spk") or 0
+votes = np.zeros((len(names), len(ids)), int)
+for a, b, who, c in ref:
+    for i in range(len(c)):
+        votes[names.index(who), ids.index(at[min(n, int((a + (b - a) * (i + .5) / len(c)) * 100))])] += 1
+real = votes[:, 1:]
+i, j = linear_sum_assignment(-real)
+right = real[i, j].sum()
+print(f"characters with the right speaker {100 * right / total:.1f} %  wrong {100 * (real.sum() - right) / total:.1f} %  unattributed {100 * votes[:, 0].sum() / total:.1f} %  voices {len(ids) - 1}")

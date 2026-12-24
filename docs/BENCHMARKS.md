@@ -1,5 +1,53 @@
 # Benchmarks
 
+## Current version, 2026-12-24
+
+Core i9-13980HX, GeForce RTX 4080 Laptop (12 GB), Windows 11, mains power, nothing else running. "Extra power" is what the processor package
+and the card draw above idle, read from their own energy counters; one such value is uncertain by 1 to 1.5 W. How it is measured, and
+what was tried: [RESEARCH.md](RESEARCH.md) from section 6.
+
+**Live**, first 60 s of the test audio at normal speed, speakers tracked:
+
+| Tier | Error rate, live | after refinement | BLEU | Word to screen, median | Cut to final translation, median / 95th | Extra power: processor + card |
+| --- | --- | --- | --- | --- | --- | --- |
+| Balanced, English to Chinese | 5.0 % | 1.4 % | 47.8 | 108 ms | 230 / 423 ms | 5.4 + 12.8 W |
+| Light, English to Chinese | 5.0 % | 1.4 % | 50.3 | 129 ms | 198 / 342 ms | 5.8 + 9.9 W |
+| Processor only, English to Chinese | 4.3 % | 1.4 % | 50.5 | 494 ms | 3614 / 4958 ms | 15.5 W |
+| Balanced, Chinese to English (read sentences) | 13.1 % | 4.6 % | 20.1 | * | 180 / 450 ms | 5.9 + 10.9 W |
+| Processor, limited to 4 performance cores (75 s) | 3.1 % | 2.6 % | 53.4 | 478 ms | 1339 / 6972 ms | not measured |
+
+Chinese is counted by character. \* The reference has no word times. BLEU of so few sentences moves by several points between runs.
+The processor tier now refines too: a third of the errors, but the final translation comes 2.7 s later than before, with the live translation
+on screen meanwhile. The former version had 2.9 % after refinement on a card and 4.3 % on the processor.
+
+**Files**, balanced tier, whole recordings:
+
+| Recording | Length | Time | Error rate | BLEU | Extra energy per hour of audio |
+| --- | --- | --- | --- | --- | --- |
+| Lectures, development set | 53 min | 112 s | 4.1 % | 59.2 | 2.1 Wh |
+| Lectures, blind set | 53 min | 107 s | 8.2 % | 58.7 | 1.8 Wh |
+| Chinese, read sentences | 28 min | 58 s | 3.7 % | 25.3 | 2.1 Wh |
+| Lectures on the processor alone | 2 min | 30 s | 0.9 % ** | 54.1 | 4.1 Wh |
+| The former way (live engine at full speed), development set | 53 min | 506 s | 5.4 % | 57.3 | 8.1 Wh |
+
+\*\* An easy stretch; not comparable with the whole recording.
+
+**A long file in the app**: an MP3 of 3 h 33 min (the development set four times). Reading it took 18 s. During the run it was paused, the engine was
+killed, a live session was started in between, the whole app was killed, and it was restarted twice. The result: 2037 captions, none overlapping,
+repeated, untranslated or out of order, longest gap 2.1 s, error rate 4.1 to 4.7 % in each of the four passes. The engine's working memory stayed
+between 0.43 and 0.51 GB, its reserved memory between 3.5 and 4.8 GB without a trend over the last two hours.
+
+| Video memory, peak | with second pass | without |
+| --- | --- | --- |
+| High quality | 8.4 GB | 6.8 GB |
+| Balanced | 5.1 GB | 3.4 GB |
+| Light | 4.5 GB | 2.9 GB |
+| File transcription, balanced | 4.8 GB | - |
+
+Processor tier: engine 3.3 GB and translator 1.6 GB of main memory with refinement, 1.8 GB and 1.6 GB without.
+
+# Earlier versions
+
 Measured on 2026-12-23. "Current" is the version with speaker tracking and conversation context. "Version 0.1.0" was measured
 earlier the same day **while a 3D game used about half of the graphics card**, so its GPU delays cannot be compared; word error
 rates, BLEU and the processor tier can. The numbers describe this machine and this test set, nothing else.

@@ -173,14 +173,24 @@ export type ErrorCode =
   | 'low-vram'
   | 'low-memory'
   | 'was-slow'
+  | 'import-failed'
+  | 'import-missing'
+  | 'import-disk'
+  | 'job-failed'
+
+/** Where each model runs: the id of a graphics unit, or null for the processor. */
+export interface Devices {
+  /** Live recognition and speakers. */
+  stream: string | null
+  refine: string | null
+  mt: string | null
+}
 
 export interface EngineStart {
   helperPath: string
   llamaServerPath: string
   models: { vad: string; stream: string; refine: string | null; mt: string | null; diar: string | null; voice: string | null }
-  gpuUuid: string | null
-  /** Recognition uses the graphics unit, translation the processor. */
-  translateOnCpu: boolean
+  devices: Devices
   srcLang: string
   tgtLang: string
   terms: GlossaryTerm[]
