@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import os from 'node:os'
 import { basename, extname, join } from 'node:path'
 import type { Completion } from '../shared/api'
-import { model, TIERS, pickRefiner, pickWording } from '../shared/catalog'
+import { model, TIERS, pickJudge, pickRefiner, pickWording } from '../shared/catalog'
 import { planSession, type Plan } from '../shared/plan'
 import type { AudioConfig, EngineCommand, EngineEvent, EngineStart, EngineState, Segment, Settings, Speaker, TierId } from '../shared/types'
 import type { RecorderEvent } from '../engine/recorder'
@@ -288,7 +288,7 @@ export class SessionRunner {
     const card = gpu ? (hw.gpus.find((g) => !g.integrated)?.uuid ?? null) : null
     const installed = (id: string): boolean => isInstalled(dirs.models, model(id))
     const refiner = pickRefiner(tier, batch, installed, s.srcLang)
-    const wording = batch ? pickWording(tier, installed, s.srcLang) : undefined
+    const wording = batch ? pickWording(tier, installed, s.srcLang) : p.judge ? pickJudge(installed, s.srcLang) : undefined
     return {
       helperPath: bin('bin', 'lecturiend-helper.exe'),
       llamaServerPath: bin('llama', 'llama-server.exe'),

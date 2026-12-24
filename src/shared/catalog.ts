@@ -213,6 +213,10 @@ export function pickRefiner(tier: TierId, batch: boolean, installed: (id: string
   return order.find(installed)
 }
 
+/** Live Chinese on a processor: the slower, better model for the sentences on which the two quick ones disagree. */
+export const pickJudge = (installed: (id: string) => boolean, srcLang: string): string | undefined =>
+  srcLang === 'zh' ? [REFINE_ZH.cpu].find(installed) : undefined
+
 /** For files in Chinese: the model whose words are used, with the times of the one above. */
 export function pickWording(tier: TierId, installed: (id: string) => boolean, srcLang: string): string | undefined {
   if (srcLang !== 'zh' || !['refine', 'refine-n'].some(installed)) return undefined

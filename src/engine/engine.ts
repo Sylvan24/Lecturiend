@@ -6,7 +6,7 @@ import { Diarizer, speakerOf } from './diarizer'
 import { findGpu, Refiner, StreamRecognizer, Vad } from './recognizer'
 import { RecordingReader, toFloat } from './recording'
 import { lastInnerSentenceEnd, locateBoundary, Segmenter, type Cut } from './segmenter'
-import { chooseTranscript, CLAUSE_END, commonPrefix, dropOpenWord, maskTail, matchTerms, restoreTerms, SENTENCE_END, stripFillers, units } from './text'
+import { chooseTranscript, CLAUSE_END, commonPrefix, distance, dropOpenWord, maskTail, matchTerms, restoreTerms, SENTENCE_END, stripFillers, units } from './text'
 import { Translator, type Turn } from './translator'
 
 const VAD_BLOCK = 512
@@ -55,6 +55,13 @@ const LIVE_WORDS_GPU = 2
 const LIVE_WORDS_CPU = 3
 /** On battery a processor translates open sentences less often: drafts are the largest part of its work. */
 const LIVE_WORDS_CPU_ECO = 7
+/**
+ * From this share of different words between the stream and the quick second pass on, a third model decides, where there
+ * is one. In Chinese that is 40 % of the speech and brings most of what hearing everything with it would (RESEARCH.md, 30).
+ */
+const DOUBT = 0.2
+/** Unless hearing one second takes longer than this on the computer at hand. */
+const DOUBT_LOAD_MAX = 0.3
 /** After this much silence the open sentence is translated as if it were finished. */
 const SPECULATE_MS = 200
 /** A draft writes at least this many new characters. */
@@ -104,6 +111,10 @@ interface Pending {
   segment: Segment
   /** Where in the recording the second recognition pass starts, or null for none. */
   refineFrom: number | null
+  /** Where in the recording the sentence starts. */
+  from: number
+  /** The third model has been asked, or need not be. */
+  settled: boolean
   refined: string | null
   /** Probability of the least certain word in the streaming text. */
   sure: number
@@ -169,7 +180,10 @@ export class Engine {
   /** Complete translation of an open sentence, made during the pause after it. */
   protected guess: { id: number; text: string; tgt: Promise<string | null> } | null = null
   /** Second pass over an open sentence, made during the pause after it: what the stream had written, and the better text. */
-  protected early: { id: number; src: string; text: string | null } | null = null
+  protected early: { id: number; src: string; text: string | null; settled: boolean } | null = null
+  /** Hears what the other two disagree on. */
+  protected judge: Refiner | null = null
+  protected judgeLoad = 0
   /** Share of looks for a sentence end that found one, recent ones counting more, and how many were left out since the last. */
   protected probeYield = 0.35
   protected probesSkipped = 0
@@ -236,7 +250,7 @@ export class Engine {
 
   /** An earlier engine recognised this caption but did not finish it. */
   protected resumeCaption(segment: Segment): void {
-    this.toRefine.push({ segment, refineFrom: segment.t0, refined: null, sure: 0, endedAt: performance.now() })
+    this.toRefine.push({ segment, refineFrom: segment.t0, from: segment.t0, settled: false, refined: null, sure: 0, endedAt: performance.now() })
   }
 
   protected async loadTranslator(cfg: EngineStart, threads: number, lanes = 1): Promise<void> {
@@ -263,6 +277,7 @@ export class Engine {
     const gpu = await findGpu(cfg.devices.refine)
     this.refineOnGpu = gpu !== null
     this.refiner = await Refiner.load(cfg.models.refine!, gpu, cfg.srcLang, threads)
+    if (!cfg.batch && cfg.models.wording) this.judge = await Refiner.load(cfg.models.wording, gpu, cfg.srcLang, threads)
   }
 
   protected async loadModels(cfg: EngineStart, gpu: BackendInfo | null, threads: number): Promise<void> {
@@ -290,7 +305,7 @@ export class Engine {
 
   /** What the models had to do so far, for benchmarks. */
   get work(): Record<string, Record<string, number>> {
-    return { refine: { ...this.refiner?.work }, translate: { ...this.mt?.work, reused: this.reused } }
+    return { refine: { ...this.refiner?.work }, judge: { ...this.judge?.work }, translate: { ...this.mt?.work, reused: this.reused } }
   }
 
   setEco(eco: boolean): void {
@@ -375,7 +390,8 @@ export class Engine {
     while (this.refining && !this.stopped) await sleep(20)
     this.asr?.dispose()
     this.refiner?.dispose()
-    this.refiner = null
+    this.judge?.dispose()
+    this.refiner = this.judge = null
     this.cfg.translateLater = false
     await this.mt?.start()
     void this.translateLoop()
@@ -457,6 +473,7 @@ export class Engine {
     this.mt?.stop()
     await this.reader?.close().catch(() => {})
     this.asr?.dispose()
+    this.judge?.dispose()
     this.refiner?.dispose()
     this.vad?.dispose()
   }
@@ -560,13 +577,34 @@ export class Engine {
     return this.lagMs < CPU_LIVE_LAG_MS && this.refineLoad > 0 && this.refineLoad < PROBE_LOAD_MAX
   }
 
+  protected doubtful(stream: string, second: string): boolean {
+    return (
+      this.judge !== null && !this.cfg.eco && !this.finishing && this.lagMs < CPU_LIVE_LAG_MS && this.judgeLoad < DOUBT_LOAD_MAX &&
+      units(second).length > 0 && distance(stream, second) >= DOUBT
+    )
+  }
+
+  /** The third model's words, unless they are worse than none. */
+  protected async ask(audio: Float32Array, second: string): Promise<string> {
+    const began = performance.now()
+    const third = await this.judge!.run(audio)
+    const load = (performance.now() - began) / (audio.length / 16)
+    this.judgeLoad = this.judgeLoad ? this.judgeLoad + (load - this.judgeLoad) * 0.3 : load
+    return chooseTranscript(second, third)
+  }
+
   protected async hearEarly(): Promise<void> {
     const first = this.segmenter.pending[0]
-    const early = (this.early = { id: this.nextId, src: this.segmenter.text, text: null as string | null })
+    const early = (this.early = { id: this.nextId, src: this.segmenter.text, text: null as string | null, settled: false as boolean })
     const from = Math.max(this.lastCutEnd, first.t0 - TOKEN_DELAY_MAX_MS)
     const last = this.segmenter.pending[this.segmenter.pending.length - 1]
     try {
-      early.text = chooseTranscript(early.src, await this.refiner!.run(this.history.slice(from, Math.min(this.nowMs, last.t1 + 200))))
+      const audio = this.history.slice(from, Math.min(this.nowMs, last.t1 + 200))
+      const second = await this.refiner!.run(audio)
+      // Only the words as they stand are worth more time; if the speaker went on, all this is for nothing.
+      const third = this.segmenter.text === early.src && this.doubtful(early.src, second) ? await this.ask(audio, second) : second
+      early.settled = true
+      early.text = chooseTranscript(early.src, third)
     } catch {
       early.text = early.src
     }
@@ -651,6 +689,8 @@ export class Engine {
     const job: Pending = {
       segment,
       refineFrom: refined === null ? this.cfg.startOffsetMs + from : null,
+      from: this.cfg.startOffsetMs + from,
+      settled: false,
       refined,
       sure: cut.sure,
       endedAt: performance.now()
@@ -687,7 +727,10 @@ export class Engine {
       }
       // Skip refinement when the machine cannot keep up; the draft text is usable.
       const { early } = this
-      if (early?.text && early.id === job.segment.id && early.src === job.segment.src) job.refined = early.text
+      if (early?.text && early.id === job.segment.id && early.src === job.segment.src) {
+        job.refined = early.text
+        job.settled = early.settled
+      }
       else if (this.refiner && job.refineFrom !== null && this.worthRefining(job)) {
         const audio = await this.reader.slice(job.refineFrom, job.segment.t1)
         const began = performance.now()
@@ -700,8 +743,17 @@ export class Engine {
       if (job.refined !== null) {
         const chosen = chooseTranscript(job.segment.src, job.refined)
         const terms = this.refiner?.takesTerms ? [] : this.vocabulary
-        job.segment.src = terms.length ? restoreTerms(job.segment.src, chosen, terms) : chosen
-        this.emit({ type: 'segment', segment: { ...job.segment } })
+        const stream = job.segment.src
+        const put = (text: string): void => {
+          job.segment.src = terms.length ? restoreTerms(stream, text, terms) : text
+          this.emit({ type: 'segment', segment: { ...job.segment } })
+        }
+        put(chosen)
+        if (!job.settled && !this.toRefine.length && this.doubtful(stream, job.refined)) {
+          const audio = await this.reader.slice(job.from, job.segment.t1)
+          const third = audio.length > 4000 ? await this.ask(audio, job.refined).catch(() => null) : null
+          if (third !== null) put(chooseTranscript(stream, third))
+        }
       }
       this.toTranslate.push(job)
       if (!this.guessed(job.segment)) this.liveAbort?.abort()

@@ -27,6 +27,24 @@ describe('translation loop', () => {
       expect(e.translated.length).toBe(drafts)
     }
   })
+  it('asks the third model only where the other two disagree, and not on battery', async () => {
+    for (const [second, eco, asked, result] of [
+      ['我们今天讲特征值', false, 0, '我们今天讲特征值'],
+      ['我们明天将特征', false, 1, '我们今天讲特征值。'],
+      ['我们明天将特征', true, 0, '我们明天将特征']
+    ] as const) {
+      const e = bare()
+      let n = 0
+      e.cfg.eco = eco
+      e.reader = { slice: async () => new Float32Array(16000) }
+      e.judge = { run: async () => (n++, '我们今天讲特征值。') }
+      const j = { ...(job(1, '我们今天讲特征值') as { segment: { src: string } }), refined: second, from: 0, settled: false }
+      e.toRefine.push(j)
+      await e.refineLoop()
+      expect(n).toBe(asked)
+      expect(j.segment.src).toBe(result)
+    }
+  })
   it('looks for sentence ends less often where there are hardly any', async () => {
     for (const [answer, least, most] of [['and so on without an end', 25, 45], ['One sentence. And the next', 100, 100]] as const) {
       const e = bare()

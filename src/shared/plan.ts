@@ -21,6 +21,8 @@ export interface Plan {
   tier: TierId
   /** Second recognition pass. */
   refine: boolean
+  /** Live on a processor: room for a third model that settles doubts. */
+  judge: boolean
   /** Translate after the lecture, so both big models are never in memory together. */
   translateLater: boolean
   /** Why this is less than the computer's usual level. */
@@ -31,6 +33,8 @@ export interface Plan {
 export const CPU_RAM_MIB = 4200
 /** The quick second-pass model takes another 0.35 GB. */
 export const CPU_REFINE_RAM_MIB = 4600
+/** The model that settles doubts, 1 GB more. */
+export const CPU_JUDGE_RAM_MIB = 5800
 /** The accurate one, for files, 1.5 GB. */
 export const CPU_FILE_RAM_MIB = 6000
 
@@ -46,9 +50,9 @@ export function planSession(c: Conditions): Plan {
   const plan = (tier: TierId, refine: boolean, reason: Plan['reason']): Plan => {
     const short = (mib: number): boolean => !TIERS[tier].gpu && c.ramFreeMiB > 0 && c.ramFreeMiB < mib
     // Files need the accurate model but not the streaming one.
-    if (c.batch) return { tier, refine: true, translateLater: !refine || short(CPU_FILE_RAM_MIB), reason }
+    if (c.batch) return { tier, refine: true, judge: false, translateLater: !refine || short(CPU_FILE_RAM_MIB), reason }
     const later = short(CPU_RAM_MIB)
-    return { tier, refine: refine && !short(CPU_REFINE_RAM_MIB), translateLater: later, reason: later ? 'low-memory' : reason }
+    return { tier, refine: refine && !short(CPU_REFINE_RAM_MIB), judge: refine && !TIERS[tier].gpu && !short(CPU_JUDGE_RAM_MIB), translateLater: later, reason: later ? 'low-memory' : reason }
   }
   // A choice made by hand is respected.
   if (c.chosen || !TIERS[usual].gpu) return plan(usual, true, null)

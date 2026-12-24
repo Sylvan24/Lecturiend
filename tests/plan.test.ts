@@ -26,6 +26,10 @@ describe('session plan', () => {
     expect(run({ batch: true, vramTotalMiB: 0, vramFreeMiB: 0, ramFreeMiB: 5000 })).toEqual(['cpu', true, true, null])
     expect(run({ vramTotalMiB: 0, vramFreeMiB: 0 })).toEqual(['cpu', true, false, null])
   })
+  it('settles doubts with a third model only on a processor with enough memory', () => {
+    const judge = (c: Partial<Conditions>): boolean => planSession({ ...base, vramTotalMiB: 0, vramFreeMiB: 0, ...c }).judge
+    expect([judge({}), judge({ ramFreeMiB: 5000 }), judge({ batch: true }), planSession(base).judge]).toEqual([true, false, false, false])
+  })
   it('always uses the accurate model for files and lets translation wait when memory is short', () => {
     expect(run({ batch: true })).toEqual(['balanced', true, false, null])
     expect(run({ batch: true, vramFreeMiB: 5000 })).toEqual(['balanced', true, true, 'low-vram'])

@@ -57,7 +57,11 @@ sentence ends, a stronger model hears it again and replaces the text once: the 2
 or strays too far from the stream, the stream's text stays (`text.ts`, `chooseTranscript`).
 
 **Chinese has its own second pass.** Qwen3-ASR hears distant Chinese better than Cohere (RESEARCH.md, 25). In files Cohere nano still supplies word times,
-terms and a check against invented text.
+terms and a check against invented text. Live on a processor nano hears everything, and the small Qwen only the sentences where nano and the stream differ
+in a fifth of the characters or more (`doubtful` in `engine.ts`; RESEARCH.md, 30). Not on battery, with little memory, or when the computer falls behind.
+
+**A second transcript never touches the first until it is complete.** It is a hidden session on the same recording. Then `src/main/merge.ts` divides both where
+they are cut between the same words and takes each part from one of them; parts the user corrected stay (RESEARCH.md, 29). The earlier version is kept.
 
 **Glossary terms are checked, not favoured.** The published recognition library takes no glossary for this model. `native/transcribe.patch`
 adds one: the text is decoded as usual, then each place where a term could begin is judged against the sound with and without the term
