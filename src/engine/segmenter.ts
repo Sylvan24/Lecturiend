@@ -1,3 +1,5 @@
+import { CLAUSE_END } from './text'
+
 /**
  * Decides where a continuous stream of recognised tokens is cut into captions.
  * Pure logic with no I/O: feed it tokens and voice activity, it returns cuts.
@@ -9,6 +11,8 @@ export interface Tok {
   /** Milliseconds on the session clock. */
   t0: number
   t1: number
+  /** How sure the recogniser was, 0 to 1. */
+  p?: number
 }
 
 export interface Cut {
@@ -19,6 +23,8 @@ export interface Cut {
   lastT0: number
   /** Start of the next token when it is already known; bounds the audio slice. */
   nextT0: number | null
+  /** Probability of the least certain word. */
+  sure: number
   reason: 'sentence' | 'pause' | 'length' | 'flush' | 'probe'
 }
 
@@ -37,7 +43,6 @@ export const DEFAULT_SEGMENTER: SegmenterOptions = {
 }
 
 const SENTENCE_END = /[.?!。？！؟।]["'”’)]*$/
-const CLAUSE_END = /[,;:，；：、،]$/
 const ABBREVIATION =
   /(?:^|\s)(?:mr|mrs|ms|dr|prof|st|vs|etc|e\.g|i\.e|eq|fig|no|vol|al|approx|dept|sec|ch|[a-z])\.$/i
 const CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/
@@ -75,7 +80,7 @@ export class Segmenter {
     }
 
     const last = this.toks[this.toks.length - 1]
-    const quiet = Math.min(silenceMs, decodedMs - last.t1)
+    const quiet = this.quietMs(decodedMs, silenceMs)
     const complete = SENTENCE_END.test(this.text)
     if (quiet >= (complete ? this.opt.pauseMs * 0.6 : this.opt.pauseMs)) {
       return this.cut(this.toks.length - 1, 'pause')
@@ -83,6 +88,12 @@ export class Segmenter {
 
     if (last.t1 - start > this.opt.maxMs) return this.cut(this.bestBreak(start), 'length')
     return null
+  }
+
+  /** Silence known to follow the last word. */
+  quietMs(decodedMs: number, silenceMs: number): number {
+    const last = this.toks[this.toks.length - 1]
+    return last ? Math.min(silenceMs, decodedMs - last.t1) : 0
   }
 
   /** Cut after token i, a boundary found by other means. */
@@ -132,6 +143,7 @@ export class Segmenter {
       t1: head[head.length - 1].t1,
       lastT0: (head.findLast((t) => /[\p{L}\p{N}]/u.test(t.text)) ?? head[0]).t0,
       nextT0: this.toks[0]?.t0 ?? null,
+      sure: Math.min(1, ...head.filter((t) => /[\p{L}\p{N}]/u.test(t.text)).map((t) => t.p ?? 1)),
       reason
     }
   }

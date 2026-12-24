@@ -1,16 +1,18 @@
 import type { EngineCommand, EngineEvent } from '../shared/types'
+import { BatchEngine } from './batch'
 import { Engine } from './engine'
 
 /** Entry point of the engine utility process. One process serves one session. */
 const port = process.parentPort
 const send = (e: EngineEvent): void => port.postMessage(e)
-const engine = new Engine(send)
+let engine: Engine
 
 process.on('unhandledRejection', (e) => send({ type: 'notice', code: 'engine-crash', detail: String(e) }))
 
 port.on('message', ({ data }: { data: EngineCommand }) => {
   switch (data.type) {
     case 'start':
+      engine = data.config.batch ? new BatchEngine(send) : new Engine(send)
       void engine.start(data.config)
       break
     case 'settle':

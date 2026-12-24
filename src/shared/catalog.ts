@@ -37,6 +37,18 @@ export const MODELS: ModelSpec[] = [
     license: 'OpenMDW-1.1'
   },
   {
+    id: 'refine',
+    name: 'Cohere Transcribe 2.0',
+    role: 'refine',
+    repo: 'handy-computer/cohere-transcribe-2.0-gguf',
+    revision: 'c5ee570b152bafdede71a08da15a10526d889209',
+    file: 'cohere-transcribe-2.0-Q5_K_M.gguf',
+    bytes: 1660023168,
+    sha256: 'dc4636fdfaee6f073eedc9f596277571b0d8ae978d5cb350aea1b68f9b1d6c72',
+    license: 'Apache-2.0'
+  },
+  {
+    // Replaced by the model above; still listed so that an old copy can be used up or removed.
     id: 'refine-l',
     name: 'Qwen3-ASR 1.7B',
     role: 'refine',
@@ -117,7 +129,7 @@ export const MODELS: ModelSpec[] = [
 
 export interface Tier {
   id: TierId
-  models: { vad: string; stream: string; refine: string | null; mt: string; diar: string; voice: string }
+  models: { vad: string; stream: string; refine: string; mt: string; diar: string; voice: string }
   gpu: boolean
   liveTranslation: boolean
   /** Dedicated video memory needed, in MiB, including working buffers. */
@@ -129,7 +141,7 @@ export interface Tier {
 export const TIERS: Record<TierId, Tier> = {
   quality: {
     id: 'quality',
-    models: { vad: 'vad', stream: 'stream', refine: 'refine-l', mt: 'mt-l', diar: 'diar', voice: 'voice' },
+    models: { vad: 'vad', stream: 'stream', refine: 'refine', mt: 'mt-l', diar: 'diar', voice: 'voice' },
     gpu: true,
     liveTranslation: true,
     minVramMiB: 11000,
@@ -137,7 +149,7 @@ export const TIERS: Record<TierId, Tier> = {
   },
   balanced: {
     id: 'balanced',
-    models: { vad: 'vad', stream: 'stream', refine: 'refine-l', mt: 'mt-m', diar: 'diar', voice: 'voice' },
+    models: { vad: 'vad', stream: 'stream', refine: 'refine', mt: 'mt-m', diar: 'diar', voice: 'voice' },
     gpu: true,
     liveTranslation: true,
     minVramMiB: 7500,
@@ -145,7 +157,7 @@ export const TIERS: Record<TierId, Tier> = {
   },
   light: {
     id: 'light',
-    models: { vad: 'vad', stream: 'stream', refine: 'refine-s', mt: 'mt-s', diar: 'diar', voice: 'voice' },
+    models: { vad: 'vad', stream: 'stream', refine: 'refine', mt: 'mt-s', diar: 'diar', voice: 'voice' },
     gpu: true,
     liveTranslation: true,
     minVramMiB: 4800,
@@ -153,7 +165,7 @@ export const TIERS: Record<TierId, Tier> = {
   },
   cpu: {
     id: 'cpu',
-    models: { vad: 'vad', stream: 'stream', refine: null, mt: 'mt-s', diar: 'diar', voice: 'voice' },
+    models: { vad: 'vad', stream: 'stream', refine: 'refine', mt: 'mt-s', diar: 'diar', voice: 'voice' },
     gpu: false,
     liveTranslation: true,
     minVramMiB: 0,
@@ -168,12 +180,9 @@ export const model = (id: string): ModelSpec => {
 }
 
 /** Models a session can do without. */
-export const isOptional = (m: ModelSpec): boolean => m.role === 'diar' || m.role === 'voice'
+export const isOptional = (m: ModelSpec): boolean => m.role === 'diar' || m.role === 'voice' || m.role === 'refine'
 
-export const tierModels = (t: TierId): ModelSpec[] =>
-  Object.values(TIERS[t].models)
-    .filter((x): x is string => x !== null)
-    .map(model)
+export const tierModels = (t: TierId): ModelSpec[] => Object.values(TIERS[t].models).map(model)
 
 /**
  * The 7B translator scored no better than the 1.8B one on our lecture test set,

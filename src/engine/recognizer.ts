@@ -8,6 +8,7 @@ import {
 } from 'transcribe-cpp'
 import { language } from '../shared/languages'
 import type { Tok } from './segmenter'
+import { widePunctuation } from './text'
 
 export async function findGpu(uuid: string | null): Promise<BackendInfo | null> {
   if (!uuid) return null
@@ -45,6 +46,16 @@ export class StreamRecognizer {
     const session = model.createSession({ nThreads: gpu ? GPU_HOST_THREADS : threads })
     // 3 frames of look-ahead (320 ms steps) on GPU; 6 (560 ms) costs less CPU.
     return new StreamRecognizer(model, session, language(lang).stream, gpu ? 3 : 6)
+  }
+
+  /** Hear a complete piece of audio at once, outside any stream. */
+  async whole(pcm: Float32Array, offsetMs: number): Promise<Tok[]> {
+    const r = await this.session.run(pcm, {
+      language: this.lang,
+      timestamps: 'token',
+      vocabulary: this.vocabulary.length ? this.vocabulary : undefined
+    })
+    return r.tokens.map((t) => ({ text: t.text, t0: offsetMs + t.t0Ms, t1: offsetMs + t.t1Ms, p: t.p }))
   }
 
   /** Smallest amount of audio that makes the encoder advance. */
@@ -98,7 +109,7 @@ export class StreamRecognizer {
     const all = this.stream!.snapshot.tokens
     const fresh = all.slice(this.seen)
     this.seen = all.length
-    return fresh.map((t) => ({ text: t.text, t0: this.baseMs + t.t0Ms, t1: this.baseMs + t.t1Ms }))
+    return fresh.map((t) => ({ text: t.text, t0: this.baseMs + t.t0Ms, t1: this.baseMs + t.t1Ms, p: t.p }))
   }
 
   dispose(): void {
@@ -111,16 +122,20 @@ export class StreamRecognizer {
 /** Offline recogniser that decodes each finished sentence again with full context. */
 export class Refiner {
   vocabulary: string[] = []
+  /** Whether the model itself can be given terms. */
+  readonly takesTerms: boolean
 
   private constructor(
     private readonly model: TranscribeModel,
     private readonly session: Session,
     private readonly lang: string | null
-  ) {}
+  ) {
+    this.takesTerms = model.supports('vocabulary')
+  }
 
-  static async load(path: string, gpu: BackendInfo | null, lang: string): Promise<Refiner> {
+  static async load(path: string, gpu: BackendInfo | null, lang: string, threads: number): Promise<Refiner> {
     const model = await TranscribeModel.load(path, { device: gpu ?? (await cpuDevice()) })
-    const r = new Refiner(model, model.createSession({ nThreads: gpu ? GPU_HOST_THREADS : 0 }), language(lang).asr)
+    const r = new Refiner(model, model.createSession({ nThreads: gpu ? GPU_HOST_THREADS : threads }), language(lang).asr)
     await r.run(new Float32Array(16000)) // compile GPU pipelines before the first sentence
     return r
   }
@@ -129,9 +144,19 @@ export class Refiner {
     const r = await this.session.run(pcm, {
       language: this.lang ?? undefined,
       timestamps: 'none',
-      vocabulary: this.vocabulary.length ? this.vocabulary : undefined
+      vocabulary: this.takesTerms && this.vocabulary.length ? this.vocabulary : undefined
     })
-    return r.text.trim()
+    return widePunctuation(r.text.trim())
+  }
+
+  /** Text with the time of every word; only for models that know it. */
+  async runTimed(pcm: Float32Array): Promise<{ text: string; words: { text: string; t0Ms: number; t1Ms: number }[] }> {
+    const { text, words } = await this.session.run(pcm, { language: this.lang ?? undefined, timestamps: 'word' })
+    return { text: widePunctuation(text.trim()), words }
+  }
+
+  get timesWords(): boolean {
+    return ['word', 'token'].includes(this.model.capabilities.maxTimestampKind)
   }
 
   dispose(): void {

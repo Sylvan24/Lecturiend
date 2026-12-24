@@ -147,7 +147,7 @@ export type EngineEvent =
   /** Voice activity changed. */
   | { type: 'speech'; speech: boolean }
   /** How far recognition has got; a new engine can continue from here. */
-  | { type: 'progress'; posMs: number; endMs: number }
+  | { type: 'progress'; posMs: number; endMs: number; /** Translated as well up to here. */ doneMs: number }
   /** A better sample of a voice, 16 kHz mono. */
   | { type: 'voice'; id: number; pcm: Int16Array }
   /** Two speaker numbers turned out to be the same person. */
@@ -179,6 +179,8 @@ export interface EngineStart {
   llamaServerPath: string
   models: { vad: string; stream: string; refine: string | null; mt: string | null; diar: string | null; voice: string | null }
   gpuUuid: string | null
+  /** Recognition uses the graphics unit, translation the processor. */
+  translateOnCpu: boolean
   srcLang: string
   tgtLang: string
   terms: GlossaryTerm[]
@@ -188,6 +190,8 @@ export interface EngineStart {
   translateLater: boolean
   /** Running on battery: do optional work less often. */
   eco: boolean
+  /** The recording is complete, so accuracy and throughput count and not the delay. */
+  batch: boolean
   /** The recording to follow. */
   wavPath: string
   startOffsetMs: number

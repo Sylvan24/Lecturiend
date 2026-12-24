@@ -144,7 +144,7 @@ export function SettingsView() {
       {missing.length > 0 && <DownloadPanel missing={missing} />}
       <table className="models">
         <tbody>
-          {models.map((m) => (
+          {models.filter((m) => m.installed || m.usedBy.length > 0).map((m) => (
             <tr key={m.id} className={m.usedBy.includes(tier) ? '' : 'unused'}>
               <td>{m.name}</td>
               <td className="num">{gb(m.bytes)}</td>

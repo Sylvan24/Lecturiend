@@ -1,0 +1,89 @@
+import { CLAUSE_END } from './text'
+
+/** A word with its place in the recording. */
+export interface TimedWord {
+  /** Exactly as in the transcript, including the space before it. */
+  text: string
+  t0: number
+  t1: number
+}
+
+export interface Sentence {
+  text: string
+  t0: number
+  t1: number
+  /** Ends with a full stop, question or exclamation mark. */
+  closed: boolean
+}
+
+const SENTENCE_END = /[.?!。？！؟।]["'”’)]*$/
+const ABBREVIATION = /(?:^|\s)(?:mr|mrs|ms|dr|prof|st|vs|etc|e\.g|i\.e|eq|fig|no|vol|al|approx|dept|sec|ch|[a-z])\.$/i
+/** Longer sentences are divided so that a caption can be read in one go. */
+const MAX_MS = 12_000
+const MIN_PART_MS = 3000
+/** "Okay." alone flashes by; it joins the next sentence when that follows at once. */
+const SHORT_MS = 1400
+const JOIN_GAP_MS = 600
+
+/** Put the spaces and punctuation of the transcript back between the recognised words. */
+export function alignWords(text: string, words: { text: string; t0Ms: number; t1Ms: number }[], offsetMs: number): TimedWord[] {
+  const out: TimedWord[] = []
+  let at = 0
+  for (const w of words) {
+    const bare = w.text.trim()
+    if (!bare) continue
+    const i = text.indexOf(bare, at)
+    if (i < 0) continue
+    // Whatever stands between two words belongs to the later one, except closing punctuation.
+    const between = text.slice(at, i)
+    const closing = /^[^\p{L}\p{N}\s"'“‘(]+/u.exec(between)?.[0] ?? ''
+    if (closing && out.length) out[out.length - 1].text += closing
+    out.push({ text: (out.length ? between.slice(closing.length) : between) + bare, t0: offsetMs + w.t0Ms, t1: offsetMs + Math.max(w.t0Ms, w.t1Ms) })
+    at = i + bare.length
+  }
+  if (out.length) out[out.length - 1].text += text.slice(at).trimEnd()
+  return out
+}
+
+const joined = (w: TimedWord[]): string => w.map((x) => x.text).join('').replace(/\s+/g, ' ').trim()
+
+/** Divide a long sentence at commas, or else where the speaker paused longest. */
+function divide(words: TimedWord[]): TimedWord[][] {
+  const t0 = words[0].t0
+  const t1 = words[words.length - 1].t1
+  if (t1 - t0 <= MAX_MS || words.length < 4) return [words]
+  const middle = (t0 + t1) / 2
+  let best = -1
+  let score = -Infinity
+  for (let i = 0; i < words.length - 1; i++) {
+    if (words[i].t1 - t0 < MIN_PART_MS || t1 - words[i + 1].t0 < MIN_PART_MS) continue
+    const gap = words[i + 1].t0 - words[i].t1
+    const s = (CLAUSE_END.test(words[i].text) ? 2 : 0) + Math.min(gap, 800) / 400 - Math.abs(words[i].t1 - middle) / 4000
+    if (s > score) {
+      score = s
+      best = i
+    }
+  }
+  if (best < 0) return [words]
+  return [...divide(words.slice(0, best + 1)), ...divide(words.slice(best + 1))]
+}
+
+/** Captions from recognised words. Every word ends up in exactly one of them. */
+export function toSentences(words: TimedWord[]): Sentence[] {
+  const groups: TimedWord[][] = []
+  let open: TimedWord[] = []
+  words.forEach((w, i) => {
+    open.push(w)
+    const next = words[i + 1]
+    if (next) {
+      if (!SENTENCE_END.test(w.text) || ABBREVIATION.test(joined(open.slice(-6)))) return
+      if (w.t1 - open[0].t0 < SHORT_MS && next.t0 - w.t1 < JOIN_GAP_MS) return
+    }
+    groups.push(open)
+    open = []
+  })
+  return groups.flatMap(divide).map((g) => {
+    const text = joined(g)
+    return { text, t0: g[0].t0, t1: g[g.length - 1].t1, closed: SENTENCE_END.test(text) }
+  })
+}

@@ -7,6 +7,8 @@ const { Engine } = await import('../src/engine/engine')
 function bare(): any {
   const e = new Engine(() => {}) as any
   e.cfg = { terms: [], liveTranslation: true, translateLater: false, eco: false, models: {}, startOffsetMs: 0 }
+  e.vad = { silenceMs: 0 }
+  e.asr = { decodedMs: 0 }
   e.translated = []
   e.mt = { translate: async (r: { text: string }) => (e.translated.push(r.text), 'x') }
   return e
@@ -38,5 +40,22 @@ describe('translation loop', () => {
     expect(reused).toBeGreaterThanOrEqual(55)
     // A caption that was put off only sees what came before it.
     expect(e.context(58).map((t: { id: number }) => t.id).every((id: number) => id < 58)).toBe(true)
+  })
+  it('translates a sentence once when it was already complete during the pause', async () => {
+    const e = bare()
+    const word = (text: string, t0: number): unknown => ({ text, t0, t1: t0 + 200 })
+    e.segmenter.push([word('This', 0), word(' is', 300), word(' the', 600), word(' end.', 900)])
+    e.asr.decodedMs = 2000
+    e.vad.silenceMs = 300
+    e.showLive()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(e.translated).toEqual(['This is the end.'])
+    e.toTranslate.push(job(e.live.id, 'This is the end.'))
+    await e.translateLoop()
+    expect(e.translated).toHaveLength(1)
+    // Any correction of the words needs a new translation.
+    e.toTranslate.push(job(e.live.id, 'This is the end!'))
+    await e.translateLoop()
+    expect(e.translated).toHaveLength(2)
   })
 })

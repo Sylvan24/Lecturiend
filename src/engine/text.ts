@@ -2,6 +2,8 @@ import type { GlossaryTerm } from '../shared/types'
 
 const CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]/
 
+export const CLAUSE_END = /[,;:，；：、،]$/
+
 /** Comparable units: lower-cased words, or single characters for CJK. */
 export function units(s: string): string[] {
   const out: string[] = []
@@ -128,4 +130,126 @@ export function repairEdges(stream: string, refined: string): string {
     out = out.slice(0, out.length - end.length) + ' ' + raw[raw.length - 1].replace(/[^\p{L}\p{N}]+$/u, '') + end
   }
   return out
+}
+
+const WIDE: Record<string, string> = { ',': '，', '.': '。', '?': '？', '!': '！', ';': '；', ':': '：' }
+/** Some models write Chinese with Latin punctuation. Numbers such as 3.5 stay as they are. */
+export const widePunctuation = (s: string): string =>
+  s.replace(/([\u3040-\u30ff\u3400-\u9fff])([,.?!;:])(?=\s*(?:[\u3040-\u30ff\u3400-\u9fff]|$))\s*/gu, (_, a: string, b: string) => a + WIDE[b])
+
+const letters = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+
+/** 1 = same letters, 0 = nothing in common. */
+function similarity(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j)
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+    prev = cur
+  }
+  return 1 - prev[b.length] / Math.max(a.length, b.length, 1)
+}
+
+/** Pairs of positions that hold the same unit in both lists, in order. */
+function anchors(a: string[], b: string[]): [number, number][] {
+  const w = b.length + 1
+  const len = new Uint16Array((a.length + 1) * w)
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--)
+      len[i * w + j] = a[i] === b[j] ? len[(i + 1) * w + j + 1] + 1 : Math.max(len[(i + 1) * w + j], len[i * w + j + 1])
+  const out: [number, number][] = []
+  for (let i = 0, j = 0; i < a.length && j < b.length; ) {
+    if (a[i] === b[j]) out.push([i++, j++])
+    else if (len[(i + 1) * w + j] >= len[i * w + j + 1]) i++
+    else j++
+  }
+  return out
+}
+
+interface Piece {
+  key: string
+  from: number
+  to: number
+}
+const pieces = (s: string): Piece[] =>
+  [...s.matchAll(/[\u3040-\u30ff\u3400-\u9fff]|(?:(?![\u3040-\u30ff\u3400-\u9fff])[\p{L}\p{N}\-])+/gu)].map((m) => ({ key: letters(m[0]), from: m.index, to: m.index + m[0].length }))
+
+/** How alike a term and what the refiner wrote instead must be when the stream heard the term. */
+const TERM_LIKENESS = 0.45
+/** Without the stream: a long word that fell apart into several ("Kenya Rwanda" for "Kinyarwanda"). */
+const BROKEN_LIKENESS = 0.75
+const BROKEN_FROM = 8
+
+/** "KinyaBERT" and "NLP" are written like no ordinary word; "Semantic" is only a word with a capital. */
+const distinct = (s: string): boolean => /\p{L}.*\p{Lu}/u.test(s)
+const startsSentence = (s: string, at: number): boolean => /(?:^|[.?!]["'”’)]*)\s*$/.test(s.slice(0, at))
+
+/**
+ * The best refiner does not take a glossary, but the streaming recogniser does.
+ * Where the stream heard a glossary term and the refiner wrote something of
+ * similar spelling at the same place, the term is right. Both conditions are
+ * needed: the stream alone also hears terms that were never said, and spelling
+ * alone would turn ordinary words into terms.
+ */
+export function restoreTerms(stream: string, refined: string, terms: string[]): string {
+  const a = pieces(stream)
+  let out = refined
+  // Longest first, so that "BERT" does not break up "KinyaBERT".
+  for (const term of [...terms].sort((x, y) => y.length - x.length)) {
+    const want = pieces(term)
+    const key = letters(term)
+    if (!want.length || key.length < 2) continue
+    out = joinTerm(out, term, key, want.length)
+    for (let i = 0; i < a.length; i++) {
+      // The stream may write a term as one word or as several.
+      let end = i
+      let got = ''
+      while (end < a.length && got.length < key.length) got += a[end++].key
+      if (got !== key) continue
+      const b = pieces(out)
+      const same = anchors(a.map((x) => x.key), b.map((x) => x.key))
+      const lo = (same.findLast(([x]) => x < i)?.[1] ?? -1) + 1
+      const hi = same.find(([x]) => x >= end)?.[1] ?? b.length
+      let best: { from: number; to: number; score: number } | null = null
+      for (let p = lo; p < hi; p++) {
+        for (let q = p + 1; q <= Math.min(hi, p + want.length + 3); q++) {
+          const text = b.slice(p, q).map((x) => x.key).join('')
+          // Chinese terms are misheard as other characters of the same sound, so only their number can agree.
+          const score = CJK.test(term) ? (text.length === key.length && hi - lo === key.length ? 1 : 0) : similarity(text, key)
+          if (score > (best?.score ?? 0)) best = { from: b[p].from, to: b[q - 1].to, score }
+        }
+      }
+      if (best && best.score >= TERM_LIKENESS && (letters(out.slice(best.from, best.to)) !== key || distinct(term))) out = put(out, best, term)
+      i = end - 1
+    }
+  }
+  return out
+}
+
+const put = (s: string, at: { from: number; to: number }, term: string): string => s.slice(0, at.from) + term + s.slice(at.to)
+
+/** Terms the refiner heard but wrote in another way: "Kinya Bert", "Bert", "BIL-STM CRF". */
+function joinTerm(text: string, term: string, key: string, words: number): string {
+  if (CJK.test(term)) return text
+  let out = text
+  for (let p = 0; ; p++) {
+    const b = pieces(out)
+    if (p >= b.length) return out
+    const like = (from: number, to: number): number => similarity(b.slice(from, to).map((x) => x.key).join(''), key)
+    for (let q = Math.min(b.length, p + words + 2); q > p; q--) {
+      const at = { from: b[p].from, to: b[q - 1].to }
+      const now = out.slice(at.from, at.to)
+      if (now === term || /[.?!,;:]\s/.test(now)) continue
+      const spelled = b.slice(p, q).map((x) => x.key).join('')
+      const equal = spelled === key && distinct(term) && (q - p !== words || distinct(now) || (/^\p{Lu}/u.test(now) && !startsSentence(out, at.from)))
+      // Every part must belong to the term: "of Kinyarwanda" is not a broken word.
+      const broken =
+        q - p > words && key.length >= BROKEN_FROM && spelled !== key && like(p, q) >= BROKEN_LIKENESS &&
+        b.slice(p, q).every((x) => x.key.length > 2) && like(p, q) > like(p + 1, q) && like(p, q) > like(p, q - 1)
+      if (equal || broken) {
+        out = put(out, at, term)
+        break
+      }
+    }
+  }
 }

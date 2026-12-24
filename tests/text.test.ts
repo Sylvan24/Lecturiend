@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chooseTranscript, commonPrefix, distance, dropOpenWord, isLooping, maskTail, matchTerms, repairEdges, stripFillers } from '../src/engine/text'
+import { chooseTranscript, commonPrefix, distance, dropOpenWord, isLooping, maskTail, matchTerms, repairEdges, stripFillers, restoreTerms } from '../src/engine/text'
 import { buildPrompt } from '../src/engine/translator'
 
 describe('transcript choice', () => {
@@ -66,5 +66,25 @@ describe('glossary matching', () => {
     expect(p).toContain('ring 翻译成 环')
     expect(p).toContain('【背景信息】\nAlgebra.')
     expect(buildPrompt({ text: '环', background: '', terms: [] }, 'en')).toContain('into English')
+  })
+})
+
+describe('restoreTerms', () => {
+  const fix = (stream: string, refined: string, ...terms: string[]): string => restoreTerms(stream, refined, terms)
+  it('puts a term back that only the stream was told about', () => {
+    expect(fix('we compare it with BETO on both sets', 'We compare it with Beta on both sets.', 'BETO')).toBe('We compare it with BETO on both sets.')
+    expect(fix('这个 矩阵 的 特征值 是 三', '这个矩阵的特征指是三。', '特征值')).toBe('这个矩阵的特征值是三。')
+  })
+  it('joins terms that fell apart', () => {
+    expect(fix('', 'We present Kinya Bert for Kenya Rwanda text.', 'KinyaBERT', 'BERT', 'Kinyarwanda')).toBe('We present KinyaBERT for Kinyarwanda text.')
+  })
+  it('never swallows neighbouring words', () => {
+    for (const s of ['two gigabytes of Kinyarwanda text', "Richmond's first team", 'the user utterance is translated into a program', 'syntax trees or semantic role labelling'])
+      expect(fix(s, s, 'Kinyarwanda', 'Richmond', 'Translate', 'Semantic')).toBe(s)
+  })
+  it('leaves ordinary words alone', () => {
+    expect(fix('put glue on the paper', 'Put glue on the paper.', 'NLP', 'BLEU')).toBe('Put glue on the paper.')
+    expect(fix('we heard nlp here', 'We heard another word there and here.', 'NLP')).toBe('We heard another word there and here.')
+    expect(fix('', 'The realm of physics. Realm is a word.', 'REALM')).toBe('The realm of physics. Realm is a word.')
   })
 })

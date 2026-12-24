@@ -5,8 +5,13 @@ import json, sys
 import jiwer, sacrebleu
 from whisper_normalizer.english import EnglishTextNormalizer
 _n = EnglishTextNormalizer()
-norm = lambda t: " ".join(w for w in _n(t).split() if w not in ("ah", "eh"))
 d = json.load(open(sys.argv[1], encoding="utf8")); ref = json.load(open(sys.argv[2], encoding="utf8"))
+ZH = d["args"].get("src") == "zh"
+import re
+# Chinese is compared character by character, so its error rate is a character error rate.
+norm = (lambda t: " ".join(re.findall(r"[\u3400-\u9fff]|[a-z]+|\d", t.lower()))) if ZH else (lambda t: " ".join(w for w in _n(t).split() if w not in ("ah", "eh")))
+# References name their columns by language (en, zh) or by role (src, tgt).
+SRC, TGT = ("src", "tgt") if "src" in ref[0] else ("en", "zh")
 speed = float(d["args"]["speed"])
 draft, final, firstsrc, live = {}, {}, {}, {}
 erased = shown = 0; prev = (None, "")
@@ -29,16 +34,17 @@ for x in d["events"]:
 segs = [final[i][1] for i in sorted(final)]
 end = max(s["t1"] for s in segs) / 1000
 r = [m for m in ref if m["t1"] <= end + 1.0]
-R = " ".join(norm(m["en"]) for m in r)
+R = " ".join(norm(m[SRC]) for m in r)
 def w(f):
     # The run stops mid-sentence, so words after the last reference sentence are not errors.
     o = jiwer.process_words(R, " ".join(norm(f(i)) for i in sorted(final)))
     a = o.alignments[0]; tail = a[-1].hyp_end_idx - a[-1].hyp_start_idx if a[-1].type == "insert" else 0
     return 100 * (o.substitutions + o.deletions + o.insertions - tail) / len(R.split())
 print(f"audio {end:.0f}s  captions {len(segs)}  unfinished {sum(not s['done'] for s in segs)}")
-print(f"WER   live {w(lambda i: draft[i][1]['src']):.2f}%   final {w(lambda i: final[i][1]['src']):.2f}%")
-H = "".join(s["tgt"] for s in segs); Z = "".join(m["zh"] for m in r)
-print(f"MT    BLEU {sacrebleu.corpus_bleu([H], [[Z]], tokenize='zh').score:.1f}  chrF {sacrebleu.corpus_chrf([H], [[Z]]).score:.1f}")
+print(f"{"CER" if ZH else "WER"}   live {w(lambda i: draft[i][1]['src']):.2f}%   final {w(lambda i: final[i][1]['src']):.2f}%")
+gap = " " if ZH else ""
+H = gap.join(s["tgt"] for s in segs); Z = gap.join(m[TGT] for m in r)
+print(f"MT    BLEU {sacrebleu.corpus_bleu([H], [[Z]], tokenize='13a' if ZH else 'zh').score:.1f}  chrF {sacrebleu.corpus_chrf([H], [[Z]]).score:.1f}")
 def pct(v):
     v = sorted(v); return f"p50 {v[len(v)//2]:.0f}  p95 {v[int(len(v)*.95)]:.0f}" if v else "-"
 if speed == 1:
@@ -55,7 +61,7 @@ if speed == 1:
     hyp = [w for i in sorted(done_words) for w in done_words[i]]
     rw, ends = [], []
     for m in r:
-        rw += norm(m["en"]).split(); ends.append((len(rw) - 1, m["t1"] * 1000))
+        rw += norm(m[SRC]).split(); ends.append((len(rw) - 1, m["t1"] * 1000))
     where = {b.a + k: b.b + k for b in difflib.SequenceMatcher(None, rw, hyp, autojunk=False).get_matching_blocks() for k in range(b.size)}
     lat = [next((at for at, n in hist if n > where[i]), None) for i, _ in ends if i in where]
     lat = [a - t for a, t in zip(lat, [t for i, t in ends if i in where]) if a]
@@ -64,6 +70,24 @@ if speed == 1:
     print("speech -> first live transl ms", pct([live[i] - final[i][1]["t0"] for i in final if i in live]))
     print("sentence end -> final       ms", pct([final[i][0] - final[i][1]["t1"] for i in final]))
 print("cut -> final                ms", pct([final[i][0] - draft[i][0] for i in final]))
+# How far the translation on screen trails the words on screen, averaged over the text: the area between both growth curves.
+area, passes = [], 0
+for i in final:
+    n, m = len(final[i][1]["src"]), len(final[i][1]["tgt"])
+    if not n or not m: continue
+    total, last, fs, ft, seen = 0, None, 0, 0, ""
+    for x in d["events"]:
+        e = x["e"]
+        if e["type"] == "live" and e["caption"] and e["caption"]["id"] == i:
+            c = e["caption"]; s, t = min(1, len(c["src"]) / n), c["tgtStable"] + c["tgtTentative"]
+        elif e["type"] == "segment" and e["segment"]["id"] == i and x["at"] <= final[i][0]:
+            s, t = 1, e["segment"]["tgt"]
+        else: continue
+        if last is not None: total += max(0, fs - ft) * (x["at"] - last)
+        passes += t != seen; seen = t
+        last, fs, ft = x["at"], s, 1 if x["at"] >= final[i][0] else min(1, len(t) / m)
+    area.append((total, n))
+if area: print(f"translation behind words    ms mean {sum(a * n for a, n in area) / sum(n for _, n in area):.0f}   screen updates {passes / len(area):.1f} per caption")
 print(f"live translation flicker    {erased / max(1, shown):.3f} chars erased per char shown")
 print("caption length s", pct([(s["t1"] - s["t0"]) / 1000 for s in segs]))
 if "-v" in sys.argv:

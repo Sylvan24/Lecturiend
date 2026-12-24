@@ -7,10 +7,13 @@
  *                            Stream 16 kHz mono s16le PCM to stdout.
  *                            Status lines (JSON) go to stderr.
  *                            Exits when stdin closes, so it can never outlive the app.
+ *   decode <in> <out.wav>    Turn the first sound track of any media file Windows can
+ *                            play into a 16 kHz mono WAV. Progress goes to stderr.
  *   supervise <exe> [args…]  Run a child inside a kill-on-close job object and
  *                            terminate it when stdin closes.
  *
- * Exit codes: 0 normal, 2 usage, 3 device error, 4 device lost.
+ * Exit codes: 0 normal, 2 usage, 3 device error, 4 device lost, 5 cannot open file,
+ *             6 no sound track or codec missing, 7 cannot write, 8 cancelled.
  */
 #define WIN32_LEAN_AND_MEAN
 #define UNICODE
@@ -20,6 +23,11 @@
 #define COBJMACROS
 #include <dxgi.h>
 #include <pdh.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <mferror.h>
+#include <propvarutil.h>
 #include <fcntl.h>
 #include <io.h>
 #include <stdio.h>
@@ -315,13 +323,130 @@ static int list_gpus(void) {
     return 0;
 }
 
+static void wav_header(FILE *f, LONG64 frames) {
+    unsigned char h[44] = "RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data";
+    LONG64 bytes = frames * 2;
+    DWORD data = bytes > 0xffffffffLL - 36 ? 0xffffffff : (DWORD)bytes, riff = data > 0xffffffff - 36 ? 0xffffffff : data + 36;
+    memcpy(h + 4, &riff, 4);
+    memcpy(h + 40, &data, 4);
+    _fseeki64(f, 0, SEEK_SET);
+    fwrite(h, 1, 44, f);
+}
+
+/*
+ * Works block by block, so the length of the file does not matter for memory.
+ * Gaps between time stamps become silence: captions must fit the video.
+ */
+static int decode(const wchar_t *in, const wchar_t *out) {
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) return 3;
+    IMFSourceReader *reader = NULL;
+    HRESULT hr = MFCreateSourceReaderFromURL(in, NULL, &reader);
+    if (FAILED(hr)) {
+        status_line("{\"event\":\"error\",\"stage\":\"open\",\"code\":\"0x%08lx\"}", (unsigned long)hr);
+        return hr == MF_E_UNSUPPORTED_BYTESTREAM_TYPE ? 6 : 5;
+    }
+    const DWORD audio = (DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM;
+    IMFSourceReader_SetStreamSelection(reader, (DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE);
+    hr = IMFSourceReader_SetStreamSelection(reader, audio, TRUE);
+    IMFMediaType *want = NULL, *got = NULL;
+    MFCreateMediaType(&want);
+    IMFMediaType_SetGUID(want, &MF_MT_MAJOR_TYPE, &MFMediaType_Audio);
+    IMFMediaType_SetGUID(want, &MF_MT_SUBTYPE, &MFAudioFormat_Float);
+    if (SUCCEEDED(hr)) hr = IMFSourceReader_SetCurrentMediaType(reader, audio, NULL, want);
+    if (SUCCEEDED(hr)) hr = IMFSourceReader_GetCurrentMediaType(reader, audio, &got);
+    UINT32 rate = 0, channels = 0;
+    if (SUCCEEDED(hr)) {
+        IMFMediaType_GetUINT32(got, &MF_MT_AUDIO_SAMPLES_PER_SECOND, &rate);
+        IMFMediaType_GetUINT32(got, &MF_MT_AUDIO_NUM_CHANNELS, &channels);
+    }
+    if (FAILED(hr) || !rate || !channels) {
+        status_line("{\"event\":\"error\",\"stage\":\"codec\",\"code\":\"0x%08lx\"}", (unsigned long)hr);
+        return 6;
+    }
+    LONG64 total = 0;
+    PROPVARIANT v;
+    PropVariantInit(&v);
+    if (SUCCEEDED(IMFSourceReader_GetPresentationAttribute(reader, (DWORD)MF_SOURCE_READER_MEDIASOURCE, &MF_PD_DURATION, &v)))
+        total = (LONG64)v.uhVal.QuadPart / 10000;
+
+    ma_data_converter conv;
+    ma_data_converter_config cfg = ma_data_converter_config_init(ma_format_f32, ma_format_s16, channels, 1, rate, SAMPLE_RATE);
+    cfg.resampling.algorithm = ma_resample_algorithm_linear;
+    cfg.resampling.linear.lpfOrder = 8;
+    if (ma_data_converter_init(&cfg, NULL, &conv) != MA_SUCCESS) return 6;
+    FILE *f = _wfopen(out, L"wb");
+    if (!f) return 7;
+    wav_header(f, 0);
+    g_stop = 0;
+    CreateThread(NULL, 0, stdin_watch, CreateEventW(NULL, TRUE, FALSE, NULL), 0, NULL);
+
+    static ma_int16 pcm[16384];
+    LONG64 written = 0;
+    ULONGLONG said = 0;
+    int code = 0;
+    while (!g_stop) {
+        DWORD flags = 0;
+        LONGLONG ts = 0;
+        IMFSample *sample = NULL;
+        hr = IMFSourceReader_ReadSample(reader, audio, 0, NULL, &flags, &ts, &sample);
+        /* A damaged file still gives everything up to the damage. */
+        if (FAILED(hr) || (flags & MF_SOURCE_READERF_ERROR)) {
+            status_line("{\"event\":\"damaged\",\"ms\":%lld}", (long long)(written / 16));
+            break;
+        }
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
+        if (!sample) continue;
+        LONG64 gap = ts / 10000 * 16 - written;
+        if (gap > SAMPLE_RATE / 10) {
+            memset(pcm, 0, sizeof pcm);
+            while (gap > 0 && !g_stop) {
+                size_t n = gap > 16384 ? 16384 : (size_t)gap;
+                if (fwrite(pcm, 2, n, f) != n) { code = 7; break; }
+                written += (LONG64)n;
+                gap -= (LONG64)n;
+            }
+        }
+        IMFMediaBuffer *buf = NULL;
+        BYTE *data;
+        DWORD len;
+        if (!code && SUCCEEDED(IMFSample_ConvertToContiguousBuffer(sample, &buf)) && SUCCEEDED(IMFMediaBuffer_Lock(buf, &data, NULL, &len))) {
+            ma_uint64 left = len / (4 * channels);
+            const float *src = (const float *)data;
+            while (left) {
+                ma_uint64 a = left, b = 16384;
+                if (ma_data_converter_process_pcm_frames(&conv, src, &a, pcm, &b) != MA_SUCCESS || (!a && !b)) break;
+                if (fwrite(pcm, 2, (size_t)b, f) != b) { code = 7; break; }
+                written += (LONG64)b;
+                src += a * channels;
+                left -= a;
+            }
+            IMFMediaBuffer_Unlock(buf);
+        }
+        if (buf) IMFMediaBuffer_Release(buf);
+        IMFSample_Release(sample);
+        if (code) break;
+        if (GetTickCount64() - said > 200) {
+            said = GetTickCount64();
+            status_line("{\"event\":\"progress\",\"ms\":%lld,\"total\":%lld}", (long long)(written / 16), (long long)total);
+        }
+    }
+    wav_header(f, written);
+    if (fclose(f)) code = 7;
+    if (g_stop) code = 8;
+    if (!code) status_line("{\"event\":\"done\",\"ms\":%lld}", (long long)(written / 16));
+    IMFSourceReader_Release(reader);
+    return code;
+}
+
 int main(void) {
     int argc;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argc >= 2 && wcscmp(argv[1], L"list") == 0) return list_devices();
     if (argc >= 2 && wcscmp(argv[1], L"gpus") == 0) return list_gpus();
     if (argc >= 3 && wcscmp(argv[1], L"capture") == 0) return capture(argv[2], argc >= 4 ? argv[3] : NULL);
+    if (argc >= 4 && wcscmp(argv[1], L"decode") == 0) return decode(argv[2], argv[3]);
     if (argc >= 3 && wcscmp(argv[1], L"supervise") == 0) return supervise(argc - 2, argv + 2);
-    fprintf(stderr, "usage: lecturiend-helper list | gpus | capture <mic|loopback> [id] | supervise <exe> [args]\n");
+    fprintf(stderr, "usage: lecturiend-helper list | gpus | capture <mic|loopback> [id] | decode <in> <out.wav> | supervise <exe> [args]\n");
     return 2;
 }

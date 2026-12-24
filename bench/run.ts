@@ -2,10 +2,12 @@
  * End-to-end benchmark: plays a WAV through the real engine and records every event.
  *   node bench/run.mjs --wav x.wav --tier quality --speed 1 --seconds 180 --out result.json
  */
-import { rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { getAvailableBackendsAsync } from 'transcribe-cpp'
+import { BatchEngine } from '../src/engine/batch'
 import { Engine } from '../src/engine/engine'
 import { Recorder } from '../src/engine/recorder'
 import { model, TIERS } from '../src/shared/catalog'
@@ -23,23 +25,45 @@ const { values: a } = parseArgs({
     src: { type: 'string', default: 'en' },
     tgt: { type: 'string', default: 'zh' },
     terms: { type: 'string', default: '' },
+    /** Another refinement model file from the models folder. */
+    refine: { type: 'string', default: '' },
     norefine: { type: 'boolean', default: false },
     nomt: { type: 'boolean', default: false },
     nolive: { type: 'boolean', default: false },
     later: { type: 'boolean', default: false },
     eco: { type: 'boolean', default: false },
-    nospeakers: { type: 'boolean', default: false }
+    /** Transcribe the finished recording as a file import does; ignores --speed. */
+    batch: { type: 'boolean', default: false },
+    /** Keep translation on the processor. */
+    mtcpu: { type: 'boolean', default: false },
+    nospeakers: { type: 'boolean', default: false },
+    /** Run a tier on another device: gpu, igpu or cpu. */
+    device: { type: 'string', default: '' },
+    /** Measure energy: a quiet stretch of 6 s before and after the run is subtracted. */
+    energy: { type: 'boolean', default: false }
   }
 })
 const tier = TIERS[a.tier as TierId]
-const gpu = (await getAvailableBackendsAsync()).find((d) => d.deviceType === 'gpu')
+const deviceType = a.device || (tier.gpu ? 'gpu' : 'cpu')
+const gpu = (await getAvailableBackendsAsync()).find((d) => d.deviceType === deviceType && deviceType !== 'cpu')
+if (deviceType !== 'cpu' && !gpu) throw new Error(`no device of type ${deviceType}`)
+interface Joules { t: number; cpu: number; gpu: number | null }
+const METER = 'out/bench/energy.exe'
+if (a.energy && !existsSync(METER)) throw new Error('build bench/energy.c first')
+const joules = (): Joules => JSON.parse(execFileSync(METER, { encoding: 'utf8' })) as Joules
+const watts = (x: Joules, y: Joules): { cpu: number; gpu: number } => ({ cpu: (y.cpu - x.cpu) / (y.t - x.t), gpu: ((y.gpu ?? 0) - (x.gpu ?? 0)) / (y.t - x.t) })
+const quiet = async (): Promise<ReturnType<typeof watts>> => {
+  const x = joules()
+  await new Promise((r) => setTimeout(r, 6000))
+  return watts(x, joules())
+}
 const path = (id: string | null): string | null => (id ? resolve(join(a.models!, model(id).file)) : null)
 const events: { at: number; e: EngineEvent }[] = []
 let t0 = 0
 let peakRss = 0
 let done!: () => void
 const finished = new Promise<void>((r) => (done = r))
-const engine = new Engine(
+const engine = new (a.batch ? BatchEngine : Engine)(
   (e) => {
     if (e.type === 'state' || e.type === 'notice') console.error(JSON.stringify(e))
     if (e.type !== 'voice') events.push({ at: performance.now() - t0, e })
@@ -47,9 +71,14 @@ const engine = new Engine(
   }
 )
 // The recorder writes the file that the engine follows, exactly as in the app.
-const audio = { kind: 'file', path: resolve(a.wav!), speed: Number(a.speed) } as const
+const audio = { kind: 'file', path: resolve(a.wav!), speed: a.batch ? 1e6 : Number(a.speed) } as const
 const wavPath = resolve(a.out! + '.wav')
 rmSync(wavPath, { force: true })
+if (a.batch) {
+  // The file is there from the start; --seconds is the length of audio to use.
+  const all = readFileSync(resolve(a.wav!))
+  writeFileSync(wavPath, Number(a.seconds) ? all.subarray(0, 44 + Number(a.seconds) * 32000) : all)
+}
 const helperPath = resolve('resources/bin/lecturiend-helper.exe')
 const recorder = new Recorder(helperPath, audio, (e) => e.type === 'ended' && done())
 await recorder.open(wavPath)
@@ -60,18 +89,20 @@ await engine.start({
   models: {
     vad: path(tier.models.vad)!,
     stream: path(tier.models.stream)!,
-    refine: a.norefine ? null : path(tier.models.refine),
+    refine: a.norefine ? null : a.refine ? resolve(join(a.models!, a.refine)) : path(tier.models.refine),
     mt: a.nomt ? null : path(tier.models.mt),
     diar: a.nospeakers ? null : path('diar'),
     voice: path('voice')
   },
-  gpuUuid: tier.gpu ? (gpu?.deviceUuid ?? null) : null,
+  gpuUuid: gpu?.deviceUuid ?? null,
+  translateOnCpu: a.mtcpu!,
   srcLang: a.src!,
   tgtLang: a.tgt!,
   terms: a.terms ? a.terms.split('|').map((x) => ({ src: x.split('=')[0], tgt: x.split('=')[1] ?? '' })) : [],
   liveTranslation: tier.liveTranslation && !a.nolive,
   translateLater: a.later!,
   eco: a.eco!,
+  batch: a.batch!,
   wavPath,
   startOffsetMs: 0,
   firstSegmentId: 1,
@@ -79,12 +110,31 @@ await engine.start({
   voices: []
 })
 const loadMs = performance.now() - loadStart
+const before = a.energy ? await quiet() : null
+const e0 = a.energy ? joules() : null
+const cpu0 = process.cpuUsage()
 t0 = performance.now()
-recorder.resume()
-await Promise.race([finished, ...(Number(a.seconds) ? [new Promise((r) => setTimeout(r, Number(a.seconds) * 1000))] : [])])
+if (!a.batch) recorder.resume()
+if (!a.batch) await Promise.race([finished, ...(Number(a.seconds) ? [new Promise((r) => setTimeout(r, Number(a.seconds) * 1000))] : [])])
 await recorder.close()
 await engine.finish()
+const took = (performance.now() - t0) / 1000
+const e1 = a.energy ? joules() : null
+const cpu1 = process.cpuUsage(cpu0)
+const after = a.energy ? await quiet() : null
+const energy = before && after && e0 && e1
+  ? { before, after, run: watts(e0, e1), seconds: e1.t - e0.t, engineCores: (cpu1.user + cpu1.system) / 1e6 / (e1.t - e0.t) }
+  : null
 rmSync(wavPath, { force: true })
-writeFileSync(a.out!, JSON.stringify({ args: a, gpu: gpu?.description, loadMs, peakRss, events }))
-console.error(`load ${loadMs | 0} ms, events ${events.length}, rss ${(peakRss / 1e6) | 0} MB`)
+writeFileSync(a.out!, JSON.stringify({ args: a, gpu: gpu?.description, loadMs, peakRss, energy, events }))
+console.error(`took ${took.toFixed(1)} s, load ${loadMs | 0} ms, events ${events.length}, rss ${(peakRss / 1e6) | 0} MB`)
+if (energy) {
+  // A graphics card needs a while to calm down after loading, so the quieter stretch counts as idle.
+  const above = (k: 'cpu' | 'gpu'): number => energy.run[k] - Math.min(energy.before[k], energy.after[k])
+  const extra = (k: 'cpu' | 'gpu'): string => above(k).toFixed(1)
+  const span = (k: 'cpu' | 'gpu'): string => `${energy.before[k].toFixed(1)}..${energy.after[k].toFixed(1)}`
+  console.error(`extra W  processor ${extra('cpu')} (idle ${span('cpu')})  card ${extra('gpu')} (idle ${span('gpu')})  engine ${energy.engineCores.toFixed(2)} cores`)
+  const audioS = Math.max(...events.map(({ e }) => (e.type === 'progress' ? e.endMs : 0))) / 1000
+  console.error(`extra energy per hour of audio: ${(((above('cpu') + above('gpu')) * energy.seconds) / audioS).toFixed(1)} Wh`)
+}
 process.exit(0)

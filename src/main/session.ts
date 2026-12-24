@@ -114,7 +114,7 @@ export class SessionRunner {
     }
     const store = this.store()
     const id = store.createSession(title, s.srcLang, s.tgtLang, s.recordAudio)
-    this.begin(id, { ...setup, wavPath: store.audioPath(id) }, false)
+    this.begin(id, { ...setup, batch: false, wavPath: store.audioPath(id) }, false)
     store.people().filter((p) => p.enabled).slice(0, MAX_KNOWN_VOICES).forEach((p, i) => this.known.set(i + 1, p.id))
     this.audio = audioOf(s)
     this.launchRecorder()
@@ -131,31 +131,34 @@ export class SessionRunner {
     const s = getSettings()
     const setup = await this.prepare({ ...s, srcLang: info.srcLang, tgtLang: info.tgtLang })
     if (!setup) return false
-    this.begin(id, { ...setup, wavPath: store.audioPath(id) }, true)
+    this.begin(id, { ...setup, batch: setup.models.refine === modelPath(ensureDataDirs(s.dataDir).models, 'refine'), wavPath: store.audioPath(id) }, true)
     this.finishing = true
     this.launchEngine()
     return true
   }
 
-  private async prepare(s: Settings): Promise<Omit<EngineSetup, 'wavPath'> | null> {
+  private async prepare(s: Settings): Promise<Omit<EngineSetup, 'wavPath' | 'batch'> | null> {
     const dirs = ensureDataDirs(s.dataDir)
     const p = (this.plan = await plan(s, dirs.models))
     const { tier } = p
     if (missingFor(dirs.models, tier).length) return null
     const { models, gpu, liveTranslation } = TIERS[tier]
     const hw = await detectHardware()
+    // A refiner from an earlier version is better than none until the new one is downloaded.
+    const refiner = ['refine', 'refine-l', 'refine-s'].find((id) => isInstalled(dirs.models, model(id)))
     return {
       helperPath: bin('bin', 'lecturiend-helper.exe'),
       llamaServerPath: bin('llama', 'llama-server.exe'),
       models: {
         vad: modelPath(dirs.models, models.vad),
         stream: modelPath(dirs.models, models.stream),
-        refine: models.refine && p.refine ? modelPath(dirs.models, models.refine) : null,
+        refine: refiner && p.refine ? modelPath(dirs.models, refiner) : null,
         mt: modelPath(dirs.models, models.mt),
         diar: s.speakers && isInstalled(dirs.models, model(models.diar)) ? modelPath(dirs.models, models.diar) : null,
         voice: isInstalled(dirs.models, model(models.voice)) ? modelPath(dirs.models, models.voice) : null
       },
       gpuUuid: gpu ? (hw.gpus.find((g) => !g.integrated)?.uuid ?? null) : null,
+      translateOnCpu: false,
       srcLang: s.srcLang,
       tgtLang: s.tgtLang,
       terms: this.store().activeTerms(),
@@ -277,7 +280,7 @@ export class SessionRunner {
     } else if (e.type === 'same-voice') this.unite(id, e.from, e.into)
     else if (e.type === 'progress') {
       this.store().setProgress(id, e.posMs, Math.max(this.recordedMs, e.endMs))
-      if (this.completing) this.push.completion({ id, posMs: e.posMs, endMs: e.endMs })
+      if (this.completing) this.push.completion({ id, posMs: e.doneMs, endMs: e.endMs })
       this.emit(e)
     } else if (e.type === 'speech') this.speech = e.speech
     else if (e.type === 'state') {
