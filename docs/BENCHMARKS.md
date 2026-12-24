@@ -10,33 +10,38 @@ what was tried: [RESEARCH.md](RESEARCH.md) from section 6.
 
 | Tier | Error rate, live | after refinement | BLEU | Word to screen, median | Cut to final translation, median / 95th | Extra power: processor + card |
 | --- | --- | --- | --- | --- | --- | --- |
-| Balanced, English to Chinese | 5.0 % | 1.4 % | 47.8 | 108 ms | 230 / 423 ms | 5.4 + 12.8 W |
-| Light, English to Chinese | 5.0 % | 1.4 % | 50.3 | 129 ms | 198 / 342 ms | 5.8 + 9.9 W |
-| Processor only, English to Chinese (phase V, several runs) | 4.3 % | 1.4 % | 48 to 50 | 382 to 431 ms \*\* | **657 to 758 / 1475 to 1719 ms** | 33.4 + 0 W |
-| Balanced, Chinese to English (read sentences) | 13.1 % | 4.6 % | 20.1 | * | 180 / 450 ms | 5.9 + 10.9 W |
+| Balanced, English to Chinese | 5.0 % | 1.4 % | 46.1 | 113 ms | 218 / 361 ms | **3.7 + 7.0 W** |
+| Light, English to Chinese | 5.0 % | 1.4 % | 50.2 | 181 ms | 154 / 266 ms | **2.8 + 4.5 W** |
+| Processor only, English to Chinese, two runs | 4.3 % | 1.4 % | 48.6 | 408 to 411 ms \*\* | 601 to 614 / 1409 to 1422 ms | **24.4 and 25.6 + 0 W** |
+| Balanced, Chinese to English (read sentences, phase III) | 13.1 % | 4.6 % | 20.1 | * | 180 / 450 ms | 5.9 + 10.9 W |
 | Processor, limited to 4 performance cores (75 s, phase IV) | 3.1 % | 1.6 % | 53.4 | 1045 ms | 1790 / 3934 ms | not measured |
 
 Chinese is counted by character. \* The reference has no word times. BLEU of so few sentences moves by several points between runs.
 \*\* Two runs with other work beside them showed 1351 ms. The processor row was 928 / 2306 ms in phase IV, on a computer at its power limit; most of the
-difference is the quieter computer, not the program. The row for 4 cores is from phase IV; in phase III the two had 3614 / 4958 ms at 1.4 %, and 1339 / 6972 ms at 2.6 %. The rows for graphics cards are from
-phase III; repeated in phase IV the balanced tier had the same error rates and 261 / 450 ms.
+difference is the quieter computer, not the program. The row for 4 cores is from phase IV; in phase III the two had 3614 / 4958 ms at 1.4 %, and 1339 / 6972 ms at 2.6 %. The first three rows are from phase VI.
 
-Live energy could be measured again in phase V: balanced 4.3 to 4.8 + 10.7 to 12.3 W, light 4.6 + 7.2 W, processor only 33.4 W, of which almost half is
-the translation of unfinished sentences (RESEARCH.md, 22). This is a baseline. No saving in live sessions is claimed.
+Phase V, same recording: balanced 4.3 to 4.8 + 10.7 to 12.3 W, light 4.6 + 7.2 W, processor only 33.4 W. The saving comes from drafts that are checked instead of written again
+(RESEARCH.md, 27). On other recordings the processor tier drew 23.8 W (English lectures), 24.7 W (read Chinese) and 28 to 34 W (Chinese meetings).
+On a processor, drafts now cost about 8 to 9 W (25.5 W on average with them, 17.5 W without, one run without); in phase V it was 15 W.
+
+**Live Chinese meetings on the processor**, far microphone, 2 to 4 min each, one run: 14.4, 16.3, 16.9 and 7.3 % wrong characters, cut to final 1184 to 2084 ms at the median and
+2.1 to 3.8 s at the 95th percentile. Without the third model: 21.1, 20.0, 20.7 and 10.5 %, 1079 to 1850 ms and 2.0 to 3.1 s (RESEARCH.md, 30).
 
 **Files**, balanced tier, whole recordings:
 
 | Recording | Length | Time | Error rate | BLEU | Extra energy per hour of audio | Phase III |
 | --- | --- | --- | --- | --- | --- | --- |
-| Lectures, development set | 53 min | **65 s** | 4.0 % | 58.9 | 1.0 to 1.2 Wh | 112 s, 4.1 %, 59.2, 2.1 Wh |
-| Lectures, blind set | 53 min | **65 s** | 8.2 % | 58.9 | 1.1 Wh | 107 s, 8.2 %, 58.7, 1.8 Wh |
-| Chinese, read sentences | 28 min | **33 s** | 3.5 % | 25.2 | 1.1 Wh | 58 s, 3.7 %, 25.3, 2.1 Wh |
-| Four TED talks and an excerpt, never used before | 78 min | 96 s | 2.1 % | - | 1.1 Wh | not measured |
+| Lectures, development set | 53 min | 55 s | 4.0 % | 58.9 | 2.1 Wh | 112 s, 4.1 %, 59.2, 2.1 Wh |
+| Lectures, blind set | 53 min | 54 to 66 s | 8.2 % | 58.6 | 2.0 to 2.4 Wh | 107 s, 8.2 %, 58.7, 1.8 Wh |
+| Chinese, read sentences | 28 min | 33 s | 3.5 % | 25.2 | 1.1 Wh (old method) | 58 s, 3.7 %, 25.3, 2.1 Wh |
+| Four TED talks and an excerpt, never used before | 78 min | 96 s | 2.1 % | - | 1.1 Wh (old method) | not measured |
 | Lectures, processor tier, quick model | 4 min | 42 s | 2.6 % | | | |
 | Lectures, processor tier, 2B model | 4 min | 74 s | 2.6 % | | | |
 
-The energy is that of the processor package and the card above idle. Nearly all of it is the card, whose idle draw moved between 42 and 61 W
-that day, so these values are uncertain by about a quarter. The TED recordings are TED-LIUM's long-form test (CC BY-NC-ND), used locally only.
+**Correction.** Earlier versions of this page gave 1.0 to 1.2 Wh per hour of audio. That was too low: the card had not come to rest and drew 42 to 61 W while "idle", and this was subtracted.
+Measured again with the idle power taken before the program starts (32 to 34 W for the card, model loading included), the engine of phase V needs 2.35 and 2.37 Wh and the present one 2.36 and 2.43 Wh, in turns:
+no difference. The values for the other rows and for phase III were taken with the old method and are probably too low as well.
+The TED recordings are TED-LIUM's long-form test (CC BY-NC-ND), used locally only.
 
 **A long file in the app**: an MP3 of 3 h 33 min (the development set four times). Reading it took 18 s. During the run it was paused, the engine was
 killed, a live session was started in between, the whole app was killed, and it was restarted twice. The result: 2037 captions, none overlapping,
