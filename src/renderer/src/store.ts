@@ -19,6 +19,8 @@ export interface UiState {
   /** Running on battery, so motion is left out. */
   calm: boolean
   engine: EngineState
+  /** Sound is arriving from the device. */
+  capturing: boolean
   segments: Segment[]
   speakers: Speaker[]
   /** Files and interrupted sessions that are being transcribed in the background. */
@@ -61,9 +63,17 @@ function applyLook(l: Look): void {
 export const useT = (): T => translator(useStore((s) => s.settings.uiLang))
 export const getState = (): UiState => state!
 
+/** What a passing message must not push aside. */
+const GRAVE: ErrorCode[] = ['recording-only', 'recording-stopped', 'not-saved']
+const STICKY = /^(import|redo|job|model-damaged|no-translation|backup)/
+
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
 export function notify(code: ErrorCode | null, detail?: string, sticky = false): void {
+  const { notice } = getState()
+  if (code && notice && GRAVE.includes(notice.code) && !GRAVE.includes(code)) return
   clearTimeout(noticeTimer)
+  // Several files in a row may fail in the same way: name them all.
+  if (code && detail && notice?.code === code && notice.detail && /^(import|redo|job)/.test(code) && !notice.detail.split('、').includes(detail)) detail = `${notice.detail}、${detail}`
   patch({ notice: code ? { code, detail, sticky } : null })
   if (code && !sticky) noticeTimer = setTimeout(() => patch({ notice: null }), 9000)
 }
@@ -77,27 +87,38 @@ function upsert(list: Segment[], s: Segment): Segment[] {
 }
 
 export async function initStore(): Promise<void> {
+  // Listen first and ask then: captions that arrive between the two would be missing.
+  const early: (() => void)[] = []
+  const on = <K extends keyof PushEvents>(c: K, fn: (d: PushEvents[K]) => void): void => void api.on(c, (d) => (state ? fn(d) : void early.push(() => fn(d))))
+  listen(on)
   const snap = await api.snapshot()
+  const segments = snap.sessionId ? await api.segments(snap.sessionId) : []
+  const speakers = snap.sessionId ? await api.speakers(snap.sessionId) : []
   state = {
     settings: snap.settings, version: snap.version, tier: snap.tier, sessionId: snap.sessionId, overlay: snap.overlayVisible, calm: snap.look.calm,
-    engine: snap.sessionId ? 'running' : 'idle', segments: snap.sessionId ? await api.segments(snap.sessionId) : [],
-    speakers: snap.sessionId ? await api.speakers(snap.sessionId) : [], completion: null,
-    live: null, elapsedMs: 0, speech: false, backlog: 0, stats: null, notice: null, download: null
+    engine: snap.engine, capturing: snap.capturing, segments, speakers, completion: snap.completion,
+    live: null, elapsedMs: snap.elapsedMs, speech: false, backlog: 0, stats: null, notice: null, download: null
   }
   applyLook(snap.look)
-  api.on('look', applyLook)
-  api.on('settings', (settings) => {
+  early.forEach((f) => f())
+  // A click that leads to nothing is worse than one that says so.
+  window.addEventListener('unhandledrejection', () => notify('action-failed'))
+}
+
+function listen(on: <K extends keyof PushEvents>(c: K, fn: (d: PushEvents[K]) => void) => void): void {
+  on('look', applyLook)
+  on('settings', (settings) => {
     patch({ settings })
     void api.snapshot().then((s) => patch({ tier: s.tier }))
   })
-  api.on('overlay', (overlay) => patch({ overlay }))
-  api.on('download', (download) => patch({ download }))
-  api.on('session', (sessionId) => {
-    if (sessionId) patch({ sessionId, segments: [], speakers: [], live: null, elapsedMs: 0, backlog: 0, stats: null })
+  on('overlay', (overlay) => patch({ overlay }))
+  on('download', (download) => patch({ download }))
+  on('session', (sessionId) => {
+    if (sessionId) patch({ sessionId, segments: [], speakers: [], live: null, elapsedMs: 0, backlog: 0, stats: null, capturing: true })
     else patch({ sessionId: null, live: null })
   })
-  api.on('completion', (completion) => patch({ completion }))
-  api.on('speakers', ({ id, speakers }) => {
+  on('completion', (completion) => patch({ completion }))
+  on('speakers', ({ id, speakers }) => {
     if (id !== getState().sessionId) return
     const known = new Set(speakers.map((s) => s.id))
     const stale = getState().segments.some((s) => s.spk && !known.has(s.spk))
@@ -105,7 +126,7 @@ export async function initStore(): Promise<void> {
     // Captions of a merged speaker now belong to someone else.
     if (stale) void api.segments(id).then((segments) => patch({ segments }))
   })
-  api.on('engine', (e) => {
+  on('engine', (e) => {
     switch (e.type) {
       case 'state':
         patch({ engine: e.state, ...(e.state === 'idle' || e.state === 'error' ? { live: null } : {}) })
@@ -126,11 +147,15 @@ export async function initStore(): Promise<void> {
           patch({ elapsedMs: e.elapsedMs, speech: e.speech })
         }
         break
+      case 'capture':
+        level.rms = 0
+        patch({ capturing: e.ok })
+        break
       case 'stats':
         patch({ stats: e.stats, backlog: e.stats.asrLagMs })
         break
       case 'notice':
-        notify(e.code, e.detail, e.code === 'recording-only' || e.code.startsWith('import') || e.code.startsWith('redo') || e.code === 'job-failed')
+        notify(e.code, e.detail, GRAVE.includes(e.code) || STICKY.test(e.code))
         break
     }
   })

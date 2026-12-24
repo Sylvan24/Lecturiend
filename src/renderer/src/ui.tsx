@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { errorText } from './i18n'
 import { notify, useStore, useT } from './store'
 
@@ -51,6 +51,23 @@ export function Notice({ openSettings }: { openSettings(): void }) {
       <button className="btn small" onClick={() => notify(null)}>{t('close')}</button>
     </div>
   )
+}
+
+/** An error in one page must not leave an empty window while a lecture runs. */
+export class Guard extends Component<{ children: ReactNode; text: string; action: string }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true }
+  }
+  render(): ReactNode {
+    if (!this.state.failed) return this.props.children
+    return (
+      <div className="empty" role="alert">
+        <p>{this.props.text}</p>
+        <button className="btn primary" onClick={() => location.reload()}>{this.props.action}</button>
+      </div>
+    )
+  }
 }
 
 export function Row({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {

@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process'
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { open, readFile, type FileHandle } from 'node:fs/promises'
 import type { AudioConfig, ErrorCode } from '../shared/types'
 
@@ -7,10 +7,16 @@ export const SAMPLE_RATE = 16000
 export interface AudioCallbacks {
   onPcm(pcm: Int16Array): void
   onNotice(code: ErrorCode, detail?: string): void
-  onDropped(frames: number): void
+  /** Sound was lost without the device ending, in ms. */
+  onLost(ms: number): void
   /** Only file sources end by themselves. */
   onEnd?(): void
 }
+
+/** A device that is open but sends nothing for this long is opened again. */
+const STALL_MS = 6000
+/** After falling back to the default device, look for the chosen one again this often. */
+const RETURN_MS = 30_000
 
 /** Captures 16 kHz mono PCM through the native helper and reconnects by itself. */
 export class AudioSource {
@@ -18,6 +24,10 @@ export class AudioSource {
   private closed = false
   private retry: NodeJS.Timeout | null = null
   private failures = 0
+  private stall: NodeJS.Timeout | undefined
+  private back: NodeJS.Timeout | undefined
+  /** The helper counts from its start. */
+  private dropped = 0
   private odd: Buffer | null = null
 
   constructor(
@@ -48,6 +58,8 @@ export class AudioSource {
   private kill(): void {
     if (this.retry) clearTimeout(this.retry)
     this.retry = null
+    clearTimeout(this.stall)
+    clearTimeout(this.back)
     const c = this.child
     this.child = null
     if (c) {
@@ -61,13 +73,18 @@ export class AudioSource {
     const { kind, deviceId } = this.config
     // After repeated failures of a chosen device fall back to the Windows default.
     const id = deviceId && this.failures < 3 ? deviceId : ''
+    // The chosen device may only have been away for a while.
+    if (deviceId && !id) this.back = setTimeout(() => this.lookForChosen(deviceId), RETURN_MS)
+    this.dropped = 0
     const child = spawn(this.helper, ['capture', kind, ...(id ? [id] : [])], { windowsHide: true })
     this.child = child
     this.odd = null
     child.stdin.on('error', () => {})
     child.stdout.on('data', (chunk: Buffer) => {
       if (this.child !== child) return
-      this.failures = 0
+      // On the default device in place of the chosen one: keep that in mind, or the next failure would try the missing one again.
+      if (id || !deviceId) this.failures = 0
+      watch()
       let b = this.odd ? Buffer.concat([this.odd, chunk]) : chunk
       this.odd = b.length % 2 ? b.subarray(b.length - 1) : null
       if (this.odd) b = b.subarray(0, b.length - 1)
@@ -75,6 +92,11 @@ export class AudioSource {
       for (let i = 0; i < pcm.length; i++) pcm[i] = b.readInt16LE(i * 2)
       this.cb.onPcm(pcm)
     })
+    const watch = (): void => {
+      clearTimeout(this.stall)
+      this.stall = setTimeout(() => this.child === child && child.kill(), STALL_MS)
+    }
+    watch()
     let err = ''
     child.stderr.on('data', (d: Buffer) => {
       err += d.toString()
@@ -82,8 +104,11 @@ export class AudioSource {
       err = lines.pop() ?? ''
       for (const l of lines) {
         try {
-          const e = JSON.parse(l) as { event: string; frames?: number }
-          if (e.event === 'dropped') this.cb.onDropped(e.frames ?? 0)
+          const e = JSON.parse(l) as { event: string; frames?: number; ms?: number }
+          if (e.event === 'dropped' && e.frames) {
+            this.cb.onLost((e.frames - this.dropped) / 16)
+            this.dropped = e.frames
+          } else if (e.event === 'gap' && e.ms) this.cb.onLost(e.ms)
         } catch {
           /* not a status line */
         }
@@ -92,12 +117,23 @@ export class AudioSource {
     const ended = (code: number | null): void => {
       if (this.child !== child || this.closed) return
       this.child = null
+      clearTimeout(this.stall)
+      clearTimeout(this.back)
       this.failures++
       this.cb.onNotice(code === 4 ? 'device-lost' : 'device-open', String(code))
       this.retry = setTimeout(() => this.spawnHelper(), Math.min(5000, 500 * this.failures))
     }
     child.on('exit', ended)
     child.on('error', () => ended(null))
+  }
+
+  /** Goes back to the device the user chose as soon as Windows lists it again. */
+  private lookForChosen(deviceId: string): void {
+    execFile(this.helper, ['list'], { windowsHide: true, encoding: 'utf8', timeout: 5000 }, (e, out) => {
+      if (this.closed || this.config.kind === 'file' || this.config.deviceId !== deviceId || !this.failures) return
+      if (!e && out.includes(JSON.stringify(deviceId))) this.switchTo(this.config)
+      else this.back = setTimeout(() => this.lookForChosen(deviceId), RETURN_MS)
+    })
   }
 
   /** Feeds a 16 kHz mono 16-bit WAV at a multiple of real time. Used by tests and benchmarks. */
@@ -168,11 +204,34 @@ export class AudioHistory {
   }
 }
 
-/** Crash-safe WAV writer: the header is refreshed while recording. */
+/** Sound that waits in memory while the disk does not take it: 17 minutes. */
+const WAITING_MAX = 32e6
+const RETRY_MS = 500
+/** How long closing a file tries to get the last sound onto the disk. */
+const CLOSE_TRIES = 6
+
+/** A write may take only a part, for example when the disk is nearly full. */
+export async function writeAll(fh: FileHandle, b: Uint8Array, at: number): Promise<void> {
+  for (let done = 0; done < b.length; ) {
+    const { bytesWritten } = await fh.write(b, done, b.length - done, at + done)
+    if (!bytesWritten) throw new Error('nothing written')
+    done += bytesWritten
+  }
+}
+
+/**
+ * Crash-safe WAV writer: the header is refreshed while recording. If the disk refuses, sound waits in memory and is written
+ * once it can be, so a full disk that the user clears in time costs nothing.
+ */
 export class WavWriter {
+  /** Bytes accepted, and those on disk. */
   private bytes = 0
+  private written = 0
   private sinceHeader = 0
-  private tail: Promise<void> = Promise.resolve()
+  private readonly waiting: Buffer[] = []
+  private pump: Promise<void> | null = null
+  private failing = false
+  private closing = false
 
   private constructor(
     private readonly fh: FileHandle,
@@ -185,11 +244,13 @@ export class WavWriter {
     try {
       fh = await open(path, 'r+')
       size = (await fh.stat()).size
-    } catch {
-      fh = await open(path, 'w+')
+    } catch (e) {
+      // Only a file that is not there may be made. Any other error could mean that a recording exists, which "w" would empty.
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+      fh = await open(path, 'wx+')
     }
     const w = new WavWriter(fh, onError)
-    w.bytes = Math.max(0, size - 44) & ~1
+    w.bytes = w.written = Math.max(0, size - 44 - (size % 2))
     await w.header()
     return w
   }
@@ -200,32 +261,51 @@ export class WavWriter {
 
   write(pcm: Int16Array): void {
     const b = Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength)
-    const pos = 44 + this.bytes
+    if (this.bytes - this.written + b.length > WAITING_MAX) throw new Error('the disk has not taken any sound for too long')
     this.bytes += b.length
-    this.sinceHeader += b.length
-    const header = this.sinceHeader > 32000 * 5
-    if (header) this.sinceHeader = 0
-    this.tail = this.tail
-      .then(async () => {
-        await this.fh.write(b, 0, b.length, pos)
-        if (header) await this.header()
-      })
-      .catch(this.onError)
+    this.waiting.push(b)
+    this.pump ??= this.empty().finally(() => (this.pump = null))
   }
 
-  async close(): Promise<void> {
-    await this.tail
+  private async empty(): Promise<void> {
+    for (let tries = 0; this.waiting.length; ) {
+      const b = this.waiting[0]
+      try {
+        await writeAll(this.fh, b, 44 + this.written)
+        this.written += b.length
+        this.waiting.shift()
+        this.failing = false
+        tries = 0
+        this.sinceHeader += b.length
+        if (this.sinceHeader > 32000 * 5) {
+          this.sinceHeader = 0
+          await this.header()
+        }
+      } catch (e) {
+        if (!this.failing) this.onError(e as Error)
+        this.failing = true
+        if (this.closing && ++tries > CLOSE_TRIES) return
+        await new Promise((r) => setTimeout(r, RETRY_MS))
+      }
+    }
+  }
+
+  /** Returns the length of what is on disk. */
+  async close(): Promise<number> {
+    this.closing = true
+    await this.pump
     try {
       await this.header()
     } finally {
       await this.fh.close()
     }
+    return this.written / 32
   }
 
   private async header(): Promise<void> {
     const h = Buffer.alloc(44)
     h.write('RIFF', 0)
-    h.writeUInt32LE(Math.min(0xffffffff, 36 + this.bytes), 4)
+    h.writeUInt32LE(Math.min(0xffffffff, 36 + this.written), 4)
     h.write('WAVEfmt ', 8)
     h.writeUInt32LE(16, 16)
     h.writeUInt16LE(1, 20)
@@ -235,7 +315,7 @@ export class WavWriter {
     h.writeUInt16LE(2, 32)
     h.writeUInt16LE(16, 34)
     h.write('data', 36)
-    h.writeUInt32LE(Math.min(0xffffffff, this.bytes), 40)
-    await this.fh.write(h, 0, 44, 0)
+    h.writeUInt32LE(Math.min(0xffffffff, this.written), 40)
+    await writeAll(this.fh, h, 0)
   }
 }

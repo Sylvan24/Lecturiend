@@ -217,6 +217,13 @@ static int capture(const wchar_t *kind, const wchar_t *device_id) {
         if (loopback && !g_stop) {
             QueryPerformanceCounter(&now);
             LONG64 expected = (LONG64)((double)(now.QuadPart - start.QuadPart) / (double)freq.QuadPart * SAMPLE_RATE);
+            /* Silence stands for a moment without sound, not for hours of sleep or a stopped process: those are reported. */
+            if (expected - written > (LONG64)SAMPLE_RATE * 10) {
+                status_line("{\"event\":\"gap\",\"ms\":%lld}", (long long)((expected - written) / (SAMPLE_RATE / 1000)));
+                start = now;
+                written = 0;
+                expected = 0;
+            }
             /* 200 ms of slack keeps normal scheduling jitter from inserting gaps. */
             while (expected - written > SAMPLE_RATE / 5 && !g_stop) {
                 LONG64 gap = expected - written - SAMPLE_RATE / 10;
@@ -279,7 +286,11 @@ static int supervise(int argc, wchar_t **argv) {
         status_line("{\"event\":\"error\",\"stage\":\"spawn\",\"code\":%lu}", GetLastError());
         return 3;
     }
-    AssignProcessToJobObject(job, pi.hProcess);
+    /* Outside the job it could outlive the app. */
+    if (!job || !AssignProcessToJobObject(job, pi.hProcess)) {
+        TerminateProcess(pi.hProcess, 3);
+        return 3;
+    }
     ResumeThread(pi.hThread);
     HANDLE stop = CreateEventW(NULL, TRUE, FALSE, NULL);
     CreateThread(NULL, 0, stdin_watch, stop, 0, NULL);
@@ -488,6 +499,8 @@ static int decode(const wchar_t *in, const wchar_t *out) {
         if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
         if (!sample) continue;
         LONG64 gap = ts / 10000 * 16 - written;
+        /* A time behind the end of the file is wrong, and would be written out as hours of silence. */
+        if (total && ts / 10000 > total + 10000) gap = 0;
         if (gap > SAMPLE_RATE / 10) {
             memset(pcm, 0, sizeof pcm);
             while (gap > 0 && !g_stop) {

@@ -1,9 +1,10 @@
 import { createHash, type Hash } from 'node:crypto'
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import { mkdir, open, rename, rm, statfs } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { isOptional, model, MODELS, modelUrls, TIERS, tierModels, type ModelSpec } from '../shared/catalog'
 import type { DownloadProgress, ModelStatus, TierId } from '../shared/types'
+import { writeAll } from '../engine/audio'
 
 export const modelPath = (dir: string, id: string): string => join(dir, model(id).file)
 
@@ -36,6 +37,27 @@ export async function removeModel(dir: string, id: string): Promise<void> {
 async function hashFile(path: string, h: Hash): Promise<void> {
   for await (const c of createReadStream(path, { highWaterMark: 1 << 20 })) h.update(c as Buffer)
 }
+
+/**
+ * Compares models with their checksums and removes those that are damaged, for example by a failing disk, so that they are
+ * downloaded again. Returns how many there were.
+ */
+export async function damagedModels(paths: string[]): Promise<number> {
+  let n = 0
+  for (const p of paths) {
+    const spec = MODELS.find((m) => m.file === basename(p))
+    if (!spec || !existsSync(p)) continue
+    const h = createHash('sha256')
+    await hashFile(p, h)
+    if (h.digest('hex') === spec.sha256) continue
+    // An engine that is just ending may still hold it.
+    await rm(p, { force: true, maxRetries: 8, retryDelay: 500 })
+    n++
+  }
+  return n
+}
+
+const full = (e: unknown): boolean => (e as NodeJS.ErrnoException).code === 'ENOSPC'
 
 export class Downloader {
   private abort: AbortController | null = null
@@ -87,7 +109,7 @@ export class Downloader {
           try {
             await this.fetchModel(dir, m, preferMirror, ac.signal, report)
           } catch (e) {
-            report(0, 0, ac.signal.aborted ? 'cancelled' : 'error', (e as Error).message)
+            report(0, 0, ac.signal.aborted ? 'cancelled' : 'error', full(e) ? 'disk-full' : (e as Error).message)
             return false
           }
         }
@@ -128,6 +150,7 @@ export class Downloader {
         if (statSync(part).size > before) failures = 0
       } catch (e) {
         signal.throwIfAborted()
+        if (full(e)) throw e
         const grew = existsSync(part) && statSync(part).size > have
         failures = grew ? 1 : failures + 1
         if (failures > 5) throw e
@@ -154,15 +177,21 @@ export class Downloader {
         headers: from ? { range: `bytes=${from}-` } : {},
         signal: AbortSignal.any([signal, stall.signal])
       })
+      // "Range not satisfiable": what is here does not fit the file there. Start again.
+      if (r.status === 416) await fh.truncate(0)
       if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`)
-      let pos = r.status === 206 ? from : 0
+      const resumed = r.status === 206 && (r.headers.get('content-range') ?? `bytes ${from}-`).startsWith(`bytes ${from}-`)
+      // A server that does not know ranges sends all of it.
+      if (from && !resumed) await fh.truncate(0)
+      let pos = resumed ? from : 0
       let mark = performance.now()
       let since = 0
       let speed = 0
       for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) {
         clearTimeout(timer)
         timer = setTimeout(() => stall.abort(new Error('stalled')), 30_000)
-        await fh.write(chunk, 0, chunk.length, pos)
+        if (pos + chunk.length > total) throw new Error('longer than expected')
+        await writeAll(fh, chunk, pos)
         pos += chunk.length
         since += chunk.length
         const dt = performance.now() - mark

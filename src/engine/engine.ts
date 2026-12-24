@@ -91,6 +91,8 @@ const POLL_MS = { speech: 40, quiet: 80, paused: 250 }
 const PAUSED_AFTER_MS = 1000
 /** Speakers of captions this recent are corrected when more is known. */
 const RELABEL_MS = 60_000
+/** Blocks of sound in a row that recognition may fail on. */
+const FAILURES_MAX = 3
 /** Behind for this long means the computer is too slow. */
 const SLOW_AFTER_MS = 40_000
 
@@ -245,6 +247,8 @@ export class Engine {
       void this.refineLoop()
       if (cfg.models.diar) void this.followSpeakers(cfg.models.diar, gpu, threads)
       this.following = this.follow()
+      // The end of this loop is the end of all captions. Without anyone waiting for it, it would go unnoticed.
+      this.following.catch((e: Error) => !this.finishing && this.emit({ type: 'state', state: 'error', code: 'engine-crash', detail: e.message }))
     } catch (e) {
       const err = e as EngineError
       this.emit({ type: 'state', state: 'error', code: err.code ?? 'model-load', detail: err.message })
@@ -337,6 +341,7 @@ export class Engine {
   }
 
   protected async follow(): Promise<void> {
+    let failures = 0
     while (!this.stopped) {
       const last = this.finishing
       const pcm = await this.reader.next(this.lagMs > 1000 ? 640 : 160)
@@ -357,8 +362,12 @@ export class Engine {
       this.history.push(f)
       try {
         await this.process(f)
+        failures = 0
       } catch (e) {
-        this.emit({ type: 'notice', code: 'engine-crash', detail: (e as Error).message })
+        // A single failure costs a moment. More of them mean that the model or the graphics card is gone, and to go on
+        // would skip the lecture without a word. A new engine hears it again from the last caption.
+        if (++failures >= FAILURES_MAX) throw e
+        if (failures === 1) this.emit({ type: 'notice', code: 'engine-crash', detail: (e as Error).message })
         if (this.asr.active) await this.asr.end().catch(() => {})
       }
       this.report()
@@ -403,7 +412,12 @@ export class Engine {
     this.judge?.dispose()
     this.refiner = this.judge = null
     this.cfg.translateLater = false
-    await this.mt?.start()
+    // Says why nothing else is heard from here for a while.
+    this.emit({ type: 'state', state: 'loading' })
+    await this.mt?.start().catch((e: Error) => {
+      this.emit({ type: 'state', state: 'error', code: 'translator-start', detail: e.message })
+      throw e
+    })
     void this.translateLoop()
   }
 
@@ -751,41 +765,13 @@ export class Engine {
     this.refining = true
     for (;;) {
       const job = this.toRefine.shift()
+      // Whatever happens, the sentence goes on as the stream heard it, and the loop is not left with `refining` set.
+      if (job) await this.refine(job).catch((e: Error) => this.emit({ type: 'notice', code: 'refine-failed', detail: e.message }))
       if (!job) {
         if (this.probeDue) await this.probe().catch(() => {})
         else if (this.earlyDue) await this.hearEarly()
         else break
         continue
-      }
-      // Skip refinement when the machine cannot keep up; the draft text is usable.
-      const { early } = this
-      if (early?.text && early.id === job.segment.id && early.src === job.segment.src) {
-        job.refined = early.text
-        job.settled = early.settled
-      }
-      else if (this.refiner && job.refineFrom !== null && this.worthRefining(job)) {
-        const audio = await this.reader.slice(job.refineFrom, job.segment.t1)
-        const began = performance.now()
-        if (audio.length > 4000) {
-          job.refined = await this.refiner.run(audio).catch(() => null)
-          const load = (performance.now() - began) / (audio.length / 16)
-          this.refineLoad = this.refineLoad ? this.refineLoad + (load - this.refineLoad) * 0.3 : load
-        }
-      }
-      if (job.refined !== null) {
-        const chosen = chooseTranscript(job.segment.src, job.refined)
-        const terms = this.refiner?.takesTerms ? [] : this.vocabulary
-        const stream = job.segment.src
-        const put = (text: string): void => {
-          job.segment.src = terms.length ? restoreTerms(stream, text, terms) : text
-          this.emit({ type: 'segment', segment: { ...job.segment } })
-        }
-        put(chosen)
-        if (!job.settled && !this.toRefine.length && this.doubtful(stream, job.refined)) {
-          const audio = await this.reader.slice(job.from, job.segment.t1)
-          const third = audio.length > 4000 ? await this.ask(audio, job.refined).catch(() => null) : null
-          if (third !== null) put(chooseTranscript(stream, third))
-        }
       }
       this.toTranslate.push(job)
       if (!this.guessed(job.segment)) this.liveAbort?.abort()
@@ -793,6 +779,40 @@ export class Engine {
     }
     this.refining = false
     this.checkIdle()
+  }
+
+  /** Hears one sentence again, unless there is no time for it. */
+  protected async refine(job: Pending): Promise<void> {
+    // Skip refinement when the machine cannot keep up; the draft text is usable.
+    const { early } = this
+    if (early?.text && early.id === job.segment.id && early.src === job.segment.src) {
+      job.refined = early.text
+      job.settled = early.settled
+    }
+    else if (this.refiner && job.refineFrom !== null && this.worthRefining(job)) {
+      const audio = await this.reader.slice(job.refineFrom, job.segment.t1)
+      const began = performance.now()
+      if (audio.length > 4000) {
+        job.refined = await this.refiner.run(audio).catch(() => null)
+        const load = (performance.now() - began) / (audio.length / 16)
+        this.refineLoad = this.refineLoad ? this.refineLoad + (load - this.refineLoad) * 0.3 : load
+      }
+    }
+    if (job.refined !== null) {
+      const chosen = chooseTranscript(job.segment.src, job.refined)
+      const terms = this.refiner?.takesTerms ? [] : this.vocabulary
+      const stream = job.segment.src
+      const put = (text: string): void => {
+        job.segment.src = terms.length ? restoreTerms(stream, text, terms) : text
+        this.emit({ type: 'segment', segment: { ...job.segment } })
+      }
+      put(chosen)
+      if (!job.settled && !this.toRefine.length && this.doubtful(stream, job.refined)) {
+        const audio = await this.reader.slice(job.from, job.segment.t1)
+        const third = audio.length > 4000 ? await this.ask(audio, job.refined).catch(() => null) : null
+        if (third !== null) put(chooseTranscript(stream, third))
+      }
+    }
   }
 
   protected async translateLoop(): Promise<void> {
@@ -856,7 +876,8 @@ export class Engine {
         if (text.length >= 20 && segment.tgt) this.growth += (segment.tgt.length / text.length - this.growth) * 0.15
         this.remember(segment.id, text, segment.tgt, conversation)
       } catch (e) {
-        this.emit({ type: 'notice', code: 'translator-restart', detail: (e as Error).message })
+        // Said once when it stopped for good.
+        if (!this.mt.failed) this.emit({ type: 'notice', code: 'translator-restart', detail: (e as Error).message })
       }
     }
     segment.done = true

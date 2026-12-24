@@ -79,7 +79,7 @@ void read_requests() {
         size_t p = 0, d = 0;
         long long id = 0;
         if (sscanf(line, "Q %lld %d %d %d %d %zu %zu", &r.id, &r.max, &r.chars, &r.flags, &r.slack, &p, &d) == 7) {
-            if (!read_bytes(r.prompt, p) || !read_bytes(r.draft, d)) break;
+            if (p > 1 << 20 || d > 1 << 20 || !read_bytes(r.prompt, p) || !read_bytes(r.draft, d)) break;
             std::lock_guard<std::mutex> l(g_lock);
             g_queue.push_back(std::move(r));
             g_wake.notify_one();
@@ -327,7 +327,8 @@ class Translator {
                 if (full(r)) break;
             }
             accepted_ += std::min(agreed, check);
-            if (agreed < check) forget_from((int) kv_.size() - (check - agreed));
+            // Without its past the model would go on with something else. It never happened with these models.
+            if (agreed < check && !forget_from((int) kv_.size() - (check - agreed))) return 3;
             if (llama_vocab_is_eog(vocab_, t)) return 0;
             if (full(r)) return 1;
             at += std::min(agreed, check);

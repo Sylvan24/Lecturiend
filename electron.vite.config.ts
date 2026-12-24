@@ -4,6 +4,17 @@ import { resolve } from 'node:path'
 
 const at = (p: string): string => resolve(import.meta.dirname, p)
 
+/** While developing, Vite puts scripts into the page and talks to it over a socket. The finished app needs neither. */
+const strictPolicy = {
+  name: 'strict-policy',
+  apply: 'build' as const,
+  transformIndexHtml: (html: string): string => {
+    const strict = html.replace("connect-src 'self' ws://localhost:*; script-src 'self' 'unsafe-inline'", "connect-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'")
+    if (strict === html) throw new Error('content security policy not found')
+    return strict
+  }
+}
+
 export default defineConfig({
   main: {
     build: {
@@ -20,7 +31,7 @@ export default defineConfig({
   },
   renderer: {
     root: at('src/renderer'),
-    plugins: [react()],
+    plugins: [react(), strictPolicy],
     build: { rollupOptions: { input: { index: at('src/renderer/index.html'), overlay: at('src/renderer/overlay.html') } } }
   }
 })

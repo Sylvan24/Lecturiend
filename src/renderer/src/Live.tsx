@@ -128,6 +128,7 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
   const speech = useStore((x) => x.speech)
   const stats = useStore((x) => x.stats)
   const overlay = useStore((x) => x.overlay)
+  const capturing = useStore((x) => x.capturing)
   const box = useRef<HTMLDivElement>(null)
   const [follow, setFollow] = useState(true)
   const [older, setOlder] = useState(0)
@@ -223,6 +224,7 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
         </button>
       )}
 
+      {sessionId && !capturing && engine !== 'paused' && engine !== 'stopping' && <div className="notice" role="alert"><span>{t('noSound')}</span></div>}
       <Notice openSettings={openSettings} />
 
       {editing && sessionId && <SpeakerEditor key={editing.id} sessionId={sessionId} {...editing} speakers={speakers} segments={segments} onClose={() => setEditing(null)} />}
@@ -232,7 +234,7 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
         <div className="transport">
           {sessionId && (active || busy) ? (
             <>
-              <span className={`clock${speech && engine === 'running' ? ' speaking' : ''}`}>{clock(elapsed)}</span>
+              <span className={`clock${speech && capturing && engine === 'running' ? ' speaking' : ''}`}>{clock(elapsed)}</span>
               <Meter />
               <button className="btn" disabled={engine === 'stopping'} onClick={() => void (engine === 'paused' ? api.resumeSession() : api.pauseSession())}>
                 {engine === 'paused' ? <Play size={16} /> : <Pause size={16} />}

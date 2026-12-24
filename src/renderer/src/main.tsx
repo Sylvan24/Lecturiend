@@ -7,6 +7,7 @@ import { morph } from './motion'
 import { LanguagePair, LiveView } from './Live'
 import { DataFolder, DownloadPanel, SettingsView, useModels } from './Settings'
 import { initStore, setSettings, useStore, useT } from './store'
+import { Guard } from './ui'
 import './style.css'
 
 type Tab = 'live' | 'history' | 'glossary' | 'settings'
@@ -51,10 +52,12 @@ function App() {
             ))}
           </nav>
           <main>
-            {tab === 'live' && <LiveView openSettings={() => setTab('settings')} />}
-            {tab === 'history' && <HistoryView openSettings={() => setTab('settings')} />}
-            {tab === 'glossary' && <GlossaryView />}
-            {tab === 'settings' && <SettingsView />}
+            <Guard key={tab} text={t('pageFailed')} action={t('reload')}>
+              {tab === 'live' && <LiveView openSettings={() => setTab('settings')} />}
+              {tab === 'history' && <HistoryView openSettings={() => setTab('settings')} />}
+              {tab === 'glossary' && <GlossaryView />}
+              {tab === 'settings' && <SettingsView />}
+            </Guard>
           </main>
         </div>
       )}

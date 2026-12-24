@@ -1,5 +1,5 @@
 import type {
-  AudioDevice, CaptionMode, DownloadProgress, EngineEvent, ExportFormat, Glossary, GlossaryTerm,
+  AudioDevice, CaptionMode, DownloadProgress, EngineEvent, EngineState, ExportFormat, Gap, Glossary, GlossaryTerm,
   HardwareInfo, ModelStatus, Person, Segment, SessionInfo, Settings, Speaker, TierId
 } from './types'
 
@@ -7,6 +7,8 @@ export interface ImportResult {
   kind: 'terms' | 'material'
   name: string
   terms: GlossaryTerm[]
+  /** Why the file could not be read. */
+  problem?: 'encrypted' | 'too-large' | 'old-format'
 }
 
 export interface RuntimeSnapshot {
@@ -17,6 +19,11 @@ export interface RuntimeSnapshot {
   look: Look
   /** Tier in use after resolving "auto". */
   tier: TierId
+  /** A page can be opened in the middle of a lecture: after a failure, or the floating captions. */
+  engine: EngineState
+  elapsedMs: number
+  capturing: boolean
+  completion: Completion | null
 }
 
 export interface Look {
@@ -58,8 +65,12 @@ export interface Api {
   segments(id: string): Promise<Segment[]>
   renameSession(id: string, title: string): Promise<void>
   deleteSession(id: string): Promise<void>
-  /** A correction by the user; returns the caption as it is saved now. */
-  editSegment(id: string, segment: number, change: Partial<Pick<Segment, 'src' | 'tgt' | 'spk'>>): Promise<Segment | null>
+  /** A correction by the user of the caption that was on screen (`seen`); returns it as it is saved now, or null if it is no longer there. */
+  editSegment(id: string, segment: number, change: Partial<Pick<Segment, 'src' | 'tgt' | 'spk'>>, seen: Pick<Segment, 't0'>): Promise<Segment | null>
+  /** Where sound is missing from the recording. */
+  gaps(id: string): Promise<Gap[]>
+  /** Bring back the transcript from before the app noted corrections. */
+  restoreOriginal(id: string): Promise<void>
   /** Transcribe a finished recording again with the most accurate method, keeping what the user corrected. */
   redoSession(id: string): Promise<void>
   /** Give up a second transcript that is not running. */
@@ -83,6 +94,8 @@ export interface Api {
   toggleOverlay(show?: boolean): Promise<boolean>
   openLink(url: string): Promise<void>
   revealFile(path: string): Promise<void>
+  openLogs(): Promise<void>
+  openLicenses(): Promise<void>
   checkUpdate(): Promise<UpdateResult>
 }
 
@@ -91,7 +104,7 @@ export const API_METHODS = [
   'removeModel', 'startSession', 'pauseSession', 'resumeSession', 'stopSession', 'deferSession', 'completeSession', 'importMedia', 'sessions', 'segments', 'renameSession',
   'deleteSession', 'editSegment', 'redoSession', 'cancelRedo', 'swapPrevious', 'speakers', 'saveSpeaker', 'mergeSpeakers', 'enrolSpeaker', 'people', 'savePerson',
   'deletePerson', 'exportSession', 'glossaries', 'saveGlossary', 'deleteGlossary', 'importTerms',
-  'translateTerms', 'toggleOverlay', 'openLink', 'revealFile', 'checkUpdate'
+  'translateTerms', 'toggleOverlay', 'openLink', 'revealFile', 'openLogs', 'openLicenses', 'gaps', 'restoreOriginal', 'checkUpdate'
 ] as const satisfies readonly (keyof Api)[]
 
 /** Recordings that are being transcribed. */

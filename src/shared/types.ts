@@ -49,6 +49,8 @@ export interface Settings {
 
 export interface GpuInfo {
   name: string
+  /** What the inference libraries call it, such as "Vulkan0". */
+  device: string
   uuid: string | null
   memoryTotal: number
   memoryFree: number
@@ -157,6 +159,8 @@ export type EngineEvent =
   | { type: 'stats'; stats: EngineStats }
   /** A file is complete. The models stay loaded for another one in the same languages. */
   | { type: 'kept' }
+  /** Whether sound is arriving from the device. */
+  | { type: 'capture'; ok: boolean }
   | { type: 'notice'; code: ErrorCode; detail?: string }
 
 export type ErrorCode =
@@ -183,6 +187,14 @@ export type ErrorCode =
   | 'job-failed'
   | 'redo-done'
   | 'redo-empty'
+  | 'import-damaged'
+  | 'refine-failed'
+  | 'recording-stopped'
+  | 'not-saved'
+  | 'no-translation'
+  | 'model-damaged'
+  | 'backup-failed'
+  | 'action-failed'
 
 /** Where each model runs: the id of a graphics unit, or null for the processor. */
 export interface Devices {
@@ -242,8 +254,17 @@ export interface SessionInfo {
   redoMs: number | null
   /** There is an earlier transcript to go back to. */
   hasPrevious: boolean
+  /** The transcript from before the app noted corrections has been replaced, and is kept. */
+  hasOriginal: boolean
   /** Made before the app noted what the user corrects, so a second transcript cannot spare it. */
   oldEdits: boolean
+}
+
+/** Sound that is missing from a recording: the device or the computer failed. */
+export interface Gap {
+  /** Place in the recording. */
+  atMs: number
+  lostMs: number
 }
 
 export interface ModelStatus {

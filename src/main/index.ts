@@ -1,31 +1,44 @@
 import { app, dialog, ipcMain, Menu, net, protocol, session, shell } from 'electron'
 import { execFile } from 'node:child_process'
-import { createReadStream, existsSync, statSync } from 'node:fs'
-import { cp, rename, rm, writeFile } from 'node:fs/promises'
+import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs'
+import { rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import { basename, extname, join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { promisify } from 'node:util'
 import type { Api } from '../shared/api'
-import { TIERS } from '../shared/catalog'
+import { model, TIERS } from '../shared/catalog'
 import type { AudioDevice, GlossaryTerm, Speaker } from '../shared/types'
+import { compareVersions } from '../shared/version'
 import { Translator } from '../engine/translator'
 import { MEDIA_EXTENSIONS } from './decode'
+import { ask } from './dialogs'
 import { render } from './exporters'
 import { detectHardware } from './hardware'
-import { extractTerms, parseGlossary, readMaterial } from './materials'
+import { log, logDir } from './log'
+import { extractChineseTerms, extractTerms, MaterialError, parseGlossary, readMaterial } from './materials'
 import { Downloader, isInstalled, missingFor, modelPath, modelStatus, removeModel } from './models'
+import { moveData } from './move'
+import { copyFor, renew, troubleOf } from './open'
 import { bin } from './paths'
 import { resolveTier, SessionRunner } from './session'
-import { ensureDataDirs, getSettings, saveSettings } from './settings'
+import { ensureDataDirs, getSettings, saveDataDir, saveSettings } from './settings'
 import { Store } from './store'
-import { applyOverlay, applyTheme, createMain, look, mainWindow, overlayVisible, push, toggleOverlay } from './windows'
-import { model } from '../shared/catalog'
+import { applyOverlay, applyTheme, closeForGood, createMain, look, mainWindow, overlayVisible, push, toggleOverlay, trusted } from './windows'
 
 const run = promisify(execFile)
 
 if (process.env.LECTURIEND_USER_DATA) app.setPath('userData', resolve(process.env.LECTURIEND_USER_DATA))
-if (!app.requestSingleInstanceLock()) app.quit()
+// The app that runs already owns the data. This one must not touch it, not even to look.
+const first = app.requestSingleInstanceLock()
+if (!first) app.exit(0)
+
+// A lecture may be running: note the error and go on, instead of the dialog that Electron would show.
+process.on('uncaughtException', (e) => {
+  log('main', e)
+  push('engine', { type: 'notice', code: 'action-failed' })
+})
+process.on('unhandledRejection', (e) => log('main', e))
 protocol.registerSchemesAsPrivileged([{ scheme: 'recording', privileges: { stream: true, supportFetchAPI: true } }])
 
 let store: Store
@@ -33,6 +46,83 @@ const openStore = (): void => {
   const d = ensureDataDirs()
   store = new Store(d.db, d.audio)
 }
+
+/**
+ * Opens the data, and asks the user what to do when that fails. Nothing is ever deleted or begun anew without a word.
+ * Returns false if the app should close.
+ */
+async function openData(): Promise<boolean> {
+  for (;;) {
+    const s = getSettings()
+    try {
+      // Making the folder anew would look as if all transcripts were gone.
+      if (s.onboarded && !existsSync(s.dataDir)) throw new Error('data folder missing')
+      ensureDataDirs()
+    } catch (e) {
+      log('data', e)
+      const answer = await ask('folder', ['retry', 'other', 'quit'], s.dataDir)
+      if (answer === 'quit') return false
+      if (answer === 'other') {
+        const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] })
+        if (r.filePaths[0]) saveDataDir(ownFolder(r.filePaths[0]))
+      }
+      continue
+    }
+    try {
+      const d = ensureDataDirs()
+      if (!existsSync(d.db) && (copyFor(d.db) || readdirSync(d.audio).some((f) => f.endsWith('.wav')))) throw Object.assign(new Error('database missing'), { errcode: 26 })
+      openStore()
+      // From now on the folder is fixed. Before the first save it would be chosen anew at every start.
+      saveSettings({})
+      return true
+    } catch (e) {
+      log('data', e)
+      const { db, audio } = ensureDataDirs()
+      const trouble = troubleOf(e)
+      if (trouble === 'newer') {
+        await ask('newer', ['quit'])
+        return false
+      }
+      if (trouble === 'unavailable') {
+        if ((await ask('unavailable', ['retry', 'quit'], String((e as Error).message))) === 'quit') return false
+        continue
+      }
+      const copy = copyFor(db)
+      const answer = copy
+        ? await ask(['damaged', 'withCopy'], ['restore', 'fresh', 'quit'], new Date(copy.at).toLocaleString(s.uiLang === 'zh' ? 'zh-CN' : 'en'))
+        : await ask(['damaged', 'noCopy'], ['fresh', 'quit'])
+      if (answer === 'quit') return false
+      try {
+        const title = (d: Date): string => `${s.uiLang === 'zh' ? '找回的录音' : 'Recovered recording'} ${d.toLocaleString(s.uiLang === 'zh' ? 'zh-CN' : 'en')}`
+        const done = renew(db, audio, answer === 'restore', title, s.srcLang, s.tgtLang)
+        store = done.store
+        log('data', `renewed, ${done.found} recordings found`)
+        if (existsSync(done.aside)) await ask('renewed', ['ok'], done.aside)
+        return true
+      } catch (again) {
+        log('data', again)
+        await ask('failed', ['ok'], String((again as Error).message))
+      }
+    }
+  }
+}
+
+/** Use a folder of our own unless the user picked an existing Lecturiend folder. */
+const ownFolder = (picked: string): string =>
+  existsSync(join(picked, 'models')) || existsSync(join(picked, 'lecturiend.db')) || /lecturiend/i.test(basename(picked)) ? picked : join(picked, 'LecturiendData')
+
+const DAY_MS = 86_400_000
+/** One copy a day, while nothing else is going on. */
+async function keepCopy(): Promise<void> {
+  if (runner.sessionId || !store.backupOlderThan(DAY_MS)) return
+  try {
+    await store.backup()
+  } catch (e) {
+    log('backup', e)
+    push('engine', { type: 'notice', code: 'backup-failed' })
+  }
+}
+
 const downloader = new Downloader()
 const runner = new SessionRunner(() => store, {
   engine: (e) => push('engine', e),
@@ -46,37 +136,20 @@ const changed = (id: string): Speaker[] => {
   return speakers
 }
 
-/** Move everything to a new folder. The old copy is only removed after the new one is complete. */
-async function moveData(from: string, to: string): Promise<void> {
-  const names = ['models', 'recordings', 'lecturiend.db', 'lecturiend.db-wal', 'lecturiend.db-shm']
-  // Check everything first, so a conflict never leaves half of the data moved.
-  if (names.some((n) => n !== 'models' && existsSync(join(from, n)) && existsSync(join(to, n)))) throw new Error('target-not-empty')
-  for (const name of names) {
-    const a = join(from, name)
-    const b = join(to, name)
-    if (!existsSync(a)) continue
-    if (existsSync(b)) continue // the new folder already has models; keep both
-    try {
-      await rename(a, b)
-    } catch {
-      await cp(a, b, { recursive: true, errorOnExist: true, force: false })
-      await rm(a, { recursive: true, force: true })
-    }
-  }
-}
-
 async function translateTerms(terms: GlossaryTerm[]): Promise<GlossaryTerm[]> {
   const s = getSettings()
   const tier = await resolveTier(s)
   const { models } = ensureDataDirs()
   const id = [TIERS[tier].models.mt, 'mt-l', 'mt-m', 'mt-s'].find((m) => isInstalled(models, model(m)))
   if (!id) throw new Error('model-missing')
-  const gpu = TIERS[tier].gpu ? (await detectHardware()).gpus.findIndex((g) => !g.integrated) : -1
+  // A lecture needs the memory and the time of the same card.
+  if (runner.sessionId) throw new Error('busy')
+  const gpu = TIERS[tier].gpu ? (await detectHardware()).gpus.find((g) => !g.integrated) : undefined
   const mt = new Translator({
     helperPath: bin('bin', 'lecturiend-helper.exe'),
     serverPath: bin('llama', 'llama-server.exe'),
     modelPath: modelPath(models, id),
-    device: gpu >= 0 ? 'Vulkan0' : null,
+    device: gpu?.device ?? null,
     threads: Math.max(2, Math.floor(os.availableParallelism() / 3)),
     srcLang: s.srcLang,
     tgtLang: s.tgtLang,
@@ -88,15 +161,27 @@ async function translateTerms(terms: GlossaryTerm[]): Promise<GlossaryTerm[]> {
     // The other terms tell the model which discipline it is in.
     const background = terms.slice(0, 40).map((t) => t.src).join(', ')
     const out: GlossaryTerm[] = []
+    let failed = 0
     for (const t of terms) {
-      const tgt = t.tgt || (await mt.translate({ text: t.src, background, terms: [] })).replace(/[。.]$/, '')
-      out.push({ src: t.src, tgt: tgt.length <= 60 ? tgt : '' })
+      if (t.tgt) out.push(t)
+      else {
+        // One term the model cannot translate stays open; the others do not have to suffer for it.
+        const tgt = await mt.translate({ text: t.src, background, terms: [] }).catch((e) => {
+          if (++failed > 3) throw e
+          return ''
+        })
+        const short = tgt.replace(/[。.]$/, '')
+        out.push({ src: t.src, tgt: short.length <= 60 ? short : '' })
+      }
     }
     return out
   } finally {
     mt.stop()
   }
 }
+
+/** Files this app has written. Only those are shown in their folder on request of a page. */
+const exported = new Set<string>()
 
 const api: Api = {
   async snapshot() {
@@ -105,6 +190,7 @@ const api: Api = {
       settings,
       version: app.getVersion(),
       sessionId: runner.completing ? null : runner.sessionId,
+      ...runner.now,
       overlayVisible: overlayVisible(),
       look: look(),
       tier: await resolveTier(settings)
@@ -121,30 +207,37 @@ const api: Api = {
     return s
   },
   async devices() {
-    const { stdout } = await run(bin('bin', 'lecturiend-helper.exe'), ['list'], { windowsHide: true, encoding: 'utf8' })
+    const { stdout } = await run(bin('bin', 'lecturiend-helper.exe'), ['list'], { windowsHide: true, encoding: 'utf8', timeout: 10_000 })
     return JSON.parse(stdout) as AudioDevice[]
   },
-  hardware: detectHardware,
+  hardware: () => detectHardware(),
   async chooseDataDir() {
     if (runner.sessionId || downloader.active) return null
     const s = getSettings()
     const r = await dialog.showOpenDialog(mainWindow()!, { properties: ['openDirectory', 'createDirectory'], defaultPath: s.dataDir })
     if (r.canceled || !r.filePaths[0] || resolve(r.filePaths[0]) === resolve(s.dataDir)) return null
-    const picked = r.filePaths[0]
-    // Use a folder of our own unless the user picked an existing Lecturiend folder.
-    const to = existsSync(join(picked, 'models')) || /lecturiend/i.test(basename(picked)) ? picked : join(picked, 'LecturiendData')
+    const to = ownFolder(r.filePaths[0])
     const known = existsSync(join(to, 'lecturiend.db'))
-    store.close()
-    try {
-      if (!known) {
-        const { mkdir } = await import('node:fs/promises')
-        await mkdir(to, { recursive: true })
-        await moveData(s.dataDir, to)
+    // While the dialog was open, a lecture may have begun.
+    const done = await runner.alone(async () => {
+      store.close()
+      let move: Awaited<ReturnType<typeof moveData>> | null = null
+      try {
+        if (!known) move = await moveData(s.dataDir, to)
+        saveDataDir(to)
+        openStore()
+      } catch (e) {
+        log('move', e)
+        // Where the files are is what counts. If they cannot go back, the app stays with them.
+        const back = await (move?.undo() ?? Promise.resolve()).then(() => true, (x) => (log('move', x), false))
+        saveDataDir(back ? s.dataDir : to)
+        openStore()
+        throw e
       }
-      saveSettings({ dataDir: to })
-    } finally {
-      openStore()
-    }
+      await move?.commit()
+      return true
+    })
+    if (!done) return null
     push('settings', getSettings())
     return getSettings()
   },
@@ -182,6 +275,7 @@ const api: Api = {
       })
       files = r.canceled ? [] : r.filePaths
     }
+    if (!Array.isArray(files) || files.some((f) => typeof f !== 'string')) return
     runner.import(files.filter((f) => existsSync(f) && statSync(f).isFile()))
   },
   async sessions(query) {
@@ -200,15 +294,22 @@ const api: Api = {
     if (redo) runner.forget(redo)
     store.deleteSession(id)
   },
-  async editSegment(id, segment, change) {
-    return store.editSegment(id, segment, change)
+  async editSegment(id, segment, change, seen) {
+    return store.editSegment(id, segment, change, seen)
+  },
+  async gaps(id) {
+    return store.gaps(id)
+  },
+  async restoreOriginal(id) {
+    store.restoreOriginal(id)
+    changed(id)
   },
   async redoSession(id) {
     runner.redo(id)
   },
   async cancelRedo(id) {
     const redo = store.redo(id)
-    if (!redo || redo === runner.sessionId) return
+    if (!redo || (redo === runner.sessionId && runner.completing)) return
     runner.forget(redo)
     store.deleteSession(redo)
   },
@@ -247,11 +348,20 @@ const api: Api = {
     if (!info) return null
     const name = info.title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').trim() || 'Lecturiend'
     const r = await dialog.showSaveDialog(mainWindow()!, {
-      defaultPath: join(app.getPath('documents'), `${name}.${format}`),
+      defaultPath: join(app.getPath('documents'), `${name.slice(0, 120)}.${format}`),
       filters: [{ name: format.toUpperCase(), extensions: [format] }]
     })
     if (r.canceled || !r.filePath) return null
-    await writeFile(r.filePath, render(format, info, store.segments(id), mode, store.speakers(id), getSettings().uiLang))
+    // Under another name first: a full disk must not leave half a file, or destroy the one that is replaced.
+    const tmp = `${r.filePath}.${process.pid}.tmp`
+    try {
+      await writeFile(tmp, render(format, info, store.segments(id), mode, store.speakers(id), getSettings().uiLang), { flush: true })
+      await rename(tmp, r.filePath)
+    } catch (e) {
+      await rm(tmp, { force: true })
+      throw e
+    }
+    exported.add(r.filePath)
     return r.filePath
   },
   async glossaries() {
@@ -274,7 +384,11 @@ const api: Api = {
     if (r.canceled || !path) return null
     const ext = extname(path).toLowerCase()
     const name = basename(path, extname(path))
-    const text = await readMaterial(path)
+    const text = await readMaterial(path).catch((e) => {
+      if (e instanceof MaterialError) return e
+      throw e
+    })
+    if (typeof text !== 'string') return { kind: 'material', name, terms: [], problem: text.reason }
     if (['.csv', '.tsv', '.txt'].includes(ext)) {
       const terms = parseGlossary(text)
       const paired = terms.filter((t) => t.tgt).length
@@ -284,7 +398,10 @@ const api: Api = {
         return { kind: 'terms', name, terms: terms.slice(0, 2000) }
       }
     }
-    return { kind: 'material', name, terms: extractTerms(text).map((src) => ({ src, tgt: '' })) }
+    // The terms that will be said: Chinese ones for a lecture in Chinese. Where there are none, those of the other language are better than nothing.
+    const [here, other] = getSettings().srcLang === 'zh' ? [extractChineseTerms, extractTerms] : [extractTerms, extractChineseTerms]
+    const found = here(text)
+    return { kind: 'material', name, terms: (found.length ? found : other(text)).map((src) => ({ src, tgt: '' })) }
   },
   translateTerms,
   async toggleOverlay(show) {
@@ -294,7 +411,14 @@ const api: Api = {
     if (/^https:\/\/(huggingface\.co|github\.com)\//.test(url)) await shell.openExternal(url)
   },
   async revealFile(path) {
-    shell.showItemInFolder(path)
+    if (exported.has(path)) shell.showItemInFolder(path)
+  },
+  async openLogs() {
+    log('app', `version ${app.getVersion()}, Windows ${os.release()}`)
+    await shell.openPath(logDir())
+  },
+  async openLicenses() {
+    await shell.openPath(bin('licenses', 'THIRD_PARTY_NOTICES.txt'))
   },
   async checkUpdate() {
     try {
@@ -303,8 +427,7 @@ const api: Api = {
       })
       if (!r.ok) return { status: 'error' }
       const version = ((await r.json()) as { tag_name: string }).tag_name.replace(/^v/, '')
-      const newer = version.localeCompare(app.getVersion(), undefined, { numeric: true }) > 0
-      return { status: newer ? 'available' : 'latest', version }
+      return { status: compareVersions(version, app.getVersion()) > 0 ? 'available' : 'latest', version }
     } catch {
       return { status: 'error' }
     }
@@ -321,10 +444,13 @@ function serveRecording(req: Request): Response {
     return new Response(null, { status: 400 })
   }
   if (!existsSync(path)) return new Response(null, { status: 404 })
-  const size = statSync(path).size
+  const { size } = statSync(path)
+  if (!size) return new Response(null, { status: 404 })
   const m = /bytes=(\d+)-(\d*)/.exec(req.headers.get('range') ?? '')
-  const from = m ? Math.min(Number(m[1]), size - 1) : 0
+  const from = m ? Number(m[1]) : 0
+  if (from >= size) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${size}` } })
   const to = m && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1
+  if (to < from) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${size}` } })
   return new Response(Readable.toWeb(createReadStream(path, { start: from, end: to })) as ReadableStream, {
     status: m ? 206 : 200,
     headers: {
@@ -336,35 +462,74 @@ function serveRecording(req: Request): Response {
   })
 }
 
+let leaving: 'no' | 'soon' | 'now' = 'no'
+/** Someone started the app while it was still finishing a lecture without a window. */
+let wanted = false
+
 app.on('second-instance', () => {
   const w = mainWindow()
+  if (!w) wanted = true
   if (w?.isMinimized()) w.restore()
   w?.focus()
 })
 
-void app.whenReady().then(() => {
+async function start(): Promise<void> {
   Menu.setApplicationMenu(null)
-  openStore()
+  if (!(await openData())) return app.exit(0)
   protocol.handle('recording', serveRecording)
   session.defaultSession.setPermissionRequestHandler((_w, _p, cb) => cb(false))
+  session.defaultSession.setPermissionCheckHandler(() => false)
   for (const [name, fn] of Object.entries(api)) {
-    ipcMain.handle(name, (_e, ...args) => (fn as (...a: unknown[]) => unknown)(...args))
+    ipcMain.handle(name, async (e, ...args) => {
+      if (!trusted(e)) throw new Error('not allowed')
+      try {
+        return await (fn as (...a: unknown[]) => unknown)(...args)
+      } catch (error) {
+        log(name, error)
+        throw error
+      }
+    })
   }
-  createMain()
-})
+  createMain(async () => !runner.recording || (await ask('leave', ['stop', 'stay'])) === 'stop')
+  setTimeout(() => void keepCopy(), 20_000)
+  setInterval(() => void keepCopy(), 10 * 60_000)
+}
 
-let quitting = false
+if (first) {
+  void app.whenReady().then(start).catch((e) => {
+    log('start', e)
+    dialog.showErrorBox('Lecturiend', String((e as Error).message))
+    app.exit(1)
+  })
+}
+
 app.on('before-quit', (e) => {
+  if (leaving === 'now') return
   downloader.cancel()
   runner.close()
-  if (runner.sessionId && !quitting) {
-    e.preventDefault()
-    quitting = true
-    // Finish the last sentence if that is quick; otherwise the session can be completed next time.
-    const late = new Promise<void>((r) => setTimeout(r, 12_000))
-    void Promise.race([runner.completing ? runner.defer() : runner.stop(), late])
-      .then(() => runner.defer())
-      .finally(() => app.quit())
-  }
+  if (!runner.sessionId) return
+  // Until the last sentence is saved, however often someone asks.
+  e.preventDefault()
+  closeForGood()
+  if (leaving === 'soon') return
+  leaving = 'soon'
+  // Finish the last sentence if that is quick; otherwise the session can be completed next time.
+  const late = new Promise<void>((r) => setTimeout(r, 12_000))
+  void Promise.race([runner.completing ? runner.defer() : runner.stop(), late])
+    .then(() => runner.defer())
+    .catch((x) => log('quit', x))
+    .finally(() => {
+      leaving = 'now'
+      if (wanted) app.relaunch()
+      app.quit()
+    })
 })
 app.on('window-all-closed', () => app.quit())
+app.on('will-quit', () => {
+  // Written completely before the process ends.
+  try {
+    store?.close()
+  } catch {
+    // It was never opened, or is closed already.
+  }
+})

@@ -70,11 +70,11 @@ export function DataFolder() {
   const t = useT()
   const s = useStore((x) => x.settings)
   const [moving, setMoving] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState<Key | null>(null)
   const engine = useStore((x) => x.engine)
   return (
-    <Row label={t('dataDir')} hint={<>{t('dataDirHint')}<br /><code>{s.dataDir}</code>{failed && <span className="warn" role="alert"><br />{t('moveFailed')}</span>}</>}>
-      <button className="btn" disabled={moving || engine !== 'idle' && engine !== 'error'} onClick={() => { setMoving(true); setFailed(false); void api.chooseDataDir().catch(() => setFailed(true)).finally(() => setMoving(false)) }}>{t(moving ? 'moving' : 'change')}</button>
+    <Row label={t('dataDir')} hint={<>{t('dataDirHint')}<br /><code>{s.dataDir}</code>{failed && <span className="warn" role="alert"><br />{t(failed)}</span>}</>}>
+      <button className="btn" disabled={moving || engine !== 'idle' && engine !== 'error'} onClick={() => { setMoving(true); setFailed(null); void api.chooseDataDir().catch((e) => setFailed(String(e).includes('disk-full') ? 'moveFull' : 'moveFailed')).finally(() => setMoving(false)) }}>{t(moving ? 'moving' : 'change')}</button>
     </Row>
   )
 }
@@ -191,7 +191,9 @@ export function SettingsView() {
           ? <button className="btn" onClick={() => void api.openLink('https://github.com/Sylvan24/Lecturiend/releases/latest')}>{t('openRelease')}</button>
           : <button className="btn" onClick={() => void api.checkUpdate().then(setUpdate)}>{t('checkUpdate')}</button>}
         <button className="btn" onClick={() => void api.openLink('https://github.com/Sylvan24/Lecturiend')}>{t('sourceCode')}</button>
+        <button className="btn" onClick={() => void api.openLicenses()}>{t('licenses')}</button>
       </Row>
+      <Row label={t('logs')} hint={t('logsHint')}><button className="btn" onClick={() => void api.openLogs()}>{t('openLogs')}</button></Row>
     </section>
   )
 }

@@ -4,6 +4,7 @@ import { promisify } from 'node:util'
 import { getAvailableBackendsAsync } from 'transcribe-cpp'
 import { recommendTier } from '../shared/catalog'
 import type { HardwareInfo } from '../shared/types'
+import { log } from './log'
 import { bin } from './paths'
 
 /**
@@ -28,11 +29,17 @@ let cached: Promise<HardwareInfo> | null = null
 /** Enumerate GPUs through the same library that runs the models, so what we show is what we use. */
 export function detectHardware(): Promise<HardwareInfo> {
   cached ??= (async () => {
-    const devices = await getAvailableBackendsAsync().catch(() => [])
+    const devices = await getAvailableBackendsAsync().catch((e: Error) => {
+      log('hardware', e)
+      // Perhaps the driver was just being renewed. Ask again next time.
+      cached = null
+      return []
+    })
     const gpus = devices
       .filter((d) => d.deviceType === 'gpu' || d.deviceType === 'igpu')
       .map((d) => ({
         name: d.description,
+        device: d.name,
         uuid: d.deviceUuid,
         memoryTotal: d.memoryTotal,
         memoryFree: d.memoryFree,

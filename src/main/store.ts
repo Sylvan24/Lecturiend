@@ -1,15 +1,24 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, rmSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { backup, DatabaseSync } from 'node:sqlite'
 import { BUILTIN_GLOSSARIES } from '../shared/glossaries'
 import { EDITED_SPK, EDITED_SRC, EDITED_TGT, mergeTranscripts, type Merged } from './merge'
-import type { Glossary, GlossaryTerm, Person, Role, Segment, SessionInfo, Speaker } from '../shared/types'
+import type { Gap, Glossary, GlossaryTerm, Person, Role, Segment, SessionInfo, Speaker } from '../shared/types'
 
 type Row = Record<string, string | number | null>
 
 const toBlob = (pcm: Int16Array): Uint8Array => new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength)
 const toPcm = (b: Uint8Array): Int16Array => new Int16Array(new Uint8Array(b).buffer)
+
+function readTerms(json: string): GlossaryTerm[] {
+  try {
+    const all = JSON.parse(json) as GlossaryTerm[]
+    return all.filter((t) => typeof t.src === 'string' && typeof t.tgt === 'string')
+  } catch {
+    return []
+  }
+}
 
 const CAPTION = 'id, t0, t1, src, tgt, done, spk, mixed, edited'
 const toSegment = (r: Row): Segment => ({
@@ -24,20 +33,52 @@ const toSegment = (r: Row): Segment => ({
   edited: r.edited as number
 })
 
+/** Layout of the database. Raise it with every change in `migrate`. */
+export const SCHEMA = 1
+const TERM_MAX = 200
+const TERMS_MAX = 5000
+
+/** The database was written by a later version of the app, which may keep things in it that this one would lose. */
+export class NewerDatabase extends Error {}
+
+/** A recent copy, and the state before the last change of the layout. Neither may hold anything the user has deleted. */
+export const copyOf = (path: string): string => path.replace(/\.db$/, '.backup.db')
+export const beforeUpdate = (path: string): string => path.replace(/\.db$/, '.before-update.db')
+
 /** Transcripts and glossaries in one SQLite file. Every caption is saved as soon as it exists. */
 export class Store {
   private readonly db: DatabaseSync
+  private copying: Promise<void> | null = null
+  private closed = false
 
   constructor(
-    path: string,
+    private readonly path: string,
     private readonly audioDir: string
   ) {
+    const existed = existsSync(path)
     this.db = new DatabaseSync(path)
+    try {
+      const { user_version: version } = this.db.prepare('PRAGMA user_version').get() as { user_version: number }
+      if (version > SCHEMA) throw new NewerDatabase(`layout ${version}`)
+      this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON')
+      if (version < SCHEMA) {
+        // Without a copy nothing is changed: if this fails, for lack of space, the error goes to the user.
+        if (existed) this.copyNow(beforeUpdate(path))
+        this.atomically(() => {
+          this.migrate()
+          this.db.exec(`PRAGMA user_version = ${SCHEMA}`)
+        })
+      }
+      this.recover()
+    } catch (e) {
+      this.db.close()
+      throw e
+    }
+  }
+
+  /** From any earlier layout to the present one. Runs in one transaction: all of it or nothing. */
+  private migrate(): void {
     this.db.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA synchronous = NORMAL;
-      PRAGMA foreign_keys = ON;
-      PRAGMA secure_delete = ON;
       CREATE TABLE IF NOT EXISTS sessions (
         id TEXT PRIMARY KEY, title TEXT NOT NULL, started_at INTEGER NOT NULL,
         duration_ms INTEGER NOT NULL DEFAULT 0, src_lang TEXT NOT NULL, tgt_lang TEXT NOT NULL
@@ -80,7 +121,50 @@ export class Store {
       )`)
     // The media file whose sound still has to be copied; NULL once the working copy is complete.
     this.addColumn('sessions', 'import_path', 'TEXT')
-    this.recover()
+    this.db.exec(`
+      -- The transcript as it was before anything replaced it, where nobody knows what the user had corrected in it.
+      CREATE TABLE IF NOT EXISTS originals (
+        session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, made_at INTEGER NOT NULL,
+        segments TEXT NOT NULL, speakers TEXT NOT NULL
+      );
+      -- Where sound is missing from a recording because the device or the computer failed.
+      CREATE TABLE IF NOT EXISTS gaps (
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        at_ms INTEGER NOT NULL, lost_ms INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS gaps_session ON gaps (session_id);
+    `)
+  }
+
+  /** A complete copy in one file, written under another name first, so that a copy is never half a copy. */
+  private copyNow(to: string): void {
+    rmSync(to + '.tmp', { force: true })
+    this.db.prepare('VACUUM INTO ?').run(to + '.tmp')
+    renameSync(to + '.tmp', to)
+  }
+
+  /** Renews the backup, a few pages at a time. A database that is damaged must not take the place of a good copy. */
+  backup(): Promise<void> {
+    return (this.copying ??= (async () => {
+      const to = copyOf(this.path)
+      const [state] = Object.values(this.db.prepare('PRAGMA quick_check(1)').get() as Row)
+      if (state !== 'ok') throw new Error(`database damaged: ${state}`)
+      rmSync(to + '.tmp', { force: true })
+      try {
+        await backup(this.db, to + '.tmp', { rate: 500 })
+        if (this.closed) return rmSync(to + '.tmp', { force: true })
+        renameSync(to + '.tmp', to)
+      } catch (e) {
+        rmSync(to + '.tmp', { force: true })
+        if (!this.closed) throw e
+      }
+    })().finally(() => (this.copying = null)))
+  }
+
+  /** Whether the backup is older than this. */
+  backupOlderThan(ms: number): boolean {
+    const p = copyOf(this.path)
+    return !existsSync(p) || Date.now() - statSync(p).mtimeMs > ms
   }
 
   /** Returns true if the column is new. */
@@ -92,14 +176,34 @@ export class Store {
 
   /** After a crash of the whole app the length of a session is known only from its recording. */
   private recover(): void {
+    for (const { id } of this.db.prepare('SELECT id FROM sessions WHERE incomplete = 0 AND keep_audio = 0 AND redo_of IS NULL').all() as { id: string }[]) this.dropAudio(id)
     for (const { id } of this.db.prepare('SELECT id FROM sessions WHERE incomplete = 1 AND import_path IS NULL').all() as { id: string }[]) {
       const path = this.audioPath(id)
-      if (existsSync(path)) this.setDuration(id, (statSync(path).size - 44) / 32)
+      if (existsSync(path)) this.setDuration(id, this.recordedMs(id))
       else this.db.prepare('UPDATE sessions SET incomplete = 0 WHERE id = ?').run(id)
     }
   }
 
+  /** Recordings without an entry, after the database had to be renewed: they become sessions that can be transcribed again. */
+  adoptRecordings(title: (date: Date) => string, srcLang: string, tgtLang: string): number {
+    let found = 0
+    for (const f of readdirSync(this.audioDir)) {
+      const id = /^([0-9a-f]{8}-[0-9a-f-]{27})\.wav$/.exec(f)?.[1]
+      if (!id || this.db.prepare('SELECT 1 FROM sessions WHERE id = ?').get(id)) continue
+      const { size, birthtimeMs, mtimeMs } = statSync(join(this.audioDir, f))
+      const ms = (size - 44) / 32
+      if (ms < 1000) continue
+      const at = Math.round(Math.min(birthtimeMs || mtimeMs, mtimeMs))
+      this.db
+        .prepare('INSERT INTO sessions (id, title, started_at, duration_ms, src_lang, tgt_lang, incomplete) VALUES (?, ?, ?, ?, ?, ?, 1)')
+        .run(id, title(new Date(at)), at, Math.round(ms), srcLang, tgtLang)
+      found++
+    }
+    return found
+  }
+
   close(): void {
+    this.closed = true
     this.db.close()
   }
 
@@ -148,10 +252,28 @@ export class Store {
     const s = this.db.prepare('SELECT keep_audio FROM sessions WHERE id = ?').get(id) as Row | undefined
     if (s?.keep_audio === 0) {
       // The user did not want audio kept: remove the working copy and the voice samples.
-      rmSync(this.audioPath(id), { force: true })
+      this.dropAudio(id)
       this.db.prepare('UPDATE speakers SET sample = NULL WHERE session_id = ?').run(id)
       this.forget()
     }
+  }
+
+  /** If another program holds the file, the next start of the app tries again. */
+  private dropAudio(id: string): void {
+    try {
+      rmSync(this.audioPath(id), { force: true, maxRetries: 5, retryDelay: 50 })
+    } catch {
+      // see recover()
+    }
+  }
+
+  /** Sound that was lost while recording. `atMs` is the place in the recording. */
+  addGap(id: string, atMs: number, lostMs: number): void {
+    this.db.prepare('INSERT INTO gaps (session_id, at_ms, lost_ms) VALUES (?, ?, ?)').run(id, Math.round(atMs), Math.round(lostMs))
+  }
+
+  gaps(id: string): Gap[] {
+    return (this.db.prepare('SELECT at_ms, lost_ms FROM gaps WHERE session_id = ? ORDER BY at_ms').all(id) as Row[]).map((r) => ({ atMs: r.at_ms as number, lostMs: r.lost_ms as number }))
   }
 
   /** A caption from the engine. Words the user has corrected meanwhile stay. */
@@ -168,10 +290,13 @@ export class Store {
       .run(sessionId, s.id, s.t0, s.t1, s.src, s.tgt, s.done ? 1 : 0, s.spk ?? null, s.mixed ? 1 : 0)
   }
 
-  /** A change made by the user. Returns the caption as it is now. */
-  editSegment(sessionId: string, id: number, change: Partial<Pick<Segment, 'src' | 'tgt' | 'spk'>>): Segment | null {
+  /**
+   * A change made by the user. Returns the caption as it is now, or null if nothing was saved: the caption is gone, or it is
+   * no longer the one that was on screen (`seen`), because a second transcript has taken the place of the first meanwhile.
+   */
+  editSegment(sessionId: string, id: number, change: Partial<Pick<Segment, 'src' | 'tgt' | 'spk'>>, seen?: Pick<Segment, 't0'>): Segment | null {
     const s = this.segment(sessionId, id)
-    if (!s) return null
+    if (!s || (seen && seen.t0 !== s.t0)) return null
     const { src = s.src, tgt = s.tgt, spk = s.spk } = change
     if (spk !== undefined && spk !== s.spk && !this.speakers(sessionId).some((x) => x.id === spk)) return s
     const edited = (s.edited ?? 0) | (src !== s.src ? EDITED_SRC : 0) | (tgt !== s.tgt ? EDITED_TGT : 0) | (spk !== s.spk ? EDITED_SPK : 0)
@@ -218,6 +343,7 @@ export class Store {
     const fixed = (this.db.prepare('SELECT id FROM speakers WHERE session_id = ? AND (fixed = 1 OR name <> \'\' OR role IS NOT NULL)').all(id) as Row[]).map((r) => r.id as number)
     const merged = mergeTranscripts(this.segments(id), fresh, new Set(fixed))
     this.atomically(() => {
+      this.keepOriginal(id)
       this.keepPrevious(id)
       const known = new Set((this.db.prepare('SELECT id FROM speakers WHERE session_id = ?').all(id) as Row[]).map((r) => r.id as number))
       for (const [n, now] of merged.speakers) {
@@ -245,11 +371,19 @@ export class Store {
     }
   }
 
-  private keepPrevious(id: string): void {
+  private snapshot(id: string): [string, number, string, string] {
     const seen = this.db.prepare('SELECT id, seen FROM speakers WHERE session_id = ?').all(id)
-    this.db
-      .prepare('INSERT OR REPLACE INTO previous (session_id, made_at, segments, speakers) VALUES (?, ?, ?, ?)')
-      .run(id, Date.now(), JSON.stringify(this.segments(id)), JSON.stringify(seen))
+    return [id, Date.now(), JSON.stringify(this.segments(id)), JSON.stringify(seen)]
+  }
+
+  private keepPrevious(id: string): void {
+    this.db.prepare('INSERT OR REPLACE INTO previous (session_id, made_at, segments, speakers) VALUES (?, ?, ?, ?)').run(...this.snapshot(id))
+  }
+
+  /** `previous` holds one version only. What may contain corrections nobody noted is kept for good, once. */
+  private keepOriginal(id: string): void {
+    const s = this.db.prepare('SELECT old_edits AS o FROM sessions WHERE id = ?').get(id) as Row
+    if (s.o) this.db.prepare('INSERT OR IGNORE INTO originals (session_id, made_at, segments, speakers) VALUES (?, ?, ?, ?)').run(...this.snapshot(id))
   }
 
   /** Also renews which speakers are listed: those with a caption, and those the user named. */
@@ -275,10 +409,21 @@ export class Store {
 
   /** Exchanges the transcript with the one before it. Doing it twice changes nothing. */
   swapPrevious(id: string): void {
-    const r = this.db.prepare('SELECT segments, speakers FROM previous WHERE session_id = ?').get(id) as { segments: string; speakers: string } | undefined
+    this.putBack(id, 'previous')
+  }
+
+  /** Brings back the transcript from before the app noted corrections. The present one becomes the previous one. */
+  restoreOriginal(id: string): void {
+    this.putBack(id, 'originals')
+  }
+
+  private putBack(id: string, from: 'previous' | 'originals'): void {
+    const r = this.db.prepare(`SELECT segments, speakers FROM ${from} WHERE session_id = ?`).get(id) as { segments: string; speakers: string } | undefined
     if (!r) return
     this.atomically(() => {
       this.keepPrevious(id)
+      // Nobody knows what was corrected in it, so the next pass has to ask again.
+      if (from === 'originals') this.db.prepare('UPDATE sessions SET old_edits = 1 WHERE id = ?').run(id)
       for (const s of JSON.parse(r.speakers) as { id: number; seen: number }[]) this.db.prepare('UPDATE speakers SET seen = ? WHERE session_id = ? AND id = ?').run(s.seen, id, s.id)
       this.replaceSegments(id, JSON.parse(r.segments) as Segment[])
     })
@@ -324,10 +469,13 @@ export class Store {
 
   /** `byUser`: a later pass must not take them apart again. */
   mergeSpeakers(sessionId: string, from: number, into: number, byUser = false): void {
-    if (from === into) return
-    if (byUser) this.db.prepare('UPDATE speakers SET fixed = 1 WHERE session_id = ? AND id = ?').run(sessionId, into)
-    this.db.prepare('UPDATE segments SET spk = ? WHERE session_id = ? AND spk = ?').run(into, sessionId, from)
-    this.db.prepare('DELETE FROM speakers WHERE session_id = ? AND id = ?').run(sessionId, from)
+    // Someone who is not in the list any more cannot take over captions; they would belong to nobody.
+    if (from === into || !this.db.prepare('SELECT 1 FROM speakers WHERE session_id = ? AND id = ?').get(sessionId, into)) return
+    this.atomically(() => {
+      if (byUser) this.db.prepare('UPDATE speakers SET fixed = 1 WHERE session_id = ? AND id = ?').run(sessionId, into)
+      this.db.prepare('UPDATE segments SET spk = ? WHERE session_id = ? AND spk = ?').run(into, sessionId, from)
+      this.db.prepare('DELETE FROM speakers WHERE session_id = ? AND id = ?').run(sessionId, from)
+    })
   }
 
   saveSample(sessionId: string, id: number, pcm: Int16Array): void {
@@ -389,14 +537,26 @@ export class Store {
 
   /** Every stored sample of this voice is gone for good; names in old transcripts stay. */
   deletePerson(id: string): void {
-    this.db.prepare('UPDATE speakers SET person_id = NULL, sample = NULL WHERE person_id = ?').run(id)
-    this.db.prepare('DELETE FROM people WHERE id = ?').run(id)
+    this.atomically(() => {
+      this.db.prepare('UPDATE speakers SET person_id = NULL, sample = NULL WHERE person_id = ?').run(id)
+      this.db.prepare('DELETE FROM people WHERE id = ?').run(id)
+    })
     this.forget()
   }
 
-  /** Overwritten pages (secure_delete) reach the file only with a checkpoint; until then the log still holds what was deleted. */
+  /**
+   * Overwritten pages (secure_delete) reach the file only with a checkpoint; until then the log still holds what was deleted.
+   * So do the copies, which go as well. The app makes a new one soon.
+   */
   private forget(): void {
     this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+    for (const f of [copyOf(this.path), beforeUpdate(this.path)]) rmSync(f, { force: true, maxRetries: 5, retryDelay: 50 })
+  }
+
+  /** Length of the recording on disk. */
+  recordedMs(id: string): number {
+    const p = this.audioPath(id)
+    return existsSync(p) ? Math.max(0, (statSync(p).size - 44) / 32) : 0
   }
 
   setDuration(id: string, ms: number): void {
@@ -408,13 +568,11 @@ export class Store {
   }
 
   deleteSession(id: string): void {
-    const redo = this.redoOf(id) !== null
+    // The recording belongs to the first transcript. It goes first: if another program holds it, the session stays and can be
+    // deleted again, instead of leaving a file that nobody can find. A process that was just stopped may hold it for a moment.
+    if (this.redoOf(id) === null) rmSync(this.audioPath(id), { force: true, recursive: true, maxRetries: 10, retryDelay: 50 })
     this.db.prepare('DELETE FROM sessions WHERE id = ?').run(id)
     this.forget()
-    // The recording belongs to the first transcript.
-    if (redo) return
-    // A process that was just stopped may hold the file for another moment.
-    rmSync(this.audioPath(id), { force: true, recursive: true, maxRetries: 10, retryDelay: 50 })
   }
 
   /** Sessions whose title or any caption contains every word of the query. */
@@ -457,6 +615,7 @@ export class Store {
       incomplete: r.incomplete === 1,
       redoMs: this.redoProgress(r.id as string),
       hasPrevious: this.db.prepare('SELECT 1 FROM previous WHERE session_id = ?').get(r.id as string) !== undefined,
+      hasOriginal: r.old_edits !== 1 && this.db.prepare('SELECT 1 FROM originals WHERE session_id = ?').get(r.id as string) !== undefined,
       oldEdits: r.old_edits === 1
     }
   }
@@ -484,7 +643,7 @@ export class Store {
       name: r.name as string,
       enabled: r.enabled === 1,
       builtin: false,
-      terms: JSON.parse(r.terms as string) as GlossaryTerm[]
+      terms: readTerms(r.terms as string)
     }))
     return [...own, ...BUILTIN_GLOSSARIES.map((g) => ({ ...g, enabled: state.get(g.id) ?? false, builtin: true }))]
   }
@@ -496,7 +655,16 @@ export class Store {
         .run(g.id, g.enabled ? 1 : 0)
       return
     }
-    const terms = g.terms.map((t) => ({ src: t.src.trim(), tgt: t.tgt.trim() })).filter((t) => t.src)
+    const seen = new Map<string, GlossaryTerm>()
+    for (const t of g.terms) {
+      const src = t.src.trim().slice(0, TERM_MAX)
+      const tgt = t.tgt.trim().slice(0, TERM_MAX)
+      const same = seen.get(src.toLowerCase())
+      // The same term twice: the first counts, unless only the second says how to translate it.
+      if (same) same.tgt ||= tgt
+      else if (src && seen.size < TERMS_MAX) seen.set(src.toLowerCase(), { src, tgt })
+    }
+    const terms = [...seen.values()]
     this.db
       .prepare(
         `INSERT INTO glossaries VALUES (?, ?, ?, ?)

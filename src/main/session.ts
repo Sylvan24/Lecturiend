@@ -10,20 +10,40 @@ import type { RecorderEvent } from '../engine/recorder'
 import type { RecorderCommand } from '../recorder'
 import { decodeMedia, type Decoding } from './decode'
 import { detectHardware, freeVramMiB } from './hardware'
-import { isInstalled, missingFor, modelPath } from './models'
+import { damagedModels, isInstalled, missingFor, modelPath } from './models'
 import { bin } from './paths'
+import { log } from './log'
 import { ensureDataDirs, getSettings, saveSettings } from './settings'
 import type { Store } from './store'
 
 /** Engine failures in a row without any progress before a change of plan. */
 const TRIES = 2
-/** A finishing engine that says nothing for this long is stuck. */
+/** Starting again this often in a while is too often, even if every engine gets a little further than the one before. */
+const CRASHES_MAX = 6
+const CRASHES_WITHIN_MS = 10 * 60_000
+/** An engine reports every second. One that says nothing for this long is stuck; loading the models may take longer. */
 const SILENCE_MS = 90_000
+const LOADING_MS = 240_000
+/** After the computer slept, clocks jump. So a silent process is given a moment to answer before it counts as stuck. */
+const GRACE_MS = 5000
+/** The recorder reports several times a second. */
+const RECORDER_SILENCE_MS = 15_000
+/** Recorders that ended one after the other without recording anything. */
+const RECORDER_TRIES = 6
+/** Closing a file takes moments, unless the disk does not answer. */
+const RECORDER_CLOSE_MS = 10_000
 /** Enrolled voices given to a session; every one costs a little computing time. */
 const MAX_KNOWN_VOICES = 6
 const PROGRESS_MS = 5000
 /** How long "automatic" avoids a tier that could not keep up. The cause may have been another program. */
 const AVOID_SLOW_MS = 7 * 86_400_000
+
+/** Keeps the last lines a process wrote about its problems, for the log. */
+function tailOf(proc: UtilityProcess): () => string {
+  let text = ''
+  proc.stderr?.on('data', (d: Buffer) => (text = (text + d.toString()).slice(-1500)))
+  return () => text.trim()
+}
 
 export async function resolveTier(s: Settings): Promise<TierId> {
   return s.tier === 'auto' ? (await detectHardware()).recommended : s.tier
@@ -68,6 +88,17 @@ export class SessionRunner {
   completing = false
   private recorder: UtilityProcess | null = null
   private engine: UtilityProcess | null = null
+  private crashes: number[] = []
+  /** The translator could not be started, so the plan is changed for it and not for everything. */
+  private translatorFailed = false
+  /** The files of the models have been compared with their checksums since the app was started. */
+  private checking = false
+  private recorderTries = 0
+  private recorderWatch: NodeJS.Timeout | undefined
+  /** Something could not be saved. The transcript must not count as complete. */
+  private unsaved = false
+  /** Sound is arriving from the device. */
+  private capturing = true
   /** An engine that has finished a file and still holds its models, with the setup it was started with. */
   private spare: { proc: UtilityProcess; key: string | null; setup: EngineSetup } | null = null
   /** What decides the setup of a file, or null once a failure has changed it. */
@@ -76,6 +107,9 @@ export class SessionRunner {
   private plan: Plan | null = null
   private audio: AudioConfig | null = null
   private recordedMs = 0
+  /** When sound was last known to be recorded, once a recorder has failed. */
+  private recorderFailed: { at: number; heardMs: number } | null = null
+  private levelAt = 0
   private failedAt = -1
   private failures = 0
   private gaveUp = false
@@ -110,6 +144,33 @@ export class SessionRunner {
         this.setup.eco = eco
         this.send({ type: 'set-eco', eco })
       })
+    }
+    // Devices do not survive sleep. The recorder lets go of its own before and takes it again afterwards, and notes what is missing.
+    powerMonitor.on('suspend', () => this.tell({ type: 'suspend' }))
+    powerMonitor.on('resume', () => this.tell({ type: 'wake' }))
+  }
+
+  /** Whether a lecture is being recorded right now. */
+  get recording(): boolean {
+    return this.sessionId !== null && !this.completing && !this.finishing
+  }
+
+  /** What a page needs to know when it is opened, or opened again after a failure. */
+  get now(): { engine: EngineState; elapsedMs: number; capturing: boolean; completion: Completion | null } {
+    const live = this.sessionId !== null && !this.completing
+    return { engine: !live ? 'idle' : this.engine || this.gaveUp || this.finishing ? this.state : 'loading', elapsedMs: live ? this.recordedMs : 0, capturing: this.capturing, completion: this.completion }
+  }
+
+  /** Runs something that no session may disturb, such as moving the data. Returns null if one is running. */
+  async alone<T>(f: () => Promise<T>): Promise<T | null> {
+    if (this.hold || this.sessionId) return null
+    this.hold = true
+    try {
+      await this.dropSpare()
+      return await f()
+    } finally {
+      this.hold = false
+      void this.next()
     }
   }
 
@@ -204,12 +265,16 @@ export class SessionRunner {
 
   private progress = { posMs: 0, endMs: 0, reading: false }
 
-  private pushCompletion(): void {
+  private get completion(): Completion | null {
     const id = this.completing ? this.sessionId! : ''
     // A second transcript is shown at the session it is for.
     const shown = (x: string): string => (x && this.store().redoOf(x)) || x
     const redo = id !== '' && shown(id) !== id
-    this.push.completion(id || this.queue.length ? { id: shown(id), redo, ...this.progress, queue: this.queue.map(shown) } : null)
+    return id || this.queue.length ? { id: shown(id), redo, ...this.progress, queue: this.queue.map(shown) } : null
+  }
+
+  private pushCompletion(): void {
+    this.push.completion(this.completion)
   }
 
   /** Start on the next waiting recording if nothing is running. */
@@ -221,6 +286,10 @@ export class SessionRunner {
     let started = false
     try {
       started = await this.work(id)
+    } catch (e) {
+      // One file that cannot be worked on must not stop the others.
+      log('queue', e)
+      this.push.engine({ type: 'notice', code: 'job-failed', detail: this.store().session(id)?.title })
     } finally {
       this.hold = false
       if (!started) {
@@ -249,6 +318,8 @@ export class SessionRunner {
       this.push.engine({ type: 'notice', code: 'model-missing' })
       return false
     }
+    // Preparing takes seconds. The user may have deleted it meanwhile.
+    if (!store.session(id)?.incomplete) return false
     const from = store.importPath(id)
     if (from && !existsSync(from)) {
       this.push.engine({ type: 'notice', code: 'import-missing', detail: info.title })
@@ -257,7 +328,12 @@ export class SessionRunner {
     this.begin(id, { ...setup, batch, wavPath: store.audioPath(id) }, true)
     this.setupKey = batch ? key : null
     this.finishing = true
-    if (from) void this.read(id, from)
+    if (from) {
+      this.read(id, from).catch((e) => {
+        log('import', e)
+        if (this.sessionId === id) this.finish(false)
+      })
+    }
     else this.transcribe(id)
     return true
   }
@@ -275,9 +351,10 @@ export class SessionRunner {
     const result = await d.result
     if (this.decoding !== d) return
     this.decoding = null
-    if (typeof result === 'number') {
-      store.setImported(id, result)
-      this.progress = { posMs: 0, endMs: result, reading: false }
+    if (result !== null && typeof result === 'object') {
+      store.setImported(id, result.ms)
+      if (result.damaged) this.push.engine({ type: 'notice', code: 'import-damaged', detail: store.session(id)?.title })
+      this.progress = { posMs: 0, endMs: result.ms, reading: false }
       this.pushCompletion()
       return this.transcribe(id)
     }
@@ -331,10 +408,15 @@ export class SessionRunner {
     this.setup = setup
     this.completing = completing
     this.recordedMs = 0
+    this.recorderFailed = null
+    this.levelAt = Date.now()
     this.saved = { posMs: -1, endMs: -1, at: 0, open: false }
     this.failures = 0
     this.failedAt = -1
-    this.gaveUp = this.paused = this.finishing = this.speech = false
+    this.gaveUp = this.paused = this.finishing = this.speech = this.unsaved = this.translatorFailed = false
+    this.capturing = true
+    this.crashes = []
+    this.recorderTries = 0
     this.aliases.clear()
     this.known.clear()
     this.blocker = powerSaveBlocker.start('prevent-app-suspension')
@@ -349,35 +431,101 @@ export class SessionRunner {
   // ---- recorder -----------------------------------------------------------
 
   private launchRecorder(): void {
-    const proc = utilityProcess.fork(join(import.meta.dirname, 'recorder.js'), [], { serviceName: 'Lecturiend Recorder' })
+    const proc = utilityProcess.fork(join(import.meta.dirname, 'recorder.js'), [], { serviceName: 'Lecturiend Recorder', stdio: ['ignore', 'ignore', 'pipe'] })
     this.recorder = proc
-    proc.on('message', (e: RecorderEvent) => this.onRecorder(e))
+    const said = tailOf(proc)
+    proc.on('message', (e: RecorderEvent) => {
+      if (this.recorder !== proc) return
+      this.watchRecorder()
+      this.guard(() => this.onRecorder(e))
+    })
     proc.on('exit', (code) => {
       if (this.recorder !== proc) return
       this.recorder = null
+      clearTimeout(this.recorderWatch)
+      if (code !== 0) log('recorder', `exit ${code} ${said()}`)
       if (this.finishing || !this.sessionId) return this.finishEngine()
+      if (++this.recorderTries > RECORDER_TRIES) {
+        // Better to say that nothing is recorded than to look as if.
+        this.emit({ type: 'notice', code: 'recording-stopped' })
+        this.finishing = true
+        this.emit({ type: 'state', state: 'stopping' })
+        return this.finishEngine()
+      }
       // The file is intact up to the last few milliseconds; carry on writing to it.
+      this.recorderFailed = this.paused ? null : { at: this.levelAt, heardMs: this.recordedMs }
+      this.recordedMs = this.store().recordedMs(this.sessionId)
+      this.setCapturing(this.paused)
       this.emit({ type: 'notice', code: 'recorder-restart', detail: `exit ${code}` })
-      setTimeout(() => this.sessionId && !this.recorder && !this.finishing && this.launchRecorder(), 200)
+      const id = this.sessionId
+      setTimeout(() => this.sessionId === id && !this.recorder && !this.finishing && this.launchRecorder(), 200 * 2 ** (this.recorderTries - 1))
     })
-    this.tell({ type: 'start', helperPath: this.setup!.helperPath, path: this.setup!.wavPath, audio: this.audio! })
+    this.tell({ type: 'start', helperPath: this.setup!.helperPath, path: this.setup!.wavPath, audio: this.audio!, failed: this.recorderFailed })
     if (this.paused) this.tell({ type: 'pause' })
+    this.watchRecorder()
+  }
+
+  private watchRecorder(): void {
+    clearTimeout(this.recorderWatch)
+    this.recorderWatch = setTimeout(() => {
+      const proc = this.recorder
+      if (!proc) return
+      this.recorderWatch = setTimeout(() => {
+        if (this.recorder !== proc) return
+        log('recorder', 'does not answer')
+        proc.kill()
+      }, GRACE_MS)
+    }, this.finishing ? RECORDER_CLOSE_MS : RECORDER_SILENCE_MS)
   }
 
   private tell(c: RecorderCommand): void {
     this.recorder?.postMessage(c)
   }
 
+  private setCapturing(on: boolean): void {
+    if (this.capturing === on) return
+    this.capturing = on
+    this.emit({ type: 'capture', ok: on })
+  }
+
   private onRecorder(e: RecorderEvent): void {
     if (e.type === 'ready') {
       if (!this.engine && !this.gaveUp) this.launchEngine()
     } else if (e.type === 'level') {
+      // Only sound proves that a new recorder works.
+      if (e.elapsedMs > this.recordedMs) this.recorderTries = 0
       this.recordedMs = e.elapsedMs
+      this.levelAt = Date.now()
       this.emit({ type: 'level', rms: e.rms, speech: this.speech, elapsedMs: e.elapsedMs })
+    } else if (e.type === 'capture') this.setCapturing(e.ok)
+    else if (e.type === 'gap') {
+      if (this.sessionId) this.store().addGap(this.sessionId, e.atMs, e.lostMs)
+      log('recorder', `${Math.round(e.lostMs)} ms of sound missing`)
     } else if (e.type === 'notice') this.emit(e)
     else if (e.type === 'closed') {
       this.recordedMs = e.durationMs
       this.finishEngine()
+    }
+  }
+
+  /**
+   * Saving can fail at any time, for example because the disk is full. Captions after one that was not saved would hide that it
+   * is missing. So the engine ends, sound is still recorded, and the transcript can be completed later from there.
+   */
+  private guard(f: () => void): void {
+    try {
+      f()
+    } catch (e) {
+      log('session', e)
+      if (this.unsaved || !this.sessionId) return
+      this.unsaved = this.gaveUp = true
+      clearTimeout(this.watchdog)
+      const { engine } = this
+      this.engine = null
+      engine?.kill()
+      this.push.engine({ type: 'notice', code: 'not-saved' })
+      if (this.finishing && !this.recorder) this.finish(false)
+      else this.emit({ type: 'state', state: this.state })
     }
   }
 
@@ -390,12 +538,14 @@ export class SessionRunner {
     const { startMs, nextId, unfinished } = store.resumePoint(id)
     if (this.spare) this.engine = this.spare.proc
     else {
-      const proc = utilityProcess.fork(join(import.meta.dirname, 'engine.js'), [], { serviceName: 'Lecturiend Engine' })
+      const proc = utilityProcess.fork(join(import.meta.dirname, 'engine.js'), [], { serviceName: 'Lecturiend Engine', stdio: ['ignore', 'ignore', 'pipe'] })
       this.engine = proc
-      proc.on('message', (e: EngineEvent) => this.engine === proc && this.onEngine(e))
+      const said = tailOf(proc)
+      proc.on('message', (e: EngineEvent) => this.engine === proc && this.guard(() => this.onEngine(e)))
       proc.on('exit', (code) => {
         if (this.spare?.proc === proc) this.spare = null
-        this.onEngineExit(proc, code)
+        if (code !== 0 && this.engine === proc) log('engine', `exit ${code} ${said()}`)
+        this.guard(() => this.onEngineExit(proc, code))
       })
     }
     this.spare = null
@@ -414,7 +564,7 @@ export class SessionRunner {
     }
     this.send({ type: 'start', config })
     if (this.finishing) this.send({ type: 'finish' })
-    this.watch()
+    this.watch(LOADING_MS)
   }
 
   /** Resolves when its memory is free again. */
@@ -438,15 +588,24 @@ export class SessionRunner {
     this.watch()
   }
 
-  private watch(): void {
+  /** Ends an engine that no longer says anything. Another one continues where its captions end. */
+  private watch(ms = SILENCE_MS): void {
     clearTimeout(this.watchdog)
-    if (this.finishing) this.watchdog = setTimeout(() => this.engine?.kill(), SILENCE_MS)
+    const proc = this.engine
+    if (!proc) return
+    this.watchdog = setTimeout(() => {
+      this.watchdog = setTimeout(() => {
+        if (this.engine !== proc) return
+        log('engine', 'does not answer')
+        proc.kill()
+      }, GRACE_MS)
+    }, ms)
   }
 
   private onEngine(e: EngineEvent): void {
     const id = this.sessionId
     if (!id) return
-    this.watch()
+    this.watch(e.type === 'state' && e.state === 'loading' ? LOADING_MS : SILENCE_MS)
     if (e.type === 'segment') {
       const s = this.rename(e.segment)
       this.store().saveSegment(id, s)
@@ -458,6 +617,7 @@ export class SessionRunner {
     else if (e.type === 'kept') {
       this.spare = { proc: this.engine!, key: this.setupKey, setup: this.setup! }
       this.engine = null
+      clearTimeout(this.watchdog)
       this.finish(true)
     } else if (e.type === 'progress') {
       this.saveProgress(id, e.posMs, Math.max(this.recordedMs, e.endMs))
@@ -469,10 +629,17 @@ export class SessionRunner {
     } else if (e.type === 'speech') this.speech = e.speech
     else if (e.type === 'state') {
       if (e.state === 'error') {
+        log('engine', `${e.code}: ${e.detail}`)
+        this.translatorFailed = e.code === 'translator-start'
         this.emit({ type: 'notice', code: e.code ?? 'engine-crash', detail: e.detail })
+        if (e.code === 'model-load') void this.checkModels()
         this.engine?.kill()
-      } else if (e.state === 'running') this.emit({ type: 'state', state: this.state })
+      } else if (e.state === 'running') {
+        this.translatorFailed = false
+        this.emit({ type: 'state', state: this.state })
+      }
     } else {
+      if (e.type === 'notice') log('engine', `${e.code} ${e.detail ?? ''}`)
       if (e.type === 'notice' && e.code === 'slow-hardware' && this.plan) {
         saveSettings({ slowUntil: { ...getSettings().slowUntil, [this.plan.tier]: Date.now() + AVOID_SLOW_MS } })
       }
@@ -515,13 +682,22 @@ export class SessionRunner {
     const at = this.store().resumePoint(id).startMs
     this.failures = at > this.failedAt + 3000 ? 1 : this.failures + 1
     this.failedAt = at
-    if (this.failures > TRIES) {
-      if (Object.values(this.setup!.devices).some(Boolean)) {
+    this.crashes = [...this.crashes.filter((t) => t > Date.now() - CRASHES_WITHIN_MS), Date.now()]
+    if (this.failures > TRIES || this.crashes.length > CRASHES_MAX) {
+      const { batch, models, devices } = this.setup!
+      const mt = this.translatorFailed
+      this.failures = 0
+      this.crashes = []
+      this.setupKey = null
+      this.translatorFailed = false
+      if (mt && devices.mt) this.setup = { ...this.setup!, devices: { ...devices, mt: null } }
+      else if (mt && models.mt) {
+        // Captions without a translation are worth more than none.
+        this.setup = { ...this.setup!, models: { ...models, mt: null } }
+        this.emit({ type: 'notice', code: 'no-translation' })
+      } else if (Object.values(devices).some(Boolean)) {
         // The graphics card or its driver is the likeliest cause: go on without it.
-        const { batch, models } = this.setup!
         this.setup = { ...this.setup!, devices: { stream: null, refine: null, mt: null }, models: { ...models, refine: batch ? models.refine : null } }
-        this.failures = 0
-        this.setupKey = null
         this.emit({ type: 'notice', code: 'cpu-fallback' })
       } else {
         this.gaveUp = true
@@ -532,7 +708,23 @@ export class SessionRunner {
         return
       }
     } else this.emit({ type: 'notice', code: 'engine-crash', detail: `exit ${code}` })
-    this.launchEngine()
+    // At once the first time, then with more and more time for whatever is wrong to pass.
+    const wait = this.failures > 1 ? 1000 * 2 ** (this.failures - 2) : 0
+    if (!wait) return this.launchEngine()
+    setTimeout(() => this.sessionId === id && !this.engine && !this.gaveUp && this.launchEngine(), wait)
+  }
+
+  /** Models that cannot be loaded may be damaged on disk. Then loading them again is useless, and downloading them is not. */
+  private async checkModels(): Promise<void> {
+    if (this.checking || !this.setup) return
+    this.checking = true
+    try {
+      const damaged = await damagedModels(Object.values(this.setup.models).filter((p): p is string => !!p))
+      if (damaged) this.push.engine({ type: 'notice', code: 'model-damaged' })
+    } catch (e) {
+      this.checking = false
+      log('models', e)
+    }
   }
 
   // ---- end ----------------------------------------------------------------
@@ -540,21 +732,21 @@ export class SessionRunner {
   private finish(complete: boolean): void {
     const id = this.sessionId
     clearTimeout(this.watchdog)
+    clearTimeout(this.recorderWatch)
     const { engine, recorder } = this
     this.engine = this.recorder = null
     this.decoding?.stop()
     this.decoding = null
     engine?.kill()
     recorder?.kill()
+    // Whatever goes wrong here, the next session must be able to begin.
     if (id) {
-      const store = this.store()
-      this.flushProgress(id)
-      store.setDuration(id, this.recordedMs)
-      const s = store.session(id)
-      // Do not keep empty sessions that were cancelled at once.
-      if (s && !this.completing && s.segmentCount === 0 && s.durationMs < 5000) store.deleteSession(id)
-      else if (complete && store.redoOf(id)) this.replace(id)
-      else if (complete) store.setComplete(id)
+      try {
+        this.conclude(id, complete)
+      } catch (e) {
+        log('session', e)
+        this.push.engine({ type: 'notice', code: 'not-saved' })
+      }
     }
     if (powerSaveBlocker.isStarted(this.blocker)) powerSaveBlocker.stop(this.blocker)
     const completing = this.completing
@@ -567,6 +759,19 @@ export class SessionRunner {
     }
     this.ended.splice(0).forEach((f) => f())
     void this.next()
+  }
+
+  private conclude(id: string, complete: boolean): void {
+    const store = this.store()
+    this.flushProgress(id)
+    // What is on disk counts, not what the recorder has said about it.
+    store.setDuration(id, Math.max(this.recordedMs, this.completing ? 0 : store.recordedMs(id)))
+    const s = store.session(id)
+    // Do not keep empty sessions that were cancelled at once.
+    if (s && !this.completing && s.segmentCount === 0 && s.durationMs < 5000) store.deleteSession(id)
+    else if (!complete || this.unsaved) return
+    else if (store.redoOf(id)) this.replace(id)
+    else store.setComplete(id)
   }
 
   private replace(redoId: string): void {
@@ -585,7 +790,7 @@ export class SessionRunner {
   }
 
   resume(): void {
-    if (!this.paused) return
+    if (!this.paused || this.finishing) return
     this.paused = false
     this.tell({ type: 'resume' })
     this.emit({ type: 'state', state: this.engine ? this.state : 'loading' })
@@ -630,9 +835,10 @@ export class SessionRunner {
     if (!this.finishing) {
       this.finishing = true
       this.emit({ type: 'state', state: 'stopping' })
-      if (this.recorder) this.tell({ type: 'stop' })
-      else this.finishEngine()
-      this.watch()
+      if (this.recorder) {
+        this.tell({ type: 'stop' })
+        this.watchRecorder()
+      } else this.finishEngine()
     }
     return done
   }

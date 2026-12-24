@@ -20,6 +20,8 @@ export interface TranslatorOptions {
   tgtLang: string
   /** Give the instruction only once per conversation: fewer tokens to read, slightly less accurate. */
   terse?: boolean
+  /** How long an answer may take; for tests. */
+  answerMs?: number
   onRestart(detail: string): void
   onFatal(detail: string): void
 }
@@ -75,6 +77,8 @@ interface Backend {
   start(onExit: (code: number | null) => void): Promise<Template>
   complete(a: Ask): Promise<string>
   stop(): void
+  /** End it at once; it does not answer. */
+  kill(): void
 }
 
 const freePort = (): Promise<number> =>
@@ -86,6 +90,10 @@ const freePort = (): Promise<number> =>
       s.close(() => (a && typeof a === 'object' ? resolve(a.port) : reject(new Error('no port'))))
     })
   })
+
+/** The slowest computers need half a minute for a long sentence. One that takes this long will never be ready. Less than the main process waits for a sign of life. */
+const ANSWER_MS = 75_000
+const SILENT = 'translator does not answer'
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
@@ -214,12 +222,18 @@ class NativeBackend implements Backend {
     const id = ++this.id
     return new Promise((resolve, reject) => {
       if (a.signal?.aborted) return reject(new Error('aborted'))
+      // Nobody would ever answer.
+      if (!this.child || this.child.exitCode !== null || this.child.signalCode !== null) return reject(new Error('translator exited'))
       this.waiting.set(id, { resolve: (s) => resolve(a.prefix + s), reject })
       const prompt = Buffer.from(a.prompt + a.prefix)
       const draft = Buffer.from(a.draft)
       this.child!.stdin!.write(Buffer.concat([Buffer.from(`Q ${id} ${a.max} ${a.chars} ${a.frugal ? 1 : 0} ${Math.round(a.slack * 1000)} ${prompt.length} ${draft.length}\n`), prompt, draft]))
       a.signal?.addEventListener('abort', () => this.waiting.has(id) && this.child?.stdin?.write(`X ${id}\n`), { once: true })
     })
+  }
+
+  kill(): void {
+    this.child?.kill()
   }
 
   stop(): void {
@@ -311,6 +325,10 @@ class ServerBackend implements Backend {
     return a.prefix + (a.chars ? r.content.slice(0, a.chars) : r.content)
   }
 
+  kill(): void {
+    this.child?.kill()
+  }
+
   stop(): void {
     const c = this.child
     c?.stdin?.end()
@@ -342,6 +360,22 @@ export class Translator {
     return this.ready
   }
 
+  /** An answer, or the end of a program that gives none. Its successor is then asked, as after any other failure. */
+  private async answer(b: Backend, a: Ask): Promise<string> {
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error(SILENT))
+        b.kill()
+      }, this.opt.answerMs ?? ANSWER_MS)
+    })
+    try {
+      return await Promise.race([b.complete(a), late])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   stop(): void {
     this.closed = true
     this.backend?.stop()
@@ -371,7 +405,7 @@ export class Translator {
       })
       running = true
       // The first request compiles GPU pipelines; do it before the user speaks.
-      await b.complete({ prompt: this.conversation({ text: 'Hello.', background: '', terms: [] }, [], ''), prefix: '', max: 8, draft: '', chars: 0, slack: 0, frugal: false, lane: 0 })
+      await this.answer(b, { prompt: this.conversation({ text: 'Hello.', background: '', terms: [] }, [], ''), prefix: '', max: 8, draft: '', chars: 0, slack: 0, frugal: false, lane: 0 })
     } catch (e) {
       if (!this.native || this.closed) throw e
       this.native = null
@@ -403,7 +437,7 @@ export class Translator {
       const began = performance.now()
       this.work.calls++
       const { prefix = '', draft = '', chars = 0, slack = 0, frugal = false, lane = 0, signal } = r
-      const s = await this.backend!.complete({ prompt: this.conversation(r, history, background), prefix, max, draft, chars, slack, frugal, lane, signal }).finally(
+      const s = await this.answer(this.backend!, { prompt: this.conversation(r, history, background), prefix, max, draft, chars, slack, frugal, lane, signal }).finally(
         () => (this.work.ms += performance.now() - began)
       )
       return s.replace(/\s*\n\s*/g, this.opt.tgtLang === 'zh' ? '' : ' ').trim()
@@ -412,6 +446,9 @@ export class Translator {
     const out = await run(history, r.background).catch(async (e: Error) => {
       if (r.signal?.aborted || this.closed) throw e
       // The program ended in the middle of this sentence, or could not take it. Ask its successor, without the past.
+      // One that was just stopped needs a moment until its end is known and the next one is on its way.
+      const { ready } = this
+      for (let i = 0; e.message === SILENT && this.ready === ready && !this.failed && i < 60; i++) await sleep(50)
       await this.ready
       return run([], '')
     })

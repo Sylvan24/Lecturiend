@@ -17,7 +17,7 @@ import type { Segment, SessionInfo, Speaker } from '../src/shared/types'
 const dir = mkdtempSync(join(tmpdir(), 'lecturiend-'))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
-const info: SessionInfo = { id: 'x', title: 'Algebra <1>', startedAt: 0, durationMs: 9000, srcLang: 'en', tgtLang: 'zh', hasAudio: false, segmentCount: 2, processedMs: 9000, incomplete: false, redoMs: null, hasPrevious: false, oldEdits: false }
+const info: SessionInfo = { id: 'x', title: 'Algebra <1>', startedAt: 0, durationMs: 9000, srcLang: 'en', tgtLang: 'zh', hasAudio: false, segmentCount: 2, processedMs: 9000, incomplete: false, redoMs: null, hasPrevious: false, hasOriginal: false, oldEdits: false }
 const segs: Segment[] = [
   { id: 1, t0: 0, t1: 1500, src: 'A & B', tgt: '甲和乙', done: true },
   { id: 2, t0: 3_661_001, t1: 3_661_001, src: '=SUM(A1)', tgt: '', done: true }
@@ -206,7 +206,7 @@ describe('store', () => {
     const old = s.createSession('Old', 'en', 'zh')
     s.close()
     const db = new DatabaseSync(p)
-    db.exec('ALTER TABLE segments DROP COLUMN edited; ALTER TABLE sessions DROP COLUMN old_edits')
+    db.exec('ALTER TABLE segments DROP COLUMN edited; ALTER TABLE sessions DROP COLUMN old_edits; PRAGMA user_version = 0')
     db.close()
     s = new Store(p, dir)
     const now = s.createSession('New', 'en', 'zh')

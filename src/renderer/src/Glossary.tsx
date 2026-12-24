@@ -1,6 +1,7 @@
 import { FileUp, Languages, Plus, Trash2, X } from 'lucide-react'
 import { memo, useCallback, useEffect, useState } from 'react'
 import type { Glossary, GlossaryTerm } from '../../shared/types'
+import type { Key } from './i18n'
 import { api, useT } from './store'
 import { morph } from './motion'
 import { Confirm, Switch } from './ui'
@@ -17,14 +18,17 @@ export function GlossaryView() {
 
   const toggle = async (g: Glossary, enabled: boolean): Promise<void> => {
     setAll((x) => x.map((y) => (y.id === g.id ? { ...y, enabled } : y)))
-    await api.saveGlossary({ ...g, enabled })
+    await api.saveGlossary({ ...g, enabled }).catch((e) => {
+      load() // the switch shows what is saved
+      throw e
+    })
   }
   const importFile = async (): Promise<void> => {
     setMessage('')
     const r = await api.importTerms().catch(() => undefined)
     if (r === undefined) return setMessage(t('readFailed'))
     if (!r) return
-    if (!r.terms.length) return setMessage(t('noTermsFound'))
+    if (!r.terms.length) return setMessage(t(r.problem ? ({ encrypted: 'fileEncrypted', 'too-large': 'fileTooLarge', 'old-format': 'fileOld' } as const)[r.problem] : 'noTermsFound'))
     setEdit({ g: { ...blank(r.name), terms: r.terms }, note: r.kind === 'material' ? t('reviewMaterial', { n: r.terms.length }) : undefined })
   }
 
@@ -79,17 +83,20 @@ function Editor({ initial, note, close }: { initial: Glossary; note?: string; cl
   const [g, setG] = useState(initial)
   const [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState<'delete' | 'discard' | null>(null)
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState<Key | null>(null)
   const set = useCallback((i: number, p: Partial<GlossaryTerm>): void => setG((c) => ({ ...c, terms: c.terms.map((x, k) => (k === i ? { ...x, ...p } : x)) })), [])
   const remove = useCallback((i: number): void => setG((c) => ({ ...c, terms: c.terms.filter((_, k) => k !== i) })), [])
   const fill = async (): Promise<void> => {
     setBusy(true)
-    setFailed(false)
+    setFailed(null)
     try {
       const terms = await api.translateTerms(g.terms.filter((x) => x.src.trim()))
-      setG((c) => ({ ...c, terms }))
-    } catch {
-      setFailed(true) // the list stays as it is
+      // Someone may have typed meanwhile: only what is still empty is filled in.
+      const found = new Map(terms.map((x) => [x.src, x.tgt]))
+      setG((c) => ({ ...c, terms: c.terms.map((x) => (x.tgt ? x : { ...x, tgt: found.get(x.src) ?? '' })) }))
+      if (terms.some((x) => !x.tgt)) setFailed('fillPartly')
+    } catch (e) {
+      setFailed(String(e).includes('busy') ? 'fillBusy' : 'fillFailed') // the list stays as it is
     } finally {
       setBusy(false)
     }
@@ -100,11 +107,11 @@ function Editor({ initial, note, close }: { initial: Glossary; note?: string; cl
         <input className="title" autoFocus={!initial.name} aria-label={t('name')} placeholder={t('name')} value={g.name} onChange={(e) => setG({ ...g, name: e.target.value })} />
         <button className="btn" disabled={busy || !g.terms.some((x) => x.src && !x.tgt)} onClick={() => void fill()}><Languages size={16} /> {t(busy ? 'filling' : 'fillTranslations')}</button>
         <button className="btn" onClick={() => (g === initial ? close() : setConfirm('discard'))}>{t('cancel')}</button>
-        <button className="btn primary" disabled={busy || !g.name.trim()} onClick={() => void api.saveGlossary(g).then(close)}>{t('save')}</button>
+        <button className="btn primary" disabled={busy || !g.name.trim()} onClick={() => void api.saveGlossary(g).then(close, () => setFailed('saveFailed'))}>{t('save')}</button>
         {g.id && <button className="icon" aria-label={t('delete')} title={t('delete')} onClick={() => setConfirm('delete')}><Trash2 size={17} /></button>}
       </header>
       {note && <p className="hint wide">{note}</p>}
-      {failed && <p className="warn" role="alert">{t('fillFailed')}</p>}
+      {failed && <p className="warn" role="alert">{t(failed)}</p>}
       <div className="scroll">
         <table className="terms">
           <thead><tr><th>{t('termSrc')}</th><th>{t('termTgt')}</th><th /></tr></thead>
