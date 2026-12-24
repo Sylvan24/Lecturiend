@@ -380,7 +380,8 @@ export class Engine {
       let heard = startMs
       while (!this.stopped) {
         const room = Math.min(1000, this.reader.posMs - heard)
-        if (room < 160) {
+        // Whole seconds in a file: the blocks the model hears must not depend on how fast the computer was, or every run finds other speakers.
+        if (room < (this.cfg.batch && !this.speakersFlushed ? 1000 : 160)) {
           if (this.speakersFlushed) {
             await d.flush()
             this.label(d.throughMs + 1000)
@@ -391,7 +392,7 @@ export class Engine {
         }
         const from = heard
         heard += room
-        const speech = from < this.cfg.startOffsetMs || this.speechAt.some((t) => t >= from && t <= heard + 100)
+        const speech = this.cfg.batch || from < this.cfg.startOffsetMs || this.speechAt.some((t) => t >= from && t <= heard + 100)
         if (await d.advance(room, speech)) this.label(d.throughMs)
         this.speechAt = this.speechAt.filter((t) => t > from - 1000)
       }

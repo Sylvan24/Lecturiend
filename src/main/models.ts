@@ -13,7 +13,7 @@ export function isInstalled(dir: string, m: ModelSpec): boolean {
   return existsSync(p) && statSync(p).size === m.bytes
 }
 
-export const modelStatus = (dir: string): ModelStatus[] =>
+export const modelStatus = (dir: string, srcLang: string): ModelStatus[] =>
   MODELS.map((m) => ({
     id: m.id,
     name: m.name,
@@ -22,11 +22,11 @@ export const modelStatus = (dir: string): ModelStatus[] =>
     installed: isInstalled(dir, m),
     license: m.license,
     source: `https://huggingface.co/${m.repo}`,
-    usedBy: (Object.keys(TIERS) as TierId[]).filter((t) => tierModels(t).some((x) => x.id === m.id))
+    usedBy: (Object.keys(TIERS) as TierId[]).filter((t) => tierModels(t, srcLang).some((x) => x.id === m.id))
   }))
 
-export const missingFor = (dir: string, tier: TierId, optional = false): ModelSpec[] =>
-  tierModels(tier).filter((m) => !isInstalled(dir, m) && (optional || !isOptional(m)))
+export const missingFor = (dir: string, tier: TierId, optional = false, srcLang = 'en'): ModelSpec[] =>
+  tierModels(tier, srcLang).filter((m) => !isInstalled(dir, m) && (optional || !isOptional(m)))
 
 export async function removeModel(dir: string, id: string): Promise<void> {
   await rm(modelPath(dir, id), { force: true })

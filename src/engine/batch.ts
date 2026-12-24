@@ -1,9 +1,9 @@
 import type { Segment } from '../shared/types'
-import { alignWords, joinWords, toSentences, type Sentence, type TimedWord } from './captions'
+import { alignWords, joinWords, retime, toSentences, type Sentence, type TimedWord } from './captions'
 import { Engine } from './engine'
-import { findGpu, StreamRecognizer, Vad } from './recognizer'
+import { findGpu, Refiner, StreamRecognizer, Vad } from './recognizer'
 import { toFloat } from './recording'
-import { restoreTerms, units } from './text'
+import { chooseTranscript, restoreTerms, units } from './text'
 import type { BackendInfo } from 'transcribe-cpp'
 import type { EngineStart } from '../shared/types'
 import type { Turn } from './translator'
@@ -41,6 +41,11 @@ interface Piece {
   safe: boolean
 }
 
+interface Heard {
+  text: string
+  words: { text: string; t0Ms: number; t1Ms: number }[]
+}
+
 interface Pause {
   at: number
   length: number
@@ -55,6 +60,8 @@ interface Pause {
  */
 export class BatchEngine extends Engine {
   private witness: StreamRecognizer | null = null
+  /** A model that knows the words better than `refiner`, but not when they were said. */
+  private wording: Refiner | null = null
   private recognisedMs = 0
   private lanes: { talk: (Turn & { id: number })[]; busy: boolean }[] = []
   /** No more sentences will come. */
@@ -76,6 +83,7 @@ export class BatchEngine extends Engine {
         if (cfg.terms.length && !this.refiner!.takesTerms) await StreamRecognizer.load(cfg.models.stream, gpu, cfg.srcLang, threads).then((a) => (this.witness = this.asr = a))
       })
     ]
+    if (cfg.models.wording) jobs.push(findGpu(cfg.devices.refine).then(async (g) => (this.wording = await Refiner.load(cfg.models.wording!, g, cfg.srcLang, threads))))
     if (this.mt && !cfg.translateLater) jobs.push(this.mt.start())
     const bad = (await Promise.allSettled(jobs)).find((r) => r.status === 'rejected')
     if (bad) throw (bad as PromiseRejectedResult).reason
@@ -186,8 +194,10 @@ export class BatchEngine extends Engine {
     }
     if (!pieces.length) return
     const heard = await this.refiner!.runTimed(pieces.map((p) => p.pcm))
+    const better = this.wording ? await this.wording.runMany(pieces.map((p) => p.pcm)) : []
     for (const [i, { from, to, safe, pcm }] of pieces.entries()) {
-      const sentences = toSentences(joinWords(this.open, alignWords(heard[i].text, heard[i].words, from)))
+      const { text, words } = better[i] ? this.reword(heard[i], better[i]) : heard[i]
+      const sentences = toSentences(joinWords(this.open, alignWords(text, words, from)))
       // The next piece hears the last sentence as well, and what comes after it.
       this.open = safe ? [] : (sentences.pop()?.words ?? [])
       if (this.witness && this.vocabulary.length && sentences.length) await this.checkTerms(pcm, from, sentences)
@@ -195,6 +205,19 @@ export class BatchEngine extends Engine {
       this.recognisedMs = this.open.length ? this.open[0].t0 - 120 : to
     }
     this.report()
+  }
+
+  /** The first model remains the witness: for the times, for terms, and against invented text. */
+  private reword(heard: Heard, second: string): Heard {
+    const better = chooseTranscript(heard.text, second)
+    if (better === heard.text) return heard
+    const text = this.refiner!.takesTerms ? restoreTerms(heard.text, better, this.vocabulary) : better
+    return { text, words: retime(text, heard.words) }
+  }
+
+  override async dispose(): Promise<void> {
+    await super.dispose()
+    this.wording?.dispose()
   }
 
   private async checkTerms(pcm: Float32Array, from: number, sentences: Sentence[]): Promise<void> {

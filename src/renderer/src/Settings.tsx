@@ -14,8 +14,9 @@ export function useModels(): { models: ModelStatus[]; missing: ModelStatus[]; re
   const phase = useStore((s) => s.download?.phase)
   const dir = useStore((s) => s.settings.dataDir)
   const tier = useStore((s) => s.tier)
+  const srcLang = useStore((s) => s.settings.srcLang)
   const reload = (): void => void api.modelStatus().then(setModels)
-  useEffect(reload, [phase, dir])
+  useEffect(reload, [phase, dir, srcLang])
   return { models, missing: models.filter((m) => !m.installed && m.usedBy.includes(tier)), reload }
 }
 

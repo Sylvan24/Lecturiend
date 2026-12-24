@@ -149,11 +149,11 @@ const api: Api = {
     return getSettings()
   },
   async modelStatus() {
-    return modelStatus(ensureDataDirs().models)
+    return modelStatus(ensureDataDirs().models, getSettings().srcLang)
   },
   async downloadModels(tier) {
     const { models } = ensureDataDirs()
-    return downloader.run(models, missingFor(models, tier, true), getSettings().useMirror, (p) => push('download', p))
+    return downloader.run(models, missingFor(models, tier, true, getSettings().srcLang), getSettings().useMirror, (p) => push('download', p))
   },
   async cancelDownload() {
     downloader.cancel()

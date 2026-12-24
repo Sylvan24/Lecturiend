@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('transcribe-cpp', () => ({}))
 const { Engine } = await import('../src/engine/engine')
+const { BatchEngine } = await import('../src/engine/batch')
 
 // The models are not loaded here; the loops between them are what is tested.
 function bare(): any {
@@ -87,5 +88,23 @@ describe('translation loop', () => {
     await new Promise((r) => setTimeout(r, 10))
     expect(heard).toBe(1)
     expect(e.translated).toContain('This is the end.')
+  })
+})
+
+describe('two models for one file', () => {
+  const heard = { text: '我门开始', words: ['我', '门', '开', '始'].map((text, i) => ({ text, t0Ms: i * 100, t1Ms: i * 100 + 100 })) }
+  const reword = (second: string): { text: string; words: unknown[] } => {
+    const e = new BatchEngine(() => {}) as any
+    e.refiner = { takesTerms: false }
+    return e.reword(heard, second)
+  }
+  it('takes the words of the second and the times of the first', () => {
+    const r = reword('我们开始。')
+    expect(r.text).toBe('我们开始。')
+    expect(r.words[3]).toEqual({ text: '始', t0Ms: 300, t1Ms: 400 })
+  })
+  it('keeps the first when the second is empty or repeats itself', () => {
+    expect(reword('')).toBe(heard)
+    expect(reword('好'.repeat(200))).toBe(heard)
   })
 })

@@ -45,6 +45,48 @@ export function alignWords(text: string, words: { text: string; t0Ms: number; t1
   return out
 }
 
+/**
+ * Give the words of one model the times another model heard. Equal words are matched; those in between
+ * share the time between their neighbours.
+ */
+export function retime(text: string, words: { text: string; t0Ms: number; t1Ms: number }[]): { text: string; t0Ms: number; t1Ms: number }[] {
+  const split = (s: string): string[] => s.match(/[\u3400-\u9fff]|[^\s\u3400-\u9fff\p{P}](?:[^\s\u3400-\u9fff]*[^\s\u3400-\u9fff\p{P}])?/gu) ?? []
+  const heard = words.flatMap((w) => {
+    const parts = split(w.text)
+    const each = (Math.max(w.t1Ms, w.t0Ms) - w.t0Ms) / Math.max(1, parts.length)
+    return parts.map((p, i) => ({ key: p.toLowerCase(), t0Ms: w.t0Ms + i * each, t1Ms: w.t0Ms + (i + 1) * each }))
+  })
+  const said = split(text)
+  if (!heard.length) return []
+  // Edit distance, then back along the cheapest path.
+  const n = heard.length
+  const cost = [Array.from({ length: n + 1 }, (_, j) => j)]
+  said.forEach((s, i) => {
+    const row = [i + 1]
+    const up = cost[i]
+    for (let j = 1; j <= n; j++) row.push(Math.min(up[j] + 1, row[j - 1] + 1, up[j - 1] + (s.toLowerCase() === heard[j - 1].key ? 0 : 1)))
+    cost.push(row)
+  })
+  const at: (number | null)[] = said.map(() => null)
+  for (let i = said.length, j = n; i > 0 && j > 0; ) {
+    const same = said[i - 1].toLowerCase() === heard[j - 1].key
+    if (cost[i][j] === cost[i - 1][j - 1] + (same ? 0 : 1)) at[--i] = --j
+    else if (cost[i][j] === cost[i - 1][j] + 1) i--
+    else j--
+  }
+  const out = said.map((s, i) => ({ text: s, t0Ms: at[i] === null ? NaN : heard[at[i]!].t0Ms, t1Ms: at[i] === null ? NaN : heard[at[i]!].t1Ms }))
+  for (let i = 0; i < out.length; i++) {
+    if (at[i] !== null) continue
+    let end = i
+    while (end < out.length && at[end] === null) end++
+    const from = i ? out[i - 1].t1Ms : heard[0].t0Ms
+    const to = Math.max(from, end < out.length ? out[end].t0Ms : heard[n - 1].t1Ms)
+    for (let k = i; k < end; k++) Object.assign(out[k], { t0Ms: from + ((to - from) * (k - i)) / (end - i), t1Ms: from + ((to - from) * (k - i + 1)) / (end - i) })
+    i = end
+  }
+  return out
+}
+
 const bareWord = (w: TimedWord): string => w.text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
 const middle = (w: TimedWord): number => (w.t0 + w.t1) / 2
 /** Two hearings of one word may differ this much in time. */

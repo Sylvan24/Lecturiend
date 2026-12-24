@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import os from 'node:os'
 import { basename, extname, join } from 'node:path'
 import type { Completion } from '../shared/api'
-import { model, TIERS, pickRefiner } from '../shared/catalog'
+import { model, TIERS, pickRefiner, pickWording } from '../shared/catalog'
 import { planSession, type Plan } from '../shared/plan'
 import type { AudioConfig, EngineCommand, EngineEvent, EngineStart, EngineState, Segment, Settings, Speaker, TierId } from '../shared/types'
 import type { RecorderEvent } from '../engine/recorder'
@@ -28,15 +28,19 @@ export async function resolveTier(s: Settings): Promise<TierId> {
   return s.tier === 'auto' ? (await detectHardware()).recommended : s.tier
 }
 
+const ZH_EXTRA_MIB = 600
+
 async function plan(s: Settings, models: string, batch: boolean): Promise<Plan> {
   const gpu = (await detectHardware()).gpus.find((g) => !g.integrated)
   const tiers = Object.keys(TIERS) as TierId[]
+  // The second pass for Chinese is larger than the one for English.
+  const extraMiB = s.srcLang === 'zh' ? ZH_EXTRA_MIB : 0
   return planSession({
     chosen: s.tier === 'auto' ? null : s.tier,
     batch,
     vramTotalMiB: gpu ? gpu.memoryTotal / 1048576 : 0,
-    vramFreeMiB: gpu ? await freeVramMiB() : 0,
-    ramFreeMiB: os.freemem() / 1048576,
+    vramFreeMiB: gpu ? Math.max(1, (await freeVramMiB()) - extraMiB) : 0,
+    ramFreeMiB: os.freemem() / 1048576 - extraMiB,
     installed: tiers.filter((t) => !missingFor(models, t).length),
     slow: tiers.filter((t) => (s.slowUntil[t] ?? 0) > Date.now())
   })
@@ -270,7 +274,9 @@ export class SessionRunner {
     const { models, gpu, liveTranslation } = TIERS[tier]
     const hw = await detectHardware()
     const card = gpu ? (hw.gpus.find((g) => !g.integrated)?.uuid ?? null) : null
-    const refiner = pickRefiner(tier, batch, (id) => isInstalled(dirs.models, model(id)))
+    const installed = (id: string): boolean => isInstalled(dirs.models, model(id))
+    const refiner = pickRefiner(tier, batch, installed, s.srcLang)
+    const wording = batch ? pickWording(tier, installed, s.srcLang) : undefined
     return {
       helperPath: bin('bin', 'lecturiend-helper.exe'),
       llamaServerPath: bin('llama', 'llama-server.exe'),
@@ -278,6 +284,7 @@ export class SessionRunner {
         vad: modelPath(dirs.models, models.vad),
         stream: modelPath(dirs.models, models.stream),
         refine: refiner && p.refine ? modelPath(dirs.models, refiner) : null,
+        wording: wording ? modelPath(dirs.models, wording) : null,
         mt: modelPath(dirs.models, models.mt),
         diar: s.speakers && isInstalled(dirs.models, model(models.diar)) ? modelPath(dirs.models, models.diar) : null,
         voice: isInstalled(dirs.models, model(models.voice)) ? modelPath(dirs.models, models.voice) : null

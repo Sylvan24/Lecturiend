@@ -55,6 +55,9 @@ sentence ends, a stronger model hears it again and replaces the text once: the 2
 ("nano") otherwise. If its output is empty, loops,
 or strays too far from the stream, the stream's text stays (`text.ts`, `chooseTranscript`).
 
+**Chinese has its own second pass.** Qwen3-ASR hears distant Chinese better than Cohere (RESEARCH.md, 25). In files Cohere nano still supplies word times,
+terms and a check against invented text.
+
 **Glossary terms are checked, not favoured.** The published recognition library takes no glossary for this model. `native/transcribe.patch`
 adds one: the text is decoded as usual, then each place where a term could begin is judged against the sound with and without the term
 (RESEARCH.md, 15), and compared with how the same term sounded earlier in the session (RESEARCH.md, 20). `scripts/build-recognizer.mjs` builds the library from pinned source during `npm run setup`. If no compiler is found, the

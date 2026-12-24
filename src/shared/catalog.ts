@@ -60,7 +60,7 @@ export const MODELS: ModelSpec[] = [
     license: 'Apache-2.0'
   },
   {
-    // Replaced by the models above; still listed so that an old copy can be used up or removed.
+    // For Chinese: a quarter to a third fewer wrong characters than the models above when people are far from the microphone.
     id: 'refine-l',
     name: 'Qwen3-ASR 1.7B',
     role: 'refine',
@@ -191,6 +191,12 @@ export const model = (id: string): ModelSpec => {
   return m
 }
 
+/**
+ * The second pass for Chinese. In English the Cohere models are better, in Chinese meetings these are
+ * (RESEARCH.md, 25). They do not know when a word was said, so files need a Cohere model as well.
+ */
+export const REFINE_ZH: Record<TierId, string> = { quality: 'refine-l', balanced: 'refine-l', light: 'refine-s', cpu: 'refine-s' }
+
 /** Models a session can do without. */
 export const isOptional = (m: ModelSpec): boolean => m.role === 'diar' || m.role === 'voice' || m.role === 'refine'
 
@@ -198,12 +204,23 @@ export const isOptional = (m: ModelSpec): boolean => m.role === 'diar' || m.role
  * Which second-pass model to use of those on disk. Nobody waits for a file, so there accuracy decides;
  * live, the tier decides. Models of earlier versions are better than none.
  */
-export function pickRefiner(tier: TierId, batch: boolean, installed: (id: string) => boolean): string | undefined {
+export function pickRefiner(tier: TierId, batch: boolean, installed: (id: string) => boolean, srcLang = 'en'): string | undefined {
   const order = [batch ? 'refine' : TIERS[tier].models.refine, 'refine', 'refine-n', 'refine-l', 'refine-s']
+  // Live on a processor it would double the wait for the final text, from 1.4 to 3.1 s.
+  if (srcLang === 'zh' && !batch && TIERS[tier].gpu) order.unshift(REFINE_ZH[tier])
+  // With a second model for the words, the first one only has to time them.
+  if (batch && pickWording(tier, installed, srcLang)) order.unshift('refine-n')
   return order.find(installed)
 }
 
-export const tierModels = (t: TierId): ModelSpec[] => Object.values(TIERS[t].models).map(model)
+/** For files in Chinese: the model whose words are used, with the times of the one above. */
+export function pickWording(tier: TierId, installed: (id: string) => boolean, srcLang: string): string | undefined {
+  if (srcLang !== 'zh' || !['refine', 'refine-n'].some(installed)) return undefined
+  return (TIERS[tier].gpu ? ['refine-l', 'refine-s'] : ['refine-s']).find(installed)
+}
+
+export const tierModels = (t: TierId, srcLang = 'en'): ModelSpec[] =>
+  [...Object.values(TIERS[t].models), ...(srcLang === 'zh' ? [REFINE_ZH[t]] : [])].map(model)
 
 /**
  * The 7B translator scored no better than the 1.8B one on our lecture test set,

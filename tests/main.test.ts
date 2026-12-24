@@ -9,7 +9,7 @@ import { clock, render } from '../src/main/exporters'
 import { decodeText, extractTerms, parseGlossary, readMaterial } from '../src/main/materials'
 import { Store } from '../src/main/store'
 import { toCues, wrap } from '../src/main/subtitles'
-import { MODELS, pickRefiner, recommendTier, TIERS, tierModels } from '../src/shared/catalog'
+import { MODELS, pickRefiner, pickWording, recommendTier, TIERS, tierModels } from '../src/shared/catalog'
 import { BUILTIN_GLOSSARIES } from '../src/shared/glossaries'
 import type { Segment, SessionInfo, Speaker } from '../src/shared/types'
 
@@ -258,6 +258,20 @@ describe('catalog', () => {
     expect(pickRefiner('balanced', false, both)).toBe('refine')
     expect(pickRefiner('cpu', true, (id) => id === 'refine-n')).toBe('refine-n')
     expect(pickRefiner('cpu', false, () => false)).toBeUndefined()
+  })
+  it('uses other second-pass models for Chinese', () => {
+    const all = (): boolean => true
+    expect(pickRefiner('light', false, all, 'zh')).toBe('refine-s')
+    expect(pickRefiner('cpu', false, all, 'zh')).toBe('refine-n')
+    expect(pickWording('cpu', all, 'zh')).toBe('refine-s')
+    expect(pickRefiner('balanced', false, all, 'zh')).toBe('refine-l')
+    expect(pickRefiner('balanced', false, (id) => id === 'refine', 'zh')).toBe('refine')
+    // Files need word times, which only the Cohere models have.
+    expect([pickRefiner('balanced', true, all, 'zh'), pickWording('balanced', all, 'zh')]).toEqual(['refine-n', 'refine-l'])
+    expect(pickWording('balanced', (id) => id === 'refine-l', 'zh')).toBeUndefined()
+    expect(pickWording('balanced', all, 'en')).toBeUndefined()
+    expect(tierModels('cpu').some((m) => m.id === 'refine-s')).toBe(false)
+    expect(tierModels('cpu', 'zh').some((m) => m.id === 'refine-s')).toBe(true)
   })
   it('has no empty or duplicate built-in terms', () => {
     for (const g of BUILTIN_GLOSSARIES) {

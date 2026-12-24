@@ -132,7 +132,8 @@ export class Refiner {
     private readonly session: Session,
     private readonly lang: string | null
   ) {
-    this.takesTerms = model.supports('vocabulary')
+    // Qwen takes terms as a prompt and then writes them where nobody said them. Cohere, which also knows word times, checks them.
+    this.takesTerms = model.supports('vocabulary') && this.timesWords
   }
 
   static async load(path: string, gpu: BackendInfo | null, lang: string, threads: number): Promise<Refiner> {
@@ -166,6 +167,12 @@ export class Refiner {
       if (!x.ok) throw x.error
       return { text: widePunctuation(x.result.text.trim()), words: x.result.words }
     })
+  }
+
+  /** Text of several pieces at once; empty where the model failed, for example by repeating itself until its text was full. */
+  async runMany(pcm: Float32Array[]): Promise<string[]> {
+    const items = await this.session.runBatch(pcm, { language: this.lang ?? undefined, timestamps: 'none' })
+    return items.map((x) => (x.ok ? widePunctuation(x.result.text.trim()) : ''))
   }
 
   get timesWords(): boolean {

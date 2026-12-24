@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { alignWords, joinWords, toSentences, type TimedWord } from '../src/engine/captions'
+import { alignWords, joinWords, toSentences, type TimedWord, retime } from '../src/engine/captions'
 import { widePunctuation } from '../src/engine/text'
 
 /** One word every 400 ms, 300 ms long. */
@@ -70,5 +70,23 @@ describe('widePunctuation', () => {
     expect(widePunctuation('结果是3.5,不是4,对吗?好的.')).toBe('结果是3.5,不是4,对吗？好的。')
     expect(widePunctuation('如果一个矩阵, 乘以向量.')).toBe('如果一个矩阵，乘以向量。')
     expect(widePunctuation('Hello, world.')).toBe('Hello, world.')
+  })
+})
+
+describe('times from another model', () => {
+  const w = (text: string, i: number): { text: string; t0Ms: number; t1Ms: number } => ({ text, t0Ms: i * 200, t1Ms: i * 200 + 200 })
+  it('keeps every character and the punctuation, in order', () => {
+    const heard = ['我', '门', '今', '天', '学', '习', '网', '络'].map(w)
+    const text = '我们今天来学习 BERT 网络。'
+    const timed = retime(text, heard)
+    expect(alignWords(text, timed, 1000).map((x) => x.text).join('')).toBe(text)
+    expect(timed.find((x) => x.text === '学')!.t0Ms).toBe(800)
+    expect(timed.find((x) => x.text === '络')!.t0Ms).toBe(1400)
+    for (let i = 1; i < timed.length; i++) expect(timed[i].t0Ms).toBeGreaterThanOrEqual(timed[i - 1].t0Ms)
+  })
+  it('survives text without any time', () => {
+    expect(retime('你好', [])).toEqual([])
+    expect(retime('', [w('你', 0)])).toEqual([])
+    expect(retime('甲乙', [w('丙', 0)]).every((x) => Number.isFinite(x.t0Ms))).toBe(true)
   })
 })

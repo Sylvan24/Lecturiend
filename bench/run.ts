@@ -27,6 +27,8 @@ const { values: a } = parseArgs({
     terms: { type: 'string', default: '' },
     /** Another refinement model file from the models folder. */
     refine: { type: 'string', default: '' },
+    /** Files: a second model file whose words are used, with the times of the first. */
+    wording: { type: 'string', default: '' },
     norefine: { type: 'boolean', default: false },
     nomt: { type: 'boolean', default: false },
     nolive: { type: 'boolean', default: false },
@@ -94,6 +96,7 @@ await engine.start({
     vad: path(tier.models.vad)!,
     stream: path(tier.models.stream)!,
     refine: a.norefine ? null : a.refine ? resolve(join(a.models!, a.refine)) : path(tier.models.refine),
+    wording: a.wording ? resolve(join(a.models!, a.wording)) : null,
     mt: a.nomt ? null : path(tier.models.mt),
     diar: a.nospeakers ? null : path('diar'),
     voice: path('voice')

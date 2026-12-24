@@ -189,7 +189,7 @@ export interface Devices {
 export interface EngineStart {
   helperPath: string
   llamaServerPath: string
-  models: { vad: string; stream: string; refine: string | null; mt: string | null; diar: string | null; voice: string | null }
+  models: { vad: string; stream: string; refine: string | null; mt: string | null; diar: string | null; voice: string | null; /** Files only: takes the words from this model and their times from `refine`. */ wording?: string | null }
   devices: Devices
   srcLang: string
   tgtLang: string
