@@ -3,6 +3,7 @@ import { initialize, type BackendInfo } from 'transcribe-cpp'
 import type { EngineEvent, EngineStart, ErrorCode, GlossaryTerm, Segment } from '../shared/types'
 import { AudioHistory } from './audio'
 import { Diarizer, speakerOf } from './diarizer'
+import { recheckSpeakers } from './recheck'
 import { findGpu, Refiner, StreamRecognizer, Vad } from './recognizer'
 import { RecordingReader, toFloat } from './recording'
 import { lastInnerSentenceEnd, locateBoundary, Segmenter, type Cut } from './segmenter'
@@ -195,6 +196,8 @@ export class Engine {
   protected conversation: (Turn & { id: number })[] = []
   protected unlabelled: Segment[] = []
   protected labelled: Segment[] = []
+  /** All captions of a file. */
+  protected captions: Segment[] = []
   protected speechAt: number[] = []
   protected tracking = false
   protected speakersFlushed: (() => void) | null = null
@@ -423,6 +426,7 @@ export class Engine {
           if (this.speakersFlushed) {
             await d.flush()
             this.label(d.throughMs + 1000)
+            if (this.cfg.batch) await this.recheck(d)
             this.speakersFlushed()
             this.speakersFlushed = null
           } else await sleep(60)
@@ -459,6 +463,18 @@ export class Engine {
       if ((s.spk === spk && s.mixed === mixed) || (s.spk && !spk)) continue
       Object.assign(s, { spk, mixed })
       this.emit({ type: 'segment', segment: { ...s } })
+    }
+  }
+
+  /** Everything has been heard: compare every caption with all voices of the recording once more. */
+  protected async recheck(d: Diarizer): Promise<void> {
+    const { captions } = this
+    for (const c of captions) if (c.spk) c.spk = d.current(c.spk)
+    const moved = await recheckSpeakers(captions, async (t0, t1) => (this.stopped ? null : d.voiceprint(await this.reader.slice(t0, t1))))
+    if (this.stopped) return
+    for (const [i, spk] of moved) {
+      captions[i].spk = spk
+      this.emit({ type: 'segment', segment: { ...captions[i] } })
     }
   }
 

@@ -44,7 +44,8 @@ export class Diarizer {
   private constructor(
     private readonly model: TranscribeModel,
     private readonly tracker: SpeakerTracker,
-    private readonly opt: DiarizerOptions
+    private readonly opt: DiarizerOptions,
+    private readonly print: Voiceprint | null
   ) {
     this.throughMs = this.endMs = opt.startMs
     this.step = opt.file ? FILE : opt.gpu ? GPU : CPU
@@ -60,12 +61,22 @@ export class Diarizer {
       embed: print ? (pcm) => print.embed(pcm) : null
     }, { ...DEFAULT_TRACKER, check: opt.file })
     tracker.seed(opt.voices)
-    return new Diarizer(model, tracker, opt)
+    return new Diarizer(model, tracker, opt, print)
   }
 
   /** Turns in session time. Speaker 0 is a voice that cannot be identified. */
   get turns(): Turn[] {
     return this.known.map((t) => ({ ...t, speakerId: this.tracker.current(t.speakerId) }))
+  }
+
+  /** The number a speaker has now, after merges. */
+  current(id: number): number {
+    return this.tracker.current(id)
+  }
+
+  /** Null without a voice model, or when there is too little to hear. */
+  voiceprint(pcm: Float32Array): Float32Array | null {
+    return this.print && pcm.length >= 8000 ? this.print.embed(pcm) : null
   }
 
   /** The recording has grown by `ms`. Returns true when new turns are available. */

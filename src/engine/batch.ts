@@ -233,7 +233,10 @@ export class BatchEngine extends Engine {
     if (!units(s.text).length) return
     const segment: Segment = { id: this.nextId++, t0: Math.round(s.t0), t1: Math.round(s.t1), src: s.text, tgt: '', done: false }
     this.emit({ type: 'segment', segment: { ...segment } })
-    if (this.cfg.models.diar) this.unlabelled.push(segment)
+    if (this.cfg.models.diar) {
+      this.unlabelled.push(segment)
+      this.captions.push(segment)
+    }
     this.toTranslate.push({ segment, refineFrom: null, from: 0, settled: true, refined: null, sure: 1, endedAt: performance.now() })
     void this.translateLoop()
   }

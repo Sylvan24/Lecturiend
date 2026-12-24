@@ -60,6 +60,8 @@ or strays too far from the stream, the stream's text stays (`text.ts`, `chooseTr
 terms and a check against invented text. Live on a processor nano hears everything, and the small Qwen only the sentences where nano and the stream differ
 in a fifth of the characters or more (`doubtful` in `engine.ts`; RESEARCH.md, 30). Not on battery, with little memory, or when the computer falls behind.
 
+**Speakers of a file are checked once more at the end** (`recheck.ts`): each caption against the average voice of everybody in the recording. Found late means wrong early (RESEARCH.md, 31).
+
 **A second transcript never touches the first until it is complete.** It is a hidden session on the same recording. Then `src/main/merge.ts` divides both where
 they are cut between the same words and takes each part from one of them; parts the user corrected stay (RESEARCH.md, 29). The earlier version is kept.
 
