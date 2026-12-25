@@ -1,0 +1,72 @@
+name: Compatibility report
+description: Report how Lecturiend works on your hardware
+labels: [compatibility]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports about working and non-working configurations are both useful, especially for laptops without a dedicated graphics card, AMD hardware and external audio devices.
+        **Do not upload private recordings, transcripts or course material.**
+  - type: input
+    id: version
+    attributes:
+      label: Lecturiend version
+      placeholder: 0.2.0-rc.1
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+    validations:
+      required: true
+  - type: input
+    id: computer
+    attributes:
+      label: Computer model
+    validations:
+      required: false
+  - type: input
+    id: cpu
+    attributes:
+      label: Processor
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: Graphics card and driver version
+    validations:
+      required: true
+  - type: input
+    id: memory
+    attributes:
+      label: Memory
+    validations:
+      required: true
+  - type: dropdown
+    id: tier
+    attributes:
+      label: Performance level
+      options: [Automatic, High quality, Balanced, Light, No graphics card]
+    validations:
+      required: true
+  - type: input
+    id: audio
+    attributes:
+      label: Audio device
+      placeholder: Built-in microphone, USB microphone, Bluetooth headset
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options: [Works without problems, Works with restrictions, Does not work]
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Observations
+      description: Duration of the session, value displayed as "Final after", power supply, notices displayed by the application
+    validations:
+      required: true
