@@ -321,7 +321,7 @@ npm run dev
 - The local log contains technical messages but no captions, titles or file names.
 
 Data is stored unencrypted. Anyone with access to the Windows account can read it; use BitLocker or a similar mechanism if you
-need encryption. Security issues are handled according to [SECURITY.md](SECURITY.md).
+need encryption.
 
 ## Limitations
 
@@ -339,8 +339,7 @@ need encryption. Security issues are handled according to [SECURITY.md](SECURITY
 | [User guide](docs/USER_GUIDE.md) | [Architecture](docs/ARCHITECTURE.md) |
 | [Changelog](CHANGELOG.md) | [Building and releasing](docs/BUILD.md) |
 | [Release notes](docs/releases/0.2.0-rc.1.md) | [Benchmarks](docs/BENCHMARKS.md) and [research log](docs/RESEARCH.md) |
-| [Licenses](docs/LICENSES.md) | [Contributing](CONTRIBUTING.md) |
-| [Security policy](SECURITY.md) | [Project status](docs/STATUS.md) and [resolved defects](docs/DEFECTS.md) |
+| [Licenses](docs/LICENSES.md) | [Contributing](CONTRIBUTING.md), [project status](docs/STATUS.md) and [resolved defects](docs/DEFECTS.md) |
 
 ## License
 

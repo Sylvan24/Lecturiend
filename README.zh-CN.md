@@ -268,7 +268,7 @@ npm run dev
 - 仅在用户明确操作后才会登记声音。删除声音时，数据库文件和备份中的样本也会一并清除。
 - 本地日志只包含技术信息，不包含字幕、标题和文件名。
 
-数据未加密存储，能够访问该 Windows 账户的人均可读取。如需加密，请使用 BitLocker 等工具。安全问题的处理方式见 [SECURITY.md](SECURITY.md)（英文）。
+数据未加密存储，能够访问该 Windows 账户的人均可读取。如需加密，请使用 BitLocker 等工具。
 
 ## 已知限制
 
@@ -285,8 +285,7 @@ npm run dev
 | [使用说明](docs/USER_GUIDE.zh-CN.md) | [系统架构](docs/ARCHITECTURE.md) |
 | [更新日志](CHANGELOG.md)（英文） | [构建与发布](docs/BUILD.md) |
 | [发布说明](docs/releases/0.2.0-rc.1.md) | [性能测试](docs/BENCHMARKS.md)与[研究日志](docs/RESEARCH.md) |
-| [许可证](docs/LICENSES.md)（英文） | [参与贡献](CONTRIBUTING.md) |
-| [安全策略](SECURITY.md)（英文） | [项目状态](docs/STATUS.md)与[已修复缺陷](docs/DEFECTS.md) |
+| [许可证](docs/LICENSES.md)（英文） | [参与贡献](CONTRIBUTING.md)、[项目状态](docs/STATUS.md)与[已修复缺陷](docs/DEFECTS.md) |
 
 ## 许可证
 

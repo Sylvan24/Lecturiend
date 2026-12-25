@@ -88,5 +88,4 @@ the repository. Results are only comparable if no other program uses the GPU or 
 The update check reads the latest GitHub release without credentials and therefore requires a public repository. It compares versions and opens the release
 page; the application never downloads or executes updates.
 
-**Code signing.** The installer is currently unsigned. electron-builder signs it if `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` are provided as build secrets.
-Neither may be stored in the repository.
+**Code signing.** The installer is distributed without a code signature. Users verify it with the published SHA-256 checksum.

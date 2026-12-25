@@ -1,7 +1,6 @@
 # Contributing
 
-Thank you for your interest in Lecturiend. This document describes the development environment and the conventions for contributions. By participating, you agree to the
-[Code of Conduct](CODE_OF_CONDUCT.md).
+Thank you for your interest in Lecturiend. This document describes the development environment and the conventions for contributions.
 
 ## Scope
 
@@ -91,7 +90,7 @@ obvious.
 ## Reporting bugs
 
 Use the [issue templates](https://github.com/Sylvan24/Lecturiend/issues/new/choose) and include the version, hardware, performance level and steps to reproduce. The log folder can be opened
-under *Settings > About*. Report security vulnerabilities according to [SECURITY.md](SECURITY.md), not in public issues.
+under *Settings > About*.
 
 ## User data
 
