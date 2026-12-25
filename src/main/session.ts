@@ -4,12 +4,12 @@ import os from 'node:os'
 import { basename, extname, join } from 'node:path'
 import type { Completion } from '../shared/api'
 import { model, TIERS, pickJudge, pickRefiner, pickWording } from '../shared/catalog'
-import { planSession, type Plan } from '../shared/plan'
-import type { AudioConfig, EngineCommand, EngineEvent, EngineStart, EngineState, Segment, Settings, Speaker, TierId } from '../shared/types'
+import { conditionsOf, planSession, type Plan } from '../shared/plan'
+import type { AudioConfig, EngineCommand, EngineEvent, EngineStart, EngineState, InputStatus, Segment, Settings, Speaker, TierId } from '../shared/types'
 import type { RecorderEvent } from '../engine/recorder'
 import type { RecorderCommand } from '../recorder'
 import { decodeMedia, type Decoding } from './decode'
-import { detectHardware, freeVramMiB } from './hardware'
+import { cardOf, detectHardware, freeVramMiB } from './hardware'
 import { damagedModels, isInstalled, missingFor, modelPath } from './models'
 import { bin } from './paths'
 import { log } from './log'
@@ -35,6 +35,10 @@ const RECORDER_CLOSE_MS = 10_000
 /** Maximum number of enrolled voices per session; each one adds a small computing cost. */
 const MAX_KNOWN_VOICES = 6
 const PROGRESS_MS = 5000
+/** Maximum time a new session waits for another operation to end. */
+const HOLD_MS = 30_000
+/** Interval at which a session that only records checks whether recognition fits into memory. */
+const MEMORY_CHECK_MS = 20_000
 /** Duration for which automatic selection avoids a tier that could not keep up. The cause may have been another program. */
 const AVOID_SLOW_MS = 7 * 86_400_000
 
@@ -49,22 +53,18 @@ export async function resolveTier(s: Settings): Promise<TierId> {
   return s.tier === 'auto' ? (await detectHardware()).recommended : s.tier
 }
 
-const ZH_EXTRA_MIB = 600
-
 async function plan(s: Settings, models: string, batch: boolean): Promise<Plan> {
-  const gpu = (await detectHardware()).gpus.find((g) => !g.integrated)
+  const card = cardOf(await detectHardware())
   const tiers = Object.keys(TIERS) as TierId[]
-  // The second-pass model for Chinese is larger than the one for English.
-  const extraMiB = s.srcLang === 'zh' ? ZH_EXTRA_MIB : 0
-  return planSession({
-    chosen: s.tier === 'auto' ? null : s.tier,
-    batch,
-    vramTotalMiB: gpu ? gpu.memoryTotal / 1048576 : 0,
-    vramFreeMiB: gpu ? Math.max(1, (await freeVramMiB()) - extraMiB) : 0,
-    ramFreeMiB: os.freemem() / 1048576 - extraMiB,
-    installed: tiers.filter((t) => !missingFor(models, t).length),
-    slow: tiers.filter((t) => (s.slowUntil[t] ?? 0) > Date.now())
-  })
+  const measured = { card: card && { totalBytes: card.memoryTotal, freeMiB: await freeVramMiB() }, ramFreeBytes: os.freemem() }
+  return planSession(
+    conditionsOf(measured, s.srcLang, {
+      chosen: s.tier === 'auto' ? null : s.tier,
+      batch,
+      installed: tiers.filter((t) => !missingFor(models, t).length),
+      slow: tiers.filter((t) => (s.slowUntil[t] ?? 0) > Date.now())
+    })
+  )
 }
 
 /** Development builds can read a WAV file in real time instead of a device, for UI tests. */
@@ -74,6 +74,8 @@ const audioOf = (s: Settings): AudioConfig =>
   testAudio
     ? { kind: 'file', path: testAudio, speed: 1 }
     : { kind: s.audioKind, deviceId: s.audioKind === 'mic' ? s.micId : s.loopbackId }
+
+const NO_INPUT: InputStatus = { device: '', fallback: false, quality: 'ok', lostMs: 0 }
 
 type EngineSetup = Omit<EngineStart, 'startOffsetMs' | 'firstSegmentId' | 'unfinished' | 'voices'>
 
@@ -98,6 +100,7 @@ export class SessionRunner {
   private unsaved = false
   /** Audio is arriving from the device. */
   private capturing = true
+  private input: InputStatus = { ...NO_INPUT }
   /** Idle engine that has finished a file and still holds its models, with the configuration it was started with. */
   private spare: { proc: UtilityProcess; key: string | null; setup: EngineSetup } | null = null
   /** Configuration key of a file, or null after a failure has changed the plan. */
@@ -112,6 +115,8 @@ export class SessionRunner {
   private failedAt = -1
   private failures = 0
   private gaveUp = false
+  /** Waits for sufficient memory while only recording. */
+  private memoryWait: NodeJS.Timeout | undefined
   private paused = false
   /** Recording has ended; the engine is processing the remainder. */
   private finishing = false
@@ -127,6 +132,7 @@ export class SessionRunner {
   private queue: string[] = []
   /** A session is being started, which blocks all others. */
   private hold = false
+  private closed = false
 
   constructor(
     private readonly store: () => Store,
@@ -156,9 +162,9 @@ export class SessionRunner {
   }
 
   /** State required by a page that is opened or reloaded during a session. */
-  get now(): { engine: EngineState; elapsedMs: number; capturing: boolean; completion: Completion | null } {
+  get now(): { engine: EngineState; elapsedMs: number; capturing: boolean; input: InputStatus | null; completion: Completion | null } {
     const live = this.sessionId !== null && !this.completing
-    return { engine: !live ? 'idle' : this.engine || this.gaveUp || this.finishing ? this.state : 'loading', elapsedMs: live ? this.recordedMs : 0, capturing: this.capturing, completion: this.completion }
+    return { engine: !live ? 'idle' : this.engine || this.gaveUp || this.finishing ? this.state : 'loading', elapsedMs: live ? this.recordedMs : 0, capturing: this.capturing, input: live ? this.input : null, completion: this.completion }
   }
 
   /** Runs an exclusive operation, such as moving the data folder. Returns null if a session is active. */
@@ -179,7 +185,9 @@ export class SessionRunner {
   }
 
   async start(s: Settings, title: string): Promise<string | null> {
-    if (this.hold) return null
+    // A file is being prepared or the engine is being replaced, which takes seconds. The request must not be lost.
+    for (const until = Date.now() + HOLD_MS; this.hold && !this.closed && Date.now() < until; ) await new Promise((r) => setTimeout(r, 50))
+    if (this.hold || this.closed) return null
     this.hold = true
     try {
       // Files yield to a live session and resume after it.
@@ -208,9 +216,32 @@ export class SessionRunner {
     this.begin(id, { ...setup, batch: false, wavPath: store.audioPath(id) }, false)
     this.expectKnown(id)
     this.audio = audioOf(s)
+    if (this.plan?.recordOnly) {
+      this.gaveUp = true
+      this.emit({ type: 'state', state: this.state })
+      this.awaitMemory(id, s)
+    }
     this.launchRecorder()
     if (this.plan?.reason) this.emit({ type: 'notice', code: this.plan.reason })
     return id
+  }
+
+  /** Starts recognition as soon as memory is available. It then processes the recording from the beginning. */
+  private awaitMemory(id: string, s: Settings): void {
+    const waiting = (): boolean => this.sessionId === id && this.gaveUp && !this.engine && !this.finishing
+    this.memoryWait = setTimeout(() => {
+      if (!waiting()) return
+      void this.prepare(s, false)
+        .catch((e) => (log('session', e), null))
+        .then((setup) => {
+          if (!waiting()) return
+          if (!setup || this.plan?.recordOnly) return this.awaitMemory(id, s)
+          this.setup = { ...setup, terms: this.setup!.terms, batch: false, wavPath: this.setup!.wavPath }
+          this.gaveUp = false
+          if (!this.paused) this.emit({ type: 'state', state: 'loading' })
+          this.launchEngine()
+        })
+    }, MEMORY_CHECK_MS)
   }
 
   /** Assigns numbers to enrolled voices, reusing existing ones if they already spoke in this session. */
@@ -256,7 +287,7 @@ export class SessionRunner {
 
   /** The application is about to quit; no new work is started. */
   close(): void {
-    this.hold = true
+    this.hold = this.closed = true
     this.queue = []
   }
 
@@ -380,8 +411,7 @@ export class SessionRunner {
     const { tier } = p
     if (missingFor(dirs.models, tier).length) return null
     const { models, gpu, liveTranslation } = TIERS[tier]
-    const hw = await detectHardware()
-    const card = gpu ? (hw.gpus.find((g) => !g.integrated)?.uuid ?? null) : null
+    const card = gpu ? (cardOf(await detectHardware())?.uuid ?? null) : null
     const installed = (id: string): boolean => isInstalled(dirs.models, model(id))
     const refiner = pickRefiner(tier, batch, installed, s.srcLang)
     const wording = batch ? pickWording(tier, installed, s.srcLang) : p.judge ? pickJudge(installed, s.srcLang) : undefined
@@ -419,6 +449,7 @@ export class SessionRunner {
     this.failedAt = -1
     this.gaveUp = this.paused = this.finishing = this.speech = this.unsaved = this.translatorFailed = false
     this.capturing = true
+    this.input = { ...NO_INPUT }
     this.crashes = []
     this.recorderTries = 0
     this.aliases.clear()
@@ -492,6 +523,11 @@ export class SessionRunner {
     this.emit({ type: 'capture', ok: on })
   }
 
+  private setInput(change: Partial<InputStatus>): void {
+    this.input = { ...this.input, ...change }
+    this.emit({ type: 'input', input: this.input })
+  }
+
   private onRecorder(e: RecorderEvent): void {
     if (e.type === 'ready') {
       if (!this.engine && !this.gaveUp) this.launchEngine()
@@ -503,10 +539,15 @@ export class SessionRunner {
       this.emit({ type: 'level', rms: e.rms, speech: this.speech, elapsedMs: e.elapsedMs })
     } else if (e.type === 'capture') this.setCapturing(e.ok)
     else if (e.type === 'gap') {
+      this.setInput({ lostMs: this.input.lostMs + e.lostMs })
       if (this.sessionId) this.store().addGap(this.sessionId, e.atMs, e.lostMs)
       log('recorder', `${Math.round(e.lostMs)} ms of audio lost`)
-    } else if (e.type === 'notice') this.emit(e)
-    else if (e.type === 'closed') {
+    } else if (e.type === 'device') this.setInput({ device: e.device.name, fallback: e.device.fallback })
+    else if (e.type === 'quality') this.setInput({ quality: e.quality })
+    else if (e.type === 'notice') {
+      log('recorder', `${e.code} ${e.detail ?? ''}`)
+      this.emit(e)
+    } else if (e.type === 'closed') {
       this.recordedMs = e.durationMs
       this.finishEngine()
     }
@@ -570,6 +611,8 @@ export class SessionRunner {
     }
     this.send({ type: 'start', config })
     if (this.finishing) this.send({ type: 'finish' })
+    // The predecessor may have failed before it completed the last sentence before the pause.
+    else if (this.paused) this.send({ type: 'settle' })
     this.watch(LOADING_MS)
   }
 
@@ -745,6 +788,7 @@ export class SessionRunner {
     const id = this.sessionId
     clearTimeout(this.watchdog)
     clearTimeout(this.recorderWatch)
+    clearTimeout(this.memoryWait)
     const { engine, recorder } = this
     this.engine = this.recorder = null
     this.decoding?.stop()
@@ -805,7 +849,7 @@ export class SessionRunner {
     if (!this.paused || this.finishing) return
     this.paused = false
     this.tell({ type: 'resume' })
-    this.emit({ type: 'state', state: this.engine ? this.state : 'loading' })
+    this.emit({ type: 'state', state: this.engine || this.gaveUp ? this.state : 'loading' })
   }
 
   updateAudio(s: Settings): void {

@@ -22,7 +22,7 @@ export default defineConfig({
   main: {
     build: {
       rollupOptions: {
-        input: { index: at('src/main/index.ts'), engine: at('src/engine/index.ts'), recorder: at('src/recorder/index.ts') },
+        input: { index: at('src/main/index.ts'), engine: at('src/engine/index.ts'), recorder: at('src/recorder/index.ts'), probe: at('src/probe/index.ts') },
         output: { format: 'es', entryFileNames: '[name].js' }
       }
     }

@@ -1,6 +1,6 @@
 import type {
   AudioDevice, CaptionMode, DownloadProgress, EngineEvent, EngineState, ExportFormat, Gap, Glossary, GlossaryTerm, TermPackStatus,
-  HardwareInfo, ModelStatus, Person, Segment, SessionInfo, Settings, Speaker, TierId
+  HardwareInfo, InputStatus, ModelStatus, Person, Segment, SessionInfo, Settings, Speaker, TierId
 } from './types'
 
 export interface ImportResult {
@@ -23,6 +23,7 @@ export interface RuntimeSnapshot {
   engine: EngineState
   elapsedMs: number
   capturing: boolean
+  input: InputStatus | null
   completion: Completion | null
 }
 

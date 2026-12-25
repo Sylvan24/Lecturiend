@@ -51,6 +51,8 @@ export interface GpuInfo {
   name: string
   /** Device name used by the inference libraries, such as "Vulkan0". */
   device: string
+  /** PCI address, which identifies the card across libraries. */
+  pci: string | null
   uuid: string | null
   memoryTotal: number
   memoryFree: number
@@ -152,7 +154,21 @@ export interface EngineStats {
   queue: number
 }
 
+export type InputQuality = 'ok' | 'silent' | 'clipping'
+
+/** Condition of the audio input during a session. */
+export interface InputStatus {
+  /** Name of the device in use, or empty if unknown. */
+  device: string
+  /** The Windows default device replaces the selected one. */
+  fallback: boolean
+  quality: InputQuality
+  /** Audio missing from this recording so far. */
+  lostMs: number
+}
+
 export type EngineEvent =
+  | { type: 'input'; input: InputStatus }
   | { type: 'state'; state: EngineState; detail?: string; code?: ErrorCode }
   | { type: 'live'; caption: LiveCaption | null }
   | { type: 'segment'; segment: Segment }
@@ -189,6 +205,10 @@ export type ErrorCode =
   | 'cpu-fallback'
   | 'low-vram'
   | 'low-memory'
+  | 'record-first'
+  | 'device-denied'
+  | 'device-busy'
+  | 'engine-rollback'
   | 'was-slow'
   | 'import-failed'
   | 'import-missing'
