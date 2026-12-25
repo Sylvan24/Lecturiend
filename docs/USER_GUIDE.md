@@ -33,6 +33,13 @@ Make sure that the lecturer and the institution permit recording.
 **"No sound is arriving"** means that nothing is being recorded at this moment. Check whether the microphone is disconnected, muted or blocked (Windows Settings > Privacy & security >
 Microphone). The notice disappears when audio arrives again.
 
+**The status next to the button for floating captions** names problems with the audio: the selected device is missing and another one is in use, the microphone is silent or distorted, or audio is
+missing. When the selected device returns, it is used again automatically.
+
+**Power.** The value in the title bar shows the power of processor and graphics card. During a session it is preceded by ≈ and shows an estimate of what Lecturiend adds: the present
+power minus the idle power before the start. Start the application at least ten seconds before the lecture so that this idle power can be measured. Select the value for details. The display can be
+turned off in *Settings*. On computers without the required counters it does not appear.
+
 ## Audio and video files
 
 Open *History* and select *Transcribe files*, or drop one or more files onto the page. Source files are not modified. Jobs can be paused and continue after a restart of the
@@ -62,7 +69,7 @@ no text and cannot be used. Recognition uses the first 120 active terms, your ow
 | Recordings, transcripts, glossaries, voice samples, models | Data folder, named `LecturiendData` by default. *Settings > Storage* displays and changes the location |
 | Settings and log | `%APPDATA%\Lecturiend`. The log is also available through *Settings > About > Open log folder* |
 
-The log contains technical messages but no captions, titles or recordings. The application accesses the network only to download models and when you select *Check for updates*.
+The log contains technical messages but no captions, titles or recordings. The application accesses the network only to download models, term lists and engine updates and to check for updates.
 
 The transcript database is backed up daily. **Recordings are not backed up.** To create a complete copy, quit the application and copy the data folder.
 
@@ -72,6 +79,8 @@ If a database was damaged, the original is kept as `lecturiend.damaged-<date>.db
 
 - **Update:** Finish the current session and run the new installer. Transcripts and settings are preserved. The application does not update itself. Do not open the data with an
   older version afterwards.
+- **Engine:** The part that runs the models has its own version in *Settings > About*. If this build supports it, a new engine can be downloaded there and is used after a restart. If it does not
+  work, the earlier one is restored automatically; you can also select *Restore the earlier engine*.
 - **Uninstall:** Use the Windows settings. Recordings, transcripts and models are **not** deleted. To remove them, delete the data folder and `%APPDATA%\Lecturiend`.
 
 ## Troubleshooting
@@ -79,6 +88,7 @@ If a database was damaged, the original is kept as `lecturiend.damaged-<date>.db
 | Problem | Solution |
 | --- | --- |
 | Captions fall behind | Select a lighter performance level in *Settings* and close other programs that use the graphics card. The recording is not affected and can be completed later |
+| Only recording, no captions | Very little memory was free. Recognition starts automatically when enough is available, or transcribe the session later from *History* |
 | Captions without translation | With little free memory, translation follows after the lecture. If translation failed repeatedly, transcribe the session again from *History* |
 | A model is damaged | The file has been removed. Download it again in *Settings* |
 | Data cannot be saved or the disk is full | Free disk space as soon as possible. Audio is buffered in memory for up to 17 minutes |

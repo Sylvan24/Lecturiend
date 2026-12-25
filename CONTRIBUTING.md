@@ -13,7 +13,7 @@ larger change. The following are outside the scope of the project:
 
 ## Development environment
 
-Requirements: Windows 11 x64, Node.js 22.12 or later, Git, CMake, Ninja and GCC (MinGW-w64).
+Requirements: Windows 11 x64, Node.js 22.18 or later, Git, CMake, Ninja and GCC (MinGW-w64).
 
 ```powershell
 npm ci

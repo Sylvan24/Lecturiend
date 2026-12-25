@@ -10,7 +10,8 @@ Measured results and their conditions are listed in [BENCHMARKS.md](BENCHMARKS.m
 | Main (Electron) | Windows, settings, model downloads, database, export, supervision of all other processes |
 | Recorder (utility process) | Writes audio to disk; has no other task |
 | Engine (utility process) | Follows the recording: recognition, refinement, translation control, speaker tracking |
-| `lecturiend-helper.exe` (C) | Audio capture, media decoding, GPU memory query, supervision of child processes through a job object |
+| Probe (utility process) | Lists graphics cards and tests speech libraries; ends immediately. A faulty driver cannot affect the main process |
+| `lecturiend-helper.exe` (C) | Audio capture, media decoding, GPU memory and energy counters, supervision of child processes through a job object |
 | `lecturiend-translate.exe` (C++) | Translation model for live sessions, controlled over stdin and stdout |
 | `llama-server.exe` (llama.cpp) | Translation model for files and fallback for live sessions; bound to 127.0.0.1 with a random port and key |
 | Renderer | Main window and floating captions; sandboxed, without access to Node.js |
@@ -32,12 +33,24 @@ flowchart TB
   U --> D[("SQLite")]
 ```
 
+The engine process loads its native libraries from the engine selected at startup:
+
+```mermaid
+flowchart LR
+  M["Engine manager<br/>(main process)"] --> C{"Signature, interface,<br/>checksums, test"}
+  C -->|valid| X["Downloaded engine<br/>%LOCALAPPDATA%"]
+  C -->|none or failed| B["Bundled engine<br/>installation folder"]
+  X --> L["lecturiend-translate, llama-server<br/>transcribe.dll, ggml"]
+  B --> L
+  G["GitHub release<br/>engine-v*"] -->|"on request"| M
+```
+
 ## Source layout
 
 | Path | Contents |
 | --- | --- |
-| `src/main` | Main process: session control (`session.ts`), storage (`store.ts`, `open.ts`), settings, models, import and export |
-| `src/recorder` | Entry point of the recorder process |
+| `src/main` | Main process: session control (`session.ts`), storage (`store.ts`, `open.ts`), settings, models, engine updates (`engines.ts`, `manifest.ts`), power display (`power.ts`), import and export |
+| `src/recorder`, `src/probe` | Entry points of the recorder and probe processes |
 | `src/engine` | Live pipeline (`engine.ts`), file pipeline (`batch.ts`), models, segmentation, speakers, text processing |
 | `src/renderer` | React user interface |
 | `src/shared` | Types, IPC interface (`api.ts`), model catalog (`catalog.ts`), session planning (`plan.ts`) |
@@ -60,6 +73,10 @@ response. Restart delays increase, and after six engines within ten minutes only
 
 **Missing audio is reported.** A `Gap` stores position and duration of lost audio, and the interface indicates when no audio arrives.
 Gaps are never filled silently.
+
+**Audio devices** (`audio.ts`). A lost device is opened again; after three failures the Windows default device takes over, and the selected one is used again
+when it returns. If it is listed but cannot be opened, attempts become less frequent, because each one interrupts the working device. The status area
+names the device in use, a replacement, a muted or distorted microphone and the duration of missing audio.
 
 **Data is never replaced without confirmation** (`open.ts`). `PRAGMA user_version` holds the schema version. A migration first copies the
 database and then runs in one transaction; databases of later versions are rejected. A backup is created daily. If the database cannot be
@@ -132,15 +149,29 @@ time where possible. The text itself is not changed.
 ## Session planning
 
 `shared/plan.ts` considers free video memory, free main memory, installed models and tiers that could not keep up during the last seven days.
-With insufficient main memory, translation starts after recognition, so that both large models are never loaded together. An explicit
-selection by the user is not changed.
+An unknown amount of free memory is distinguished from an exhausted one: if the graphics memory cannot be read, the usual tier is kept but optional models are
+loaded only if they would fit beside typical other programs. Cards are matched by PCI address. With insufficient main memory, translation starts after recognition, so that both large models are never loaded together. An explicit
+selection by the user is not changed. If less than about 900 MB of main memory is free, a live session only records, and recognition starts from the beginning when
+memory becomes available.
+
+## Engine bundle
+
+The translation and speech runtimes form a unit with its own version, which can be updated without the application. [ENGINE.md](ENGINE.md) describes its contents,
+the verification, the rollback and the release procedure.
+
+## Power display
+
+`lecturiend-helper energy` reads the energy counters of the processor package (Windows performance counters), the graphics card (NVML) and the discharge rate of the
+battery. It needs no administrator rights and runs only while the values are used. Windows does not report the consumption of a single program, so
+`shared/power.ts` estimates it as the increase over the median idle power directly before the session. Without such a baseline only the measured totals are shown. Intervals
+that contain system sleep are discarded. Cards that Windows switches off are read only while the models use them.
 
 ## Security
 
 Renderers are sandboxed, have no Node.js access and are restricted by a content security policy. The main process verifies the sender of every
 request, and only files exported by the application can be revealed in Explorer. Electron fuses restrict the packaged executable
-to its own archive. Models are pinned to a commit and a SHA-256 checksum. Network access is limited to downloads of models and term lists and the
-update check, which only compares version numbers.
+to its own archive. Models are pinned to a commit and a SHA-256 checksum. Network access is limited to downloads of models, term lists and engines and to the
+update checks. Engines require a signature by a key that is part of the application.
 
 ## User interface
 

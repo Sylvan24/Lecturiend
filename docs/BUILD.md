@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-Windows 11 x64, Node.js 22.12 or later, Git, CMake, Ninja and GCC (MinGW-w64).
+Windows 11 x64, Node.js 22.18 or later, Git, CMake, Ninja and GCC (MinGW-w64).
 
 Without a C++ toolchain the application can still be developed, with two restrictions: the published speech library is used, so glossary terms are only
 corrected after recognition, and live translation runs on `llama-server`, which consumes more energy. The audio helper always requires GCC or the
@@ -64,6 +64,7 @@ Start the application with `LECTURIEND_USER_DATA` set to a separate folder.
 | --- | --- |
 | `LECTURIEND_USER_DATA` | Uses a separate profile and never accesses the default data folders |
 | `LECTURIEND_TEST_AUDIO` | Reads a WAV file instead of an audio device; development builds only |
+| `LECTURIEND_ENGINE_TEST` | Build variable for tests of engine updates, see [ENGINE.md](ENGINE.md) |
 | `TRANSCRIBE_LIBRARY` | Loads a different speech library, which must be located next to its ggml libraries |
 
 ## Benchmarks
@@ -83,9 +84,11 @@ the repository. Results are only comparable if no other program uses the GPU or 
    there. Update the version references in both README files, `CHANGELOG.md` and `docs/releases/<version>.md`.
 2. Check the affected functions in the application, and update the known limitations in the release notes.
 3. Commit, wait for CI, build the installer and verify it with `scripts/smoke.mjs`.
-4. After approval by the project owner: create the tag `v<version>` and publish the release with its checksums.
+4. If the native components have changed since the last engine release, increase `engineVersion` in `engine.json` before the build.
+5. After approval by the project owner: create the tag `v<version>` and publish the release with its checksums.
 
 The update check reads the list of GitHub releases without credentials. Final versions are offered only final versions, pre-releases are also offered newer
-pre-releases. It opens the release page; the application never downloads or executes updates.
+pre-releases. It opens the release page; the application never downloads or executes installers. Tags beginning with `engine-v` belong to the engine, which has a
+separate release procedure ([ENGINE.md](ENGINE.md)). Never mark an engine release as the latest release.
 
 **Code signing.** The installer is distributed without a code signature. Users verify it with the published SHA-256 checksum.

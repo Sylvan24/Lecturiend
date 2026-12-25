@@ -3,6 +3,35 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org).
 
+## [0.2.0-rc.2] - Unreleased
+
+### Added
+
+- Display of the processor and graphics power, with an estimate of the power and energy added by the application
+- Engine bundle with its own version, signed updates, a test before use, and automatic and manual rollback. Downloads remain disabled until the publisher's key is part of the
+  application
+- Status of the audio input: device in use, replacement of a missing device, silent or distorted microphone, duration of missing audio
+- Tools and a workflow for building engine packages
+
+### Changed
+
+- With very little free memory, a live session records first, and recognition starts when memory is available
+- Hardware detection runs in its own process, so that a faulty graphics driver cannot end the application
+- A device that is listed but cannot be opened is tried less and less often, and each outage is reported once
+- Input levels are no longer sent to the floating captions or a minimized window
+
+### Fixed
+
+- A failed query of the free graphics memory was treated as an exhausted memory, and the processor was used although the graphics card was available
+- With little main memory, the reserve for Chinese lectures resulted in a negative value and disabled the memory protection
+- The memory reserve for Chinese was also required on cards that do not use the additional model
+- Free graphics memory could be read from the wrong card if several were installed
+- Interruptions of 1.5 to 2.5 s during a device failure or change were not recorded as missing audio
+- After resuming a session that only records, the page displayed "Loading models"
+- Selecting *Start* while a file was being prepared had no effect
+- Models could be downloaded into the data folder while it was being moved
+- The update check considered only the 30 most recent releases
+
 ## [0.2.0-rc.1] - 2026-12-25
 
 Pre-release for testing.

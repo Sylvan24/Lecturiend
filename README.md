@@ -76,6 +76,7 @@ Linux (Buzz), or shared notes for a team (Otter).
 | **Floating captions** | An always-on-top caption window with adjustable size, color, opacity and number of lines, and optional click-through. |
 | **History** | Full-text search, editing, synchronized playback, and a second, more accurate transcription that preserves manual edits. |
 | **Export** | SRT, WebVTT, Word, plain text, Markdown, CSV and JSON. |
+| **Power display** | Measured power of the processor and the graphics card, and an estimate of what Lecturiend adds. From version 0.2.0-rc.2. |
 | **Interface** | English and Chinese, light and dark themes, Mica window material and optional glass effects. |
 
 <table>
@@ -135,7 +136,10 @@ flowchart TB
     TR[Translation control]
   end
 
-  MT["lecturiend-translate (C++)<br/>llama.cpp"]
+  subgraph Bundle["Engine bundle, updated separately"]
+    MT["lecturiend-translate (C++)<br/>llama.cpp"]
+    SL["Speech library<br/>transcribe.cpp"]
+  end
 
   subgraph Main["Main process"]
     SES[Session control and watchdogs]
@@ -154,6 +158,8 @@ flowchart TB
   ASR -->|open sentence| TR
   REF --> TR
   TR <--> MT
+  ASR <--> SL
+  REF <--> SL
   WAV --> SPK
   ASR --> SES
   TR --> SES
@@ -270,7 +276,7 @@ The [user guide](docs/USER_GUIDE.md) covers glossaries, speakers, data storage, 
 
 ## Building from source
 
-Requirements: Windows 11 x64, Node.js 22.12 or later, Git, CMake, Ninja and GCC (MinGW-w64).
+Requirements: Windows 11 x64, Node.js 22.18 or later, Git, CMake, Ninja and GCC (MinGW-w64).
 
 ```powershell
 git clone https://github.com/Sylvan24/Lecturiend.git
@@ -287,7 +293,8 @@ npm run dev
 
 - Recognition, translation, speaker tracking and term extraction run on the local computer. The application contains no
   telemetry and does not upload recordings, transcripts, documents or voice samples.
-- Network access is limited to downloads of models and term lists and to *Check for updates*, all of which are started by the user.
+- Network access is limited to downloads of models, term lists and engine updates and to *Check for updates*, all of which are started by the user. A check for
+  engine updates at startup can be enabled in the settings and is off by default.
 - Recordings, transcripts, glossaries, voice samples and models are stored in a data folder that the user selects.
 - Voices are enrolled only on explicit request. Deleting a voice also removes its samples from the database files and backups.
 - The local log contains technical messages but no captions, titles or file names.
@@ -311,7 +318,8 @@ need encryption.
 | [User guide](docs/USER_GUIDE.md) | [Architecture](docs/ARCHITECTURE.md) |
 | [Changelog](CHANGELOG.md) | [Building and releasing](docs/BUILD.md) |
 | [Release notes](docs/releases/0.2.0-rc.1.md) | [Benchmarks](docs/BENCHMARKS.md) |
-| [Licenses](docs/LICENSES.md) | [Contributing](CONTRIBUTING.md) |
+| [Licenses](docs/LICENSES.md) | [Engine updates](docs/ENGINE.md) |
+| | [Contributing](CONTRIBUTING.md) |
 
 ## License
 

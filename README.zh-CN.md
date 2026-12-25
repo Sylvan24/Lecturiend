@@ -67,6 +67,7 @@
 | **悬浮字幕** | 始终置顶的字幕窗口，字号、颜色、透明度和行数可调，可设置鼠标穿透。 |
 | **历史记录** | 全文搜索、编辑、与录音同步回放，并可重新进行更准确的转写，同时保留人工修改。 |
 | **导出** | SRT、WebVTT、Word、纯文本、Markdown、CSV、JSON。 |
+| **功耗显示** | 显示处理器和显卡的实测功率，以及 Lecturiend 增加功耗的估算值。自 0.2.0-rc.2 起提供。 |
 | **界面** | 中英文界面，浅色与深色主题，Mica 窗口材质，可选玻璃效果。 |
 
 <table>
@@ -125,7 +126,10 @@ flowchart TB
     TR[翻译控制]
   end
 
-  MT["lecturiend-translate (C++)<br/>llama.cpp"]
+  subgraph Bundle["引擎包，可单独更新"]
+    MT["lecturiend-translate (C++)<br/>llama.cpp"]
+    SL["语音库<br/>transcribe.cpp"]
+  end
 
   subgraph Main["主进程"]
     SES[会话控制与看门狗]
@@ -144,6 +148,8 @@ flowchart TB
   ASR -->|未完成的句子| TR
   REF --> TR
   TR <--> MT
+  ASR <--> SL
+  REF <--> SL
   WAV --> SPK
   ASR --> SES
   TR --> SES
@@ -246,7 +252,7 @@ flowchart TB
 
 ## 从源码构建
 
-需要 Windows 11 x64、Node.js 22.12 或更高版本、Git、CMake、Ninja 和 GCC（MinGW-w64）。
+需要 Windows 11 x64、Node.js 22.18 或更高版本、Git、CMake、Ninja 和 GCC（MinGW-w64）。
 
 ```powershell
 git clone https://github.com/Sylvan24/Lecturiend.git
@@ -261,7 +267,7 @@ npm run dev
 ## 隐私
 
 - 识别、翻译、说话人跟踪和术语提取均在本机进行。应用不包含遥测功能，不会上传录音、字幕、文档或声音样本。
-- 只有下载模型、下载词库和“检查更新”会访问网络，均由用户启动。
+- 只有下载模型、词库、引擎更新和“检查更新”会访问网络，均由用户启动。可在设置中开启启动时检查引擎更新，默认关闭。
 - 录音、字幕、术语表、声音样本和模型保存在用户选择的数据文件夹中。
 - 仅在用户明确操作后才会登记声音。删除声音时，数据库文件和备份中的样本也会一并清除。
 - 本地日志只包含技术信息，不包含字幕、标题和文件名。
@@ -283,7 +289,8 @@ npm run dev
 | [使用说明](docs/USER_GUIDE.zh-CN.md) | [系统架构](docs/ARCHITECTURE.md) |
 | [更新日志](CHANGELOG.md)（英文） | [构建与发布](docs/BUILD.md) |
 | [发布说明](docs/releases/0.2.0-rc.1.md) | [性能测试](docs/BENCHMARKS.md) |
-| [许可证](docs/LICENSES.md)（英文） | [参与贡献](CONTRIBUTING.md) |
+| [许可证](docs/LICENSES.md)（英文） | [引擎更新](docs/ENGINE.md)，[发布指南](docs/ENGINE_RELEASE.zh-CN.md)（中文） |
+| | [参与贡献](CONTRIBUTING.md) |
 
 ## 许可证
 
