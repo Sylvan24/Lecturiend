@@ -78,7 +78,7 @@ If a database was damaged, the original is kept as `lecturiend.damaged-<date>.db
 | Captions without translation | With little free memory, translation follows after the lecture. If translation failed repeatedly, transcribe the session again from *History* |
 | A model is damaged | The file has been removed. Download it again in *Settings* |
 | Data cannot be saved or the disk is full | Free disk space as soon as possible. Audio is buffered in memory for up to 17 minutes |
-| The data folder is not found at startup | Connect the drive that contains the data and select *Try again* |
+| The drive with your data is not connected | Connect the drive and select *Try again*, or choose another folder to start afresh. If only the folder was deleted, the setup page opens |
 | The database is damaged at startup | Restore the latest backup. Later lectures are listed as incomplete and can be transcribed again from their recordings |
 
 To report a problem, include the version, the steps before the problem and the log files. Do not attach recordings, transcripts or course material.

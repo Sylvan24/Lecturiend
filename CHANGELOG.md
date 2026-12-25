@@ -35,6 +35,7 @@ Release candidate, not published.
 - Terms in Chinese PDF files were split, Word tables were incomplete, and slides were read in the wrong order
 - Damaged or silent files stopped the processing of a queue
 - Long device names overlapped the arrow of the selection field
+- An error was displayed at startup if the data folder of a previous installation had been deleted; the setup page now opens instead
 
 The complete list is available in [docs/DEFECTS.md](docs/DEFECTS.md).
 

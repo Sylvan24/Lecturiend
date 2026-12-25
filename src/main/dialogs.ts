@@ -4,7 +4,7 @@ import { getSettings } from './settings'
 /** Native dialogs for situations without a page: application start and window close. */
 const words = {
   zh: {
-    folder: ['找不到数据文件夹', '录音和字幕保存在：\n{x}\n\n如果它在移动硬盘上，请先接上硬盘，再点“重试”。这里的数据没有被改动。'],
+    folder: ['存放数据的磁盘未连接', '录音和字幕保存在：\n{x}\n\n请先接上这个磁盘，再点“重试”；也可以选择其他文件夹重新开始。原有数据没有被改动。'],
     newer: ['这些数据由更新版本的 Lecturiend 创建', '为避免丢失内容，这个版本不会打开它们。请安装最新版本。数据没有被改动。'],
     unavailable: ['暂时无法打开字幕数据库', '可能是磁盘已满、没有写入权限，或文件正被其他程序占用。数据没有被改动。\n\n{x}'],
     damaged: ['字幕数据库已损坏或丢失', '录音文件单独保存，不受影响。损坏的数据库会改名保留，不会删除。\n\n'],
@@ -16,7 +16,7 @@ const words = {
     retry: '重试', other: '选择其他文件夹', quit: '退出', restore: '从备份恢复', fresh: '新建数据库', ok: '好', stop: '停止并退出', stay: '继续记录'
   },
   en: {
-    folder: ['The data folder was not found', 'Recordings and transcripts are in:\n{x}\n\nIf it is on a removable drive, connect it and try again. Nothing there has been changed.'],
+    folder: ['The drive with your data is not connected', 'Recordings and transcripts are in:\n{x}\n\nConnect this drive and try again, or choose another folder to start afresh. The existing data has not been changed.'],
     newer: ['This data was made by a newer version of Lecturiend', 'To avoid losing anything, this version does not open it. Please install the latest version. Nothing has been changed.'],
     unavailable: ['The transcript database cannot be opened right now', 'The disk may be full, the folder may be read-only, or another program may be using the file. Nothing has been changed.\n\n{x}'],
     damaged: ['The transcript database is damaged or missing', 'Recordings are separate files and not affected. A damaged database is kept under another name, not deleted.\n\n'],

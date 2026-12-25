@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { cleanSettings } from '../src/main/clean'
 import { moveData } from '../src/main/move'
-import { copyFor, renew, troubleOf } from '../src/main/open'
+import { copyFor, folderState, renew, troubleOf } from '../src/main/open'
 import { beforeUpdate, copyOf, NewerDatabase, SCHEMA, Store } from '../src/main/store'
 import { clean, textOf } from '../src/shared/clean-log'
 import type { Segment, Settings } from '../src/shared/types'
@@ -25,6 +25,20 @@ beforeEach(() => {
 const caption = (id: number, src: string, tgt = '', t0 = id * 1000): Segment => ({ id, t0, t1: t0 + 900, src, tgt, done: true })
 const wav = (id: string, seconds: number, at = dir): void => writeFileSync(join(at, `${id}.wav`), Buffer.alloc(44 + seconds * 32000, 1))
 const title = (): string => 'Recovered'
+
+describe('data folder at startup', () => {
+  it('uses an existing folder', () => expect(folderState(dir)).toBe('present'))
+
+  it('treats a deleted folder on an available drive as a new installation', () => {
+    expect(folderState(join(dir, 'LecturiendData'))).toBe('absent')
+    expect(folderState(join(dir, 'deleted', 'too', 'LecturiendData'))).toBe('absent')
+  })
+
+  it('distinguishes a disconnected drive, which may still contain recordings', () => {
+    const free = [...'ZYXWVUTSRQPONMLKJIHGFE'].find((c) => !existsSync(c + ':\\'))
+    expect(folderState(`${free}:\\LecturiendData`)).toBe('offline')
+  })
+})
 
 /** Database with the schema of the first versions and an unmarked user edit. */
 function oldDatabase(): string {

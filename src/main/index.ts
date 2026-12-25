@@ -19,10 +19,10 @@ import { log, logDir } from './log'
 import { extractChineseTerms, extractTerms, MaterialError, parseGlossary, readMaterial } from './materials'
 import { Downloader, isInstalled, missingFor, modelPath, modelStatus, removeModel } from './models'
 import { moveData } from './move'
-import { copyFor, renew, troubleOf } from './open'
+import { copyFor, folderState, renew, troubleOf } from './open'
 import { bin } from './paths'
 import { resolveTier, SessionRunner } from './session'
-import { ensureDataDirs, getSettings, saveDataDir, saveSettings } from './settings'
+import { ensureDataDirs, getSettings, saveDataDir, saveSettings, suggestDataDir } from './settings'
 import { Store } from './store'
 import { applyOverlay, applyTheme, closeForGood, createMain, look, mainWindow, overlayVisible, push, toggleOverlay, trusted } from './windows'
 
@@ -55,8 +55,15 @@ async function openData(): Promise<boolean> {
   for (;;) {
     const s = getSettings()
     try {
-      // Creating the folder again would suggest that all transcripts were lost.
-      if (s.onboarded && !existsSync(s.dataDir)) throw new Error('data folder missing')
+      const state = folderState(s.dataDir)
+      if (state === 'offline') {
+        if (s.onboarded) throw new Error('data drive missing')
+        // Nothing has been stored yet, so another drive can be used.
+        saveSettings({ dataDir: suggestDataDir() })
+      } else if (state === 'absent' && s.onboarded) {
+        log('data', 'data folder missing, setup restarted')
+        saveSettings({ onboarded: false })
+      }
       ensureDataDirs()
     } catch (e) {
       log('data', e)

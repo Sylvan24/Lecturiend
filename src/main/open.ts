@@ -1,5 +1,5 @@
 import { existsSync, renameSync, rmSync, statSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, parse } from 'node:path'
 import { beforeUpdate, copyOf, NewerDatabase, Store } from './store'
 
 /** Reason why the database cannot be opened. */
@@ -15,6 +15,15 @@ export function troubleOf(e: unknown): Trouble {
   if (e instanceof NewerDatabase) return 'newer'
   // SQLITE_CORRUPT and SQLITE_NOTADB; the higher bits contain the extended error code.
   return [11, 26].includes(((e as { errcode?: number }).errcode ?? 0) & 0xff) ? 'damaged' : 'unavailable'
+}
+
+/**
+ * State of the configured data folder. If only the folder is missing, it was deleted and the application starts like a
+ * new installation. If the drive is missing, it may be disconnected and still contain the recordings.
+ */
+export function folderState(dir: string): 'present' | 'absent' | 'offline' {
+  if (existsSync(dir)) return 'present'
+  return existsSync(parse(dir).root) ? 'absent' : 'offline'
 }
 
 /** Most recent backup that can replace a damaged database. */
