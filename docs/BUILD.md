@@ -81,11 +81,11 @@ the repository. Results are only comparable if no other program uses the GPU or 
 
 1. Update the version in `package.json` with `npm version --no-git-tag-version`. The application, the installer and the bill of materials read it from
    there. Update the version references in both README files, `CHANGELOG.md` and `docs/releases/<version>.md`.
-2. Complete the [release checklist](RELEASE_CHECKLIST.md).
-3. Commit, wait for CI, build the installer and verify it.
+2. Check the affected functions in the application, and update the known limitations in the release notes.
+3. Commit, wait for CI, build the installer and verify it with `scripts/smoke.mjs`.
 4. After approval by the project owner: create the tag `v<version>` and publish the release with its checksums.
 
-The update check reads the latest GitHub release without credentials and therefore requires a public repository. It compares versions and opens the release
-page; the application never downloads or executes updates.
+The update check reads the list of GitHub releases without credentials. Final versions are offered only final versions, pre-releases are also offered newer
+pre-releases. It opens the release page; the application never downloads or executes updates.
 
 **Code signing.** The installer is distributed without a code signature. Users verify it with the published SHA-256 checksum.

@@ -43,7 +43,7 @@ $env:LECTURIEND_USER_DATA = "$PWD\.dev\user"; npm run dev
 - Write comments in clear, concise English.
 - Explain intent, constraints, invariants, concurrency, resource ownership and the reasons for non-obvious decisions. Do not restate the code.
 - Use `/** ... */` for exported functions, classes and types whose purpose is not evident from the name.
-- Refer to a section of the [research log](docs/RESEARCH.md) if a value is based on a measurement.
+- State the measurement if a value is based on one.
 - Do not add change histories, personal notes or conversation to comments. This information belongs in the commit message.
 - Do not modify files in `native/third_party`.
 
@@ -65,7 +65,7 @@ separate identity.
 ## Performance and accuracy
 
 Changes that affect accuracy, latency, memory or energy consumption require measurements before and after the change. State the hardware, tier, recording, duration and number of runs. Verify tuned
-values on recordings that were not used for tuning. Unsuccessful experiments are welcome in the research log.
+values on recordings that were not used for tuning. Describe the results in the pull request.
 
 ## Commits
 

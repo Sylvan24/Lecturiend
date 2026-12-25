@@ -108,8 +108,7 @@ Linux (Buzz), or shared notes for a team (Otter).
 | **Your corrections are safe** | A second, more accurate transcription keeps what you have edited | Results are merged only when complete, and edited sections are preserved |
 
 Lecturiend does not train its own models; it combines [published models](#models) with its own native components. The
-[architecture](docs/ARCHITECTURE.md) explains the mechanisms, the [benchmarks](docs/BENCHMARKS.md) state the conditions of every value, and the
-[research log](docs/RESEARCH.md) documents what did not work.
+[architecture](docs/ARCHITECTURE.md) explains the mechanisms, and the [benchmarks](docs/BENCHMARKS.md) state the conditions of every value.
 
 ## Architecture
 
@@ -216,7 +215,7 @@ tracking enabled. Such a short sample shows the behavior of the pipeline, not a 
 - The third row used the processor of the same laptop. It is not a measurement of a low-end computer.
 
 Difficult audio is recognized less accurately. A distant microphone roughly doubled the error rate, and live Chinese meetings on
-the processor had 7 to 17 % incorrect characters. Methods, further results and corrections are documented in
+the processor had 7 to 17 % incorrect characters. Methods and further results are documented in
 [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ## Requirements
@@ -241,7 +240,6 @@ AMD hardware has not been tested.
 ## Installation
 
 1. Download `Lecturiend-Setup-0.2.0-rc.1.exe` from [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.2.0-rc.1).
-   While the repository is private, the page is visible only to people who have access to it.
 2. Compare the SHA-256 checksum of the installer with the value in the [release notes](docs/releases/0.2.0-rc.1.md):
 
    ```powershell
@@ -303,7 +301,7 @@ need encryption.
 - Overlapping speech is marked but not separated. People who speak very little may not receive a speaker label.
 - Without a graphics card, the final text and translation of long Chinese sentences may take 2 to 5 s.
 - Real microphones over a complete lecture, USB and Bluetooth device changes, and laptops without a graphics card have not been
-  verified. See the [release checklist](docs/RELEASE_CHECKLIST.md) for the exact status.
+  verified.
 - Recovery mechanisms reduce the risk of data loss but cannot exclude it. Keep a separate copy of important recordings.
 
 ## Documentation
@@ -312,8 +310,8 @@ need encryption.
 | --- | --- |
 | [User guide](docs/USER_GUIDE.md) | [Architecture](docs/ARCHITECTURE.md) |
 | [Changelog](CHANGELOG.md) | [Building and releasing](docs/BUILD.md) |
-| [Release notes](docs/releases/0.2.0-rc.1.md) | [Benchmarks](docs/BENCHMARKS.md) and [research log](docs/RESEARCH.md) |
-| [Licenses](docs/LICENSES.md) | [Contributing](CONTRIBUTING.md), [project status](docs/STATUS.md) and [resolved defects](docs/DEFECTS.md) |
+| [Release notes](docs/releases/0.2.0-rc.1.md) | [Benchmarks](docs/BENCHMARKS.md) |
+| [Licenses](docs/LICENSES.md) | [Contributing](CONTRIBUTING.md) |
 
 ## License
 

@@ -1,7 +1,7 @@
 # Architecture
 
-This document describes the processes, the processing pipelines and the main design decisions of Lecturiend. Section numbers in
-parentheses refer to the [research log](RESEARCH.md), which contains the measurements behind each decision.
+This document describes the processes, the processing pipelines and the main design decisions of Lecturiend.
+Measured results and their conditions are listed in [BENCHMARKS.md](BENCHMARKS.md).
 
 ## Processes
 
@@ -11,7 +11,7 @@ parentheses refer to the [research log](RESEARCH.md), which contains the measure
 | Recorder (utility process) | Writes audio to disk; has no other task |
 | Engine (utility process) | Follows the recording: recognition, refinement, translation control, speaker tracking |
 | `lecturiend-helper.exe` (C) | Audio capture, media decoding, GPU memory query, supervision of child processes through a job object |
-| `lecturiend-translate.exe` (C++) | Translation model for live sessions, controlled over stdin and stdout (27) |
+| `lecturiend-translate.exe` (C++) | Translation model for live sessions, controlled over stdin and stdout |
 | `llama-server.exe` (llama.cpp) | Translation model for files and fallback for live sessions; bound to 127.0.0.1 with a random port and key |
 | Renderer | Main window and floating captions; sandboxed, without access to Node.js |
 
@@ -73,14 +73,14 @@ sentence, an offline model decodes the audio again and replaces the text once: C
 tiers, its smaller variant (nano) in the others. If its output is empty, repetitive or inconsistent with the stream, the
 streaming text is kept (`chooseTranscript` in `text.ts`).
 
-**Chinese uses different refinement models.** Qwen3-ASR recognizes distant Chinese speech more accurately (25). For files, a Cohere model still
+**Chinese uses different refinement models.** Qwen3-ASR recognizes distant Chinese speech more accurately. For files, a Cohere model still
 provides word timestamps, glossary terms and protection against hallucinated text. In live sessions on a processor, Cohere nano
 refines every sentence, and Qwen3-ASR 0.6B is consulted only if nano and stream differ in at least a fifth of the characters
-(`doubtful` in `engine.ts`, 30). This step is omitted on battery power, with insufficient memory and during a backlog.
+(`doubtful` in `engine.ts`). This step is omitted on battery power, with insufficient memory and during a backlog.
 
 **Early detection of sentence ends.** When a speaker does not pause, the refinement model reads the open text every four seconds, on a
 processor only if it is fast enough. Text of a completed sentence is reused as final text. On a processor, refinement also starts 0.2 s
-into a pause, before the end of the sentence is confirmed (`earlyDue`, 16).
+into a pause, before the end of the sentence is confirmed (`earlyDue`).
 
 **Live translation follows words, not a timer.** It runs after a number of new words, at the end of a clause and during a pause, when the
 open sentence is translated completely; the result is reused if the sentence ends there. The common prefix of two consecutive translations is
@@ -90,28 +90,28 @@ locked and becomes the forced beginning of the next one. The unstable end is sho
 sentences wait for translation, the newest is processed first. After the end of a recording, everything runs at full quality.
 
 **Glossary terms are verified rather than boosted.** The published speech library has no glossary support for this model.
-`native/transcribe.patch` adds it: text is decoded without boosting, and each candidate position is then scored with and without the term
-(15), supported by the acoustic similarity to earlier instances (20). `scripts/build-recognizer.mjs` builds the library from pinned
+`native/transcribe.patch` adds it: text is decoded without boosting, and each candidate position is then scored with and without the term, supported by the acoustic similarity to earlier instances. `scripts/build-recognizer.mjs` builds the library from pinned
 source. Without a compiler, the published library is used and terms are restored from the streaming transcript (`restoreTerms`).
 
 ## Translation
 
-**Incremental verification.** `lecturiend-translate` receives the previous translation as a draft and verifies several tokens per step (27).
+**Incremental verification.** `lecturiend-translate` receives the previous translation as a draft and verifies several tokens per step.
 Final text always uses the most likely token; drafts retain the displayed wording if it is almost as likely.
 
 **Context as a conversation.** Preceding sentences are presented as a conversation that has already taken place. This allows the KV cache to be
-reused and is more accurate than background text in the prompt (2). Hy-MT3 is a dedicated translation model that supports
+reused and is more accurate than background text in the prompt. Hy-MT3 is a dedicated translation model that supports
 terminology; only terms that occur in the sentence are included.
 
 **Term lists.** `packs.ts` downloads the lists named in `shared/packs.ts`, and `pack-formats.ts` converts each publisher's format, removes annotations and omits everyday words, whose
 translation depends on the sentence. Lists are stored in the glossary table with the prefix `pack:` and marked `quiet`: they are used for translation only, because thousands of unspoken terms
-would reduce recognition accuracy (15). `matchTerms` finds candidates by their first word, so that a sentence is matched in well under a millisecond.
+would reduce recognition accuracy. `matchTerms` finds candidates by their first word, so that a sentence is matched in well under a millisecond.
 
 ## Speakers
 
-Sample-prompted tracking (`speakers.ts`) is described in section 1 of the research log, including accuracy and limits. Voices are anonymous numbers
+**Sample-prompted tracking** (`speakers.ts`). The diarization model numbers speakers anew in every block of audio. A short voice sample of each known speaker therefore
+precedes every block, which keeps identities stable over a whole lecture. A second model compares voices before an enrolled name is applied. Voices are anonymous numbers
 until the user names them, are stored only locally, and are recognized in later sessions only after explicit enrollment. After a file or lecture,
-every caption is compared with the average voice of each speaker (`recheck.ts`, 31 and 35).
+every caption is compared with the average voice of each speaker (`recheck.ts`).
 
 ## File pipeline
 
@@ -124,7 +124,7 @@ those of an interrupted lecture. Files wait in a queue and yield to live session
 identical settings (`Kept`, `spare`) and ends when the queue is empty or a live session needs the memory.
 
 **Second transcription.** A new transcript is created as a hidden session on the same recording. When it is complete, `merge.ts` divides both
-transcripts at common cuts and takes each section from one of them. Sections with user edits are preserved (29), and the previous version is kept.
+transcripts at common cuts and takes each section from one of them. Sections with user edits are preserved, and the previous version is kept.
 
 **Subtitles** are created during export (`subtitles.ts`): at most 42 columns per line, divided at suitable positions, with extended display
 time where possible. The text itself is not changed.
@@ -139,7 +139,7 @@ selection by the user is not changed.
 
 Renderers are sandboxed, have no Node.js access and are restricted by a content security policy. The main process verifies the sender of every
 request, and only files exported by the application can be revealed in Explorer. Electron fuses restrict the packaged executable
-to its own archive. Models are pinned to a commit and a SHA-256 checksum. Network access is limited to model downloads and the
+to its own archive. Models are pinned to a commit and a SHA-256 checksum. Network access is limited to downloads of models and term lists and the
 update check, which only compares version numbers.
 
 ## User interface

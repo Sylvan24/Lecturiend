@@ -1,7 +1,6 @@
 # Benchmarks
 
-This document contains the reproducible measurements of Lecturiend. The experiments behind them, including rejected approaches, are described in the
-[research log](RESEARCH.md).
+This document contains the reproducible measurements of Lecturiend and the conditions under which they were obtained.
 
 ## Conditions
 
@@ -38,7 +37,7 @@ First 60 s of the development set in real time with speaker tracking, English to
 Two further runs of the last row with other programs active showed a word latency of 1351 ms.
 
 A 60 s sample indicates how the pipeline behaves, not a general error rate. On a more difficult passage of the evaluation set, the final WER was 10.6 % (balanced
-tier, one run). An earlier version reached 6.1 % over 15 min of the development set (see [Earlier versions](#earlier-versions)).
+tier, one run). An earlier version reached 6.1 % over 15 min of the development set.
 
 Further results from earlier versions of the pipeline:
 
@@ -69,19 +68,31 @@ Complete recordings, balanced tier unless stated otherwise:
 | --- | --- | --- | --- | --- | --- |
 | Conference talks, development set | 53 min | 55 s | 4.0 % | 58.9 | 2.1 Wh |
 | Conference talks, evaluation set | 53 min | 54 to 66 s | 8.2 % | 58.6 | 2.0 to 2.4 Wh |
-| Chinese, read sentences | 28 min | 33 s | 3.5 % | 25.2 | see correction |
-| TED talks (TED-LIUM long-form test, CC BY-NC-ND, local use only) | 78 min | 96 s | 2.1 % | not available | see correction |
+| Chinese, read sentences | 28 min | 33 s | 3.5 % | 25.2 | not measured |
+| TED talks (TED-LIUM long-form test, CC BY-NC-ND, local use only) | 78 min | 96 s | 2.1 % | not available | not measured |
 | Conference talks, no graphics card, fast model | 4 min | 42 s | 2.6 % | | |
 | Conference talks, no graphics card, accurate model | 4 min | 74 s | 2.6 % | | |
-
-> **Correction.** Earlier versions of this document reported 1.0 to 1.2 Wh per hour of audio. These values were too low, because the GPU had not returned to idle before the reference
-> measurement. With idle power measured before program start and model loading included, the evaluation set requires 2.4 Wh. The values for read Chinese and TED talks were obtained
-> with the old method and have been removed.
 
 - **Queues:** Three files of 40 s took 8.8 s in one queue and 16.1 s individually, because models remain loaded.
 - **Long recording:** An MP3 file of 3 h 33 min (the development set, repeated four times) was transcribed with a pause, a terminated engine, an intermediate live session, a terminated
   application and two restarts. The 2037 captions contained no overlaps, repetitions or untranslated text. The WER was 4.1 to 4.7 % in each repetition, the working memory of the
   engine 0.43 to 0.51 GB.
+
+## Effect of individual techniques
+
+| Technique | Conditions | Without | With |
+| --- | --- | --- | --- |
+| Verification of glossary terms, correct terms | Evaluation set, accurate refinement model | 57.9 % | 77.4 % |
+| Verification of glossary terms, WER | Same run | 9.37 % | 8.75 % |
+| Incremental translation, decoding steps | 100 s of English talks, processor only | 903 | 424 |
+| Incremental translation, silence detection and passive waiting, additional processor power | Same recording, one run each | 35.2 W | 23.8 W |
+| Term list of the matching subject, chrF of the translation | 416 sentences of the evaluation set, reference text as input | 50.80 | 51.74 |
+| Term lists of unrelated subjects, chrF of the translation | Same sentences | 50.80 | 49.91 |
+
+## Speakers
+
+In files with one distant microphone and four to seven participants, 7 to 24 % of the words were attributed to the wrong speaker or to none (ten meetings). Live sessions are less
+accurate; a second transcription improves the result.
 
 ## Memory
 
@@ -106,46 +117,3 @@ The interface used 0.4 % of the GPU while captions were running with glass effec
 | Engine process terminated | Captions continued after 5.5 s; the recording was identical to the source |
 | Application terminated during a 28 s session | Missing captions completed within 6.4 s after restart |
 | Page crashed | Restored within 4 s including transcript and clock |
-
-## Earlier versions
-
-Measured on 2026-12-23. Version 0.1.0 was measured while a 3D game used about half of the GPU, so its GPU latencies are not comparable.
-
-| Version, tier, first 60 s | WER, live | WER, final | BLEU | chrF | Word latency | Final translation |
-| --- | --- | --- | --- | --- | --- | --- |
-| Later 0.1 build with speaker tracking, balanced | 5.0 % | 2.9 % | 48.8 | 49.2 | 172 ms | 267 / 388 ms |
-| Later 0.1 build with speaker tracking, light | 5.0 % | 2.9 % | 52.6 | 51.6 | 179 ms | 214 / 398 ms |
-| Later 0.1 build with speaker tracking, no graphics card | 4.3 % | 4.3 % | 49.3 | 48.9 | 509 ms | 900 / 1410 ms |
-| 0.1.0, balanced | 5.0 % | 2.9 % | 48.5 | 49.7 | 175 ms | 504 / 1141 ms |
-| 0.1.0, light | 5.0 % | 2.9 % | 52.1 | 50.9 | 176 ms | 484 / 731 ms |
-| 0.1.0, no graphics card, no live translation | 4.3 % | 4.3 % | 42.5 | 40.2 | 466 ms | 1713 / 4325 ms |
-
-| 15 min, balanced tier | WER, live | WER, final | BLEU | chrF | Final translation |
-| --- | --- | --- | --- | --- | --- |
-| Later 0.1 build with speaker tracking, 138 captions | 10.1 % | 6.1 % | 56.0 | 49.4 | 272 / 1207 ms |
-| 0.1.0, 136 captions | 9.9 % | 6.0 % | 54.0 | 46.8 | 475 / 1726 ms |
-
-During the first two minutes of the first run, other tests on the same GPU caused a backlog of 14 s, which was resolved automatically.
-
-**Individual models**
-
-| Speech recognition, 117 utterances | WER | Speed on the GPU |
-| --- | --- | --- |
-| Qwen3-ASR 1.7B | 6.8 % | 15x real time |
-| Parakeet TDT 0.6B v3 (not used) | 8.0 % | 71x |
-| Qwen3-ASR 0.6B | 8.8 % | 19x |
-| Nemotron 3.5 ASR Streaming 0.6B | 10.3 % | 26x |
-
-| Translation, 60 sentences | BLEU | chrF | Median time |
-| --- | --- | --- | --- |
-| Hy-MT3 1.8B Q8 with preceding sentences | 56.3 | 52.3 | 344 ms |
-| Hy-MT3 1.8B Q8 without | 55.3 | not recorded | not recorded |
-| Hy-MT3 7B Q4 with preceding sentences | 53.1 | 49.7 | 702 ms |
-
-**Simulated small computers**, 32 s, processor restricted to the given cores:
-
-| Cores | Word latency | Final translation |
-| --- | --- | --- |
-| 4 performance cores, before conversation context | 562 ms | 1930 / 2577 ms |
-| 4 efficiency cores, before conversation context | 853 ms | 7588 / 9355 ms |
-| 4 efficiency cores, with conversation context | 825 ms | 5567 / 6265 ms |

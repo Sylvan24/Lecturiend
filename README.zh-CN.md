@@ -98,7 +98,7 @@
 | **识别崩溃，录音不断** | 强制结束识别进程后 **5.5 秒**字幕恢复，录音完整 | 录音在独立进程中运行，与识别之间只通过磁盘上的音频文件连接 |
 | **你的修改不会丢** | 重新精细转写后，手动改过的内容仍保留 | 结果完整后才合并，已编辑的部分保持不变 |
 
-Lecturiend 不自行训练模型，而是把[已公开的模型](#模型)与自研原生组件结合起来。实现原理见[系统架构](docs/ARCHITECTURE.md)，每个数字的测试条件见[性能测试](docs/BENCHMARKS.md)，失败的尝试也写在[研究日志](docs/RESEARCH.md)里（均为英文）。
+Lecturiend 不自行训练模型，而是把[已公开的模型](#模型)与自研原生组件结合起来。实现原理见[系统架构](docs/ARCHITECTURE.md)，每个数字的测试条件见[性能测试](docs/BENCHMARKS.md)（均为英文）。
 
 ## 系统架构
 
@@ -196,7 +196,7 @@ flowchart TB
 - **额外功耗与能耗** 指处理器封装和 GPU 高于空闲状态的部分，由硬件计数器读取，不包括屏幕、内存和电源，也不是整机功耗。单次读数的不确定度为 1 至 1.5 W。
 - 第三行使用同一台笔记本的处理器测得，并非低配置电脑的实测结果。
 
-音频条件较差时，识别准确率会下降。麦克风距离较远时错误率约增加一倍；在处理器上实时识别中文会议时，错误字符占 7 % 至 17 %。测量方法、更多结果和更正记录见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)（英文）。
+音频条件较差时，识别准确率会下降。麦克风距离较远时错误率约增加一倍；在处理器上实时识别中文会议时，错误字符占 7 % 至 17 %。测量方法和更多结果见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)（英文）。
 
 ## 系统要求
 
@@ -218,7 +218,7 @@ flowchart TB
 
 ## 安装
 
-1. 从 [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.2.0-rc.1) 下载 `Lecturiend-Setup-0.2.0-rc.1.exe`。仓库目前为私有，只有拥有访问权限的人才能看到该页面。
+1. 从 [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.2.0-rc.1) 下载 `Lecturiend-Setup-0.2.0-rc.1.exe`。
 2. 将安装包的 SHA-256 与[发布说明](docs/releases/0.2.0-rc.1.md)中的值比对：
 
    ```powershell
@@ -273,7 +273,7 @@ npm run dev
 - 仅支持英语和简体中文。
 - 多人同时说话时会加以标注，但不会分离文字。说话很少的人可能没有编号。
 - 没有独立显卡时，较长中文句子的定稿和译文可能需要 2 至 5 秒。
-- 尚未验证：使用真实麦克风完整听完一堂课、USB 与蓝牙设备的插拔、没有独立显卡的笔记本。确切状态见[发布检查清单](docs/RELEASE_CHECKLIST.md)（英文）。
+- 尚未验证：使用真实麦克风完整听完一堂课、USB 与蓝牙设备的插拔、没有独立显卡的笔记本。
 - 恢复机制可以降低数据丢失的风险，但无法完全排除。重要录音请另行备份。
 
 ## 文档
@@ -282,8 +282,8 @@ npm run dev
 | --- | --- |
 | [使用说明](docs/USER_GUIDE.zh-CN.md) | [系统架构](docs/ARCHITECTURE.md) |
 | [更新日志](CHANGELOG.md)（英文） | [构建与发布](docs/BUILD.md) |
-| [发布说明](docs/releases/0.2.0-rc.1.md) | [性能测试](docs/BENCHMARKS.md)与[研究日志](docs/RESEARCH.md) |
-| [许可证](docs/LICENSES.md)（英文） | [参与贡献](CONTRIBUTING.md)、[项目状态](docs/STATUS.md)与[已修复缺陷](docs/DEFECTS.md) |
+| [发布说明](docs/releases/0.2.0-rc.1.md) | [性能测试](docs/BENCHMARKS.md) |
+| [许可证](docs/LICENSES.md)（英文） | [参与贡献](CONTRIBUTING.md) |
 
 ## 许可证
 
