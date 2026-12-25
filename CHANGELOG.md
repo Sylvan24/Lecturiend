@@ -1,35 +1,61 @@
 # Changelog
 
-Versions follow [Semantic Versioning](https://semver.org). Nothing has been published yet.
+All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
+project uses [Semantic Versioning](https://semver.org).
 
-## 0.2.0-rc.1, 2026-12-24 (release candidate)
+## [0.2.0-rc.1] - 2026-12-24
 
-First candidate with an installer meant for others. The faults behind these changes are in [docs/DEFECTS.md](docs/DEFECTS.md).
+Release candidate, not published.
 
-### Protection of recordings and transcripts
-- Transcripts from before the app marked corrections are kept for good when a lecture is transcribed again, and can be brought back.
-- A copy of the database every day and before every change of its layout. A damaged database can be replaced by the copy; the damaged file is kept.
-- Settings survive a power failure. A missing data folder is asked about and never replaced by an empty one.
-- Sound waits in memory for up to 17 minutes while the disk is full.
-- Moving the data folder either works completely or changes nothing.
-- An edit made while the captions were renewed is given back and never put into another caption.
+### Added
 
-### Recording and recognition
-- A recorder, engine or translator that hangs is replaced, not only one that crashes.
-- "No sound arrives" is shown when that is so. Missing time is noted in the transcript.
-- The app goes back to the chosen device when it returns, and copes with sleep.
-- A damaged model is found and can be downloaded again.
+- Live translation with incremental verification of earlier translations
+- Transcription of audio and video files with a queue, pausing and recovery
+- Second transcription of recorded sessions that preserves manual edits
+- Speaker verification after the end of a recording
+- Glossary support for the refinement models, and term extraction from Chinese documents
+- Daily database backups and a recovery dialog for damaged databases, settings and missing data folders
+- Reporting of audio gaps and of devices that deliver no audio
+- Local error log without captions, titles or file names
+- Installer that does not require administrator rights and preserves user data during removal
+- License texts, checksums and a bill of materials for all distributed components
 
-### Files and course material
-- Clear reasons for damaged files, files without sound and full disks. One bad file does not stop the others.
-- Chinese PDFs, tables and text boxes in Word, and the order of slides are read correctly. Terms are found in Chinese text.
+### Changed
 
-### App
-- The page picks up a running lecture after a failure. Closing the window during a lecture asks first.
-- A log without captions, titles or names of files; Settings opens its folder.
-- Stricter rules for the pages and the packaged program; complete licence texts.
-- Installer: no administrator rights, any folder, keeps recordings and transcripts when the app is removed.
+- Processes that stop responding are replaced in the same way as crashed ones
+- Up to 17 minutes of audio are buffered in memory while the disk is full
+- Relocating the data folder either succeeds completely or is reverted
+- The selected audio device is used again after it has been reconnected
+- The live page takes over a running session after a reload, and closing the window during a lecture requires confirmation
 
-## 0.1.0, 2026-12-24
+### Fixed
 
-Internal version, not published: live captions and translation, recording, speakers, glossaries, files, history and exports.
+- Manual edits could be lost or assigned to the wrong caption after a second transcription
+- Reopening a recording after an error could truncate it
+- Terms in Chinese PDF files were split, Word tables were incomplete, and slides were read in the wrong order
+- Damaged or silent files stopped the processing of a queue
+- Long device names overlapped the arrow of the selection field
+
+The complete list is available in [docs/DEFECTS.md](docs/DEFECTS.md).
+
+### Security
+
+- Requests to the main process are accepted only from pages of the application
+- Strict content security policy, sandboxed renderers and Electron fuses in the packaged application
+- Deleted sessions and voice samples are also removed from backups
+
+### Known issues
+
+- The installer is not code-signed, so Windows SmartScreen may display a warning
+- Real microphones over a complete lecture, device changes, and computers without a dedicated graphics card have not been verified
+- Overlapping speech is not separated, and participants who speak little may not receive a speaker label
+- See [docs/STATUS.md](docs/STATUS.md) for all known limitations
+
+## [0.1.0] - 2026-12-24
+
+Internal version, not published.
+
+### Added
+
+- Live captions and translation between English and Simplified Chinese
+- Recording, speaker labels, glossaries, floating captions, history and export

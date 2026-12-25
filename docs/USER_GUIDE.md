@@ -1,88 +1,93 @@
-# Lecturiend 使用说明
+# User guide
 
-适用于 0.2.0-rc.1（候选版本）。
+**English** | [简体中文](USER_GUIDE.zh-CN.md)
 
-## 安装
+This guide applies to version 0.2.0-rc.1.
 
-1. 运行 `Lecturiend-Setup-0.2.0-rc.1.exe`。不需要管理员权限，可以选择安装位置，路径可以包含中文。
-2. 安装包没有代码签名，Windows 可能显示“已保护你的电脑”。请先核对文件的 SHA-256 与发布说明一致：
+## Installation
+
+1. Compare the SHA-256 checksum of the installer with the [release notes](releases/0.2.0-rc.1.md):
 
    ```powershell
    Get-FileHash .\Lecturiend-Setup-0.2.0-rc.1.exe
    ```
 
-   一致的话，点“更多信息”，再点“仍要运行”。不需要关闭 Defender 或 SmartScreen。
-3. 首次启动时选择课堂语言，下载离线模型（约 4 到 8 GB，取决于电脑）。国内网络可以勾选镜像。下载中断后可以继续。
+2. Run the installer. Administrator rights are not required, and any installation folder can be selected. The installer is not code-signed, so Windows may display
+   "Windows protected your PC". If the checksum matches, select *More info* and *Run anyway*. Do not disable Defender or SmartScreen.
+3. On first start, select the language spoken in your lectures and download the models (2.6 to 9.9 GB, depending on the computer and the language). Interrupted downloads
+   can be resumed. A mirror for users in China is available.
 
-模型下载完成后，可以一直断网使用。
+After the download, Lecturiend works without a network connection.
 
-**需要**：Windows 11，64 位；建议 16 GB 内存。有 4 GB 以上显存的 NVIDIA 显卡更快更准；没有独立显卡也能用。
+**Requirements:** Windows 11, 64-bit; 16 GB of memory recommended. An NVIDIA graphics card with at least 4 GB of memory improves speed and accuracy but is not required.
 
-## 上课
+## Live lectures
 
-1. 选择声音来源：**电脑声音**（网课、会议、视频）或**麦克风**（现场听课）。
-2. 点“开始听课”。灰色的字是还没说完的句子，说完后会校正一次并定稿。
-3. 需要时点“打开悬浮字幕”。
-4. 下课点“结束”。最后几句处理完后，记录会出现在“历史记录”里。
+1. Select the audio source: *Computer audio* for online lectures, meetings and videos, or *Microphone* for lectures in the room.
+2. Select *Start listening*. Dimmed text belongs to a sentence that is still in progress. It is corrected once when the sentence ends.
+3. Select *Open floating captions* to display captions above other windows.
+4. Select *Finish* at the end. After the last sentences have been processed, the session appears in *History*.
 
-录音前请确认讲课者和学校允许。
+Make sure that the lecturer and the institution permit recording.
 
-**顶部出现“现在没有收到声音”**：这段时间确实没有录到。检查麦克风是否被拔出、静音或被系统禁止（Windows 设置 > 隐私和安全性 > 麦克风）。声音恢复后提示会自动消失。
+**"No sound is arriving"** means that nothing is being recorded at this moment. Check whether the microphone is disconnected, muted or blocked (Windows Settings > Privacy & security >
+Microphone). The notice disappears when audio arrives again.
 
-## 转写文件
+## Audio and video files
 
-在“历史记录”点“转写音视频文件”，或把文件拖进去，一次可以选多个。原文件不会被修改。可以暂停，关闭程序后也能继续。
-受版权保护（DRM）的文件无法读取。
+Open *History* and select *Transcribe files*, or drop one or more files onto the page. Source files are not modified. Jobs can be paused and continue after a restart of the
+application. Files with copy protection (DRM) cannot be read.
 
-## 课后
+## After the lecture
 
-- 双击文字即可修改。你改过的内容在重新转写后也会保留。
-- “重新精细转写”用最准确的方式再听一遍录音，不满意可以换回上一版。
-- 点说话人的名字可以命名、合并，或者记住这个声音，以后上课自动认出。请先征得本人同意。
-- 可导出 SRT、WebVTT、Word、TXT、Markdown、CSV、JSON。
-- 记录里如果有“录音有缺失”，那是当时真的没录到的时间，例如电脑睡眠。
+- **Edit:** Double-click the text. Edits are preserved during a second transcription.
+- **Transcribe again in depth:** Processes the recording once more with the most accurate method. You can return to the previous version.
+- **Speakers:** Select the name of a speaker to rename or merge speakers, or to remember the voice for later lectures. Ask the person for consent first.
+- **Export:** SRT, WebVTT, Word, plain text, Markdown, CSV and JSON.
+- **"Sound is missing"** marks periods that were not recorded, for example during system sleep.
 
-## 术语表
+## Glossaries
 
-可启用内置学科，导入 CSV 或 TXT，也可以从 PDF、Word（.docx）、PowerPoint（.pptx）课件提取术语。提取结果请检查后再保存。扫描版 PDF 没有文字，无法提取。
+Enable built-in subjects, import CSV or TXT files, or extract terms from PDF, Word (.docx) and PowerPoint (.pptx) files. Review extracted terms before saving. Scanned PDF files contain
+no text and cannot be used. Recognition uses the first 120 active terms, your own terms first; translation uses all of them.
 
-## 数据在哪里
+## Data storage
 
-- **录音、字幕、术语表、声音样本、模型**：数据文件夹，默认名为 `LecturiendData`。位置在“设置 > 存储”中查看和更改。
-- **设置和日志**：`%APPDATA%\Lecturiend`。日志在其中的 `logs` 文件夹，也可以从“设置 > 关于 > 打开日志文件夹”进入。日志只记录错误，不含字幕、标题和录音。
+| Data | Location |
+| --- | --- |
+| Recordings, transcripts, glossaries, voice samples, models | Data folder, named `LecturiendData` by default. *Settings > Storage* displays and changes the location |
+| Settings and log | `%APPDATA%\Lecturiend`. The log is also available through *Settings > About > Open log folder* |
 
-除了下载模型和你主动点“检查更新”，程序不联网。
+The log contains technical messages but no captions, titles or recordings. The application accesses the network only to download models and when you select *Check for updates*.
 
-程序每天自动备份一次字幕数据库，录音文件不备份。重要的课请自己另存一份：退出程序后，复制整个 `LecturiendData` 文件夹。
+The transcript database is backed up daily. **Recordings are not backed up.** To create a complete copy, quit the application and copy the data folder.
 
-如果数据库损坏过，损坏的文件会以 `lecturiend.damaged-日期.db` 保留在数据文件夹里，其中仍有旧内容。确认不需要后可以自己删除。
+If a database was damaged, the original is kept as `lecturiend.damaged-<date>.db` in the data folder. It still contains the previous content and can be deleted when it is no longer needed.
 
-## 更新和卸载
+## Updating and uninstalling
 
-- **更新**：先结束正在进行的听课，再直接运行新的安装包，记录和设置都会保留。程序不会自动更新。更新后不要再用旧版本打开数据。
-- **卸载**：在 Windows 设置中卸载。录音、字幕、模型**不会**被删除。如果不再需要，请自己删除数据文件夹和 `%APPDATA%\Lecturiend`。
+- **Update:** Finish the current session and run the new installer. Transcripts and settings are preserved. The application does not update itself. Do not open the data with an
+  older version afterwards.
+- **Uninstall:** Use the Windows settings. Recordings, transcripts and models are **not** deleted. To remove them, delete the data folder and `%APPDATA%\Lecturiend`.
 
-## 常见问题
+## Troubleshooting
 
-**字幕越来越慢。** 在“设置”中选更轻的档位，关掉其他占用显卡的程序。录音不受影响，课后可以补全。
+| Problem | Solution |
+| --- | --- |
+| Captions fall behind | Select a lighter performance level in *Settings* and close other programs that use the graphics card. The recording is not affected and can be completed later |
+| Captions without translation | With little free memory, translation follows after the lecture. If translation failed repeatedly, transcribe the session again from *History* |
+| A model is damaged | The file has been removed. Download it again in *Settings* |
+| Data cannot be saved or the disk is full | Free disk space as soon as possible. Audio is buffered in memory for up to 17 minutes |
+| The data folder is not found at startup | Connect the drive that contains the data and select *Try again* |
+| The database is damaged at startup | Restore the latest backup. Later lectures are listed as incomplete and can be transcribed again from their recordings |
 
-**只有原文，没有译文。** 空闲内存不足时，译文会在结束后补上。如果提示翻译多次失败，课后在历史记录里重新转写。
+To report a problem, include the version, the steps before the problem and the log files. Do not attach recordings, transcripts or course material.
 
-**提示模型损坏。** 损坏的文件已被移除，在“设置”中重新下载即可。
+## Known limitations
 
-**提示“无法保存”或磁盘已满。** 尽快腾出空间。声音会先保留在内存里，最多约 17 分钟。
-
-**启动时提示找不到数据文件夹。** 数据在移动硬盘上时，接上硬盘后点“重试”。
-
-**启动时提示数据库损坏。** 可以恢复最近的备份；备份之后的课程会作为“未完成”的记录列出，可以从录音重新转写。
-
-**反馈问题。** 附上日志文件夹里的文件、版本号和出现问题前的操作。
-
-## 已知限制
-
-- 只支持英语和简体中文互译。
-- 远处的麦克风会让错误率增加一倍左右；很短的中文句子容易听错。
-- 多人同时说话时会标为“多人”，文字不会分开；说话很少的人可能没有编号。
-- 没有独立显卡时，中文定稿会晚 2 到 5 秒。
-- 蓝牙耳机、USB 麦克风的插拔和电脑睡眠只做过模拟测试，没有逐一用真实设备验证。
-- 没有在 AMD 显卡、8 GB 内存或没有独立显卡的真实笔记本上测试过。
+- Only English and Simplified Chinese are supported.
+- A distant microphone approximately doubles the error rate. Very short Chinese sentences are often misrecognized.
+- Overlapping speech is marked as several speakers but not separated. People who speak very little may not receive a number.
+- Without a dedicated graphics card, final Chinese text may take 2 to 5 s.
+- Bluetooth and USB device changes and system sleep have only been simulated.
+- Computers with AMD graphics, with 8 GB of memory or without a dedicated graphics card have not been tested.

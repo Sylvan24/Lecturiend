@@ -1,117 +1,150 @@
 # Architecture
 
+This document describes the processes, the processing pipelines and the main design decisions of Lecturiend. Section numbers in
+parentheses refer to the [research log](RESEARCH.md), which contains the measurements behind each decision.
+
+## Processes
+
+| Process | Responsibility |
+| --- | --- |
+| Main (Electron) | Windows, settings, model downloads, database, export, supervision of all other processes |
+| Recorder (utility process) | Writes audio to disk; has no other task |
+| Engine (utility process) | Follows the recording: recognition, refinement, translation control, speaker tracking |
+| `lecturiend-helper.exe` (C) | Audio capture, media decoding, GPU memory query, supervision of child processes through a job object |
+| `lecturiend-translate.exe` (C++) | Translation model for live sessions, controlled over stdin and stdout (27) |
+| `llama-server.exe` (llama.cpp) | Translation model for files and fallback for live sessions; bound to 127.0.0.1 with a random port and key |
+| Renderer | Main window and floating captions; sandboxed, without access to Node.js |
+
 ```mermaid
-flowchart LR
-  A[WASAPI capture<br/>C helper] -->|16 kHz PCM| W[(Recording<br/>WAV on disk)]
-  F[Audio or video file] -->|C helper, Media Foundation| W
-  W --> V[Voice activity<br/>Silero]
-  V --> S[Streaming recognition<br/>Nemotron 3.5]
-  W --> P[Speaker tracking<br/>Nemotron 3 Diarization, CAM++]
-  S -->|words as they are spoken| U[Captions]
+flowchart TB
+  A["Audio capture<br/>WASAPI"] -->|16 kHz PCM| W[("Recording<br/>WAV on disk")]
+  F["Audio or video file"] -->|"Media Foundation,<br/>built-in Ogg support"| W
+  W --> V["Voice activity<br/>Silero VAD"]
+  V --> S["Streaming recognition<br/>Nemotron 3.5 ASR"]
+  W --> P["Speaker tracking<br/>Nemotron 3 Diarization, CAM++"]
+  S -->|live text| U[Captions]
   S --> G[Segmenter]
-  G -->|one sentence of audio| R[Refinement with glossary<br/>Cohere Transcribe 2.0]
-  R --> T[Translation<br/>Hy-MT3 in llama.cpp]
-  S -->|unfinished sentence| T
+  G -->|audio of one sentence| R["Refinement<br/>Cohere Transcribe, Qwen3-ASR"]
+  R --> T["Translation<br/>Hy-MT3"]
+  S -->|open sentence| T
   T --> U
-  P -->|who said it| U
-  U --> D[(SQLite)]
+  P -->|speaker| U
+  U --> D[("SQLite")]
 ```
 
-| Process | Contents |
+## Source layout
+
+| Path | Contents |
 | --- | --- |
-| Main (Electron) | Windows, settings, model downloads, database, export, restarts the other processes |
-| Recorder (utility process) | Writes the sound to disk and does nothing else |
-| Engine (utility process) | Follows the recording: recognition, refinement, translation, speakers |
-| `lecturiend-helper.exe` (C) | Microphone and loopback capture; decoding of media files; job object that ends its children with the app |
-| `lecturiend-translate.exe` (C++) | Translation model for live captions, over standard input and output. Checks the earlier translation instead of writing it again (RESEARCH.md, 27) |
-| `llama-server.exe` (C++) | Translation model for files, and the fallback for live captions. Bound to 127.0.0.1 with a random port and key |
-| Renderer | Main window and floating captions, sandboxed, no Node access |
+| `src/main` | Main process: session control (`session.ts`), storage (`store.ts`, `open.ts`), settings, models, import and export |
+| `src/recorder` | Entry point of the recorder process |
+| `src/engine` | Live pipeline (`engine.ts`), file pipeline (`batch.ts`), models, segmentation, speakers, text processing |
+| `src/renderer` | React user interface |
+| `src/shared` | Types, IPC interface (`api.ts`), model catalog (`catalog.ts`), session planning (`plan.ts`) |
+| `src/preload` | Bridge between renderer and main process |
+| `native` | C and C++ components, the transcribe.cpp patch and third-party sources |
+| `scripts` | Setup, native builds, license collection, release metadata, smoke test |
+| `bench` | Benchmarks and scoring |
+| `tests` | Unit tests |
 
-## Decisions
+## Recording and recovery
 
-**A process that hangs is treated like one that crashed** (`session.ts`). Recorder and engine report every second. The recorder is replaced after 15 s
-without a report, the engine after 90 s (240 s while it loads models), the translator after 75 s without an answer. Pauses between attempts
-grow, and after six engines in ten minutes only the sound is recorded. Sleep of the computer does not count.
+**The recording is the single source of truth.** Recorder and engine share only a file. Unprocessed audio remains on disk, so a slow
+computer causes delay but neither memory growth nor loss of audio. A replacement engine resumes after the last finished caption
+(`Store.resumePoint`). After two failures on the GPU without progress it continues on the processor; if that fails as well,
+recording continues alone. A session interrupted by an application crash is marked as incomplete and can be completed from the history.
 
-**What was not recorded is said.** `Gap` notes the place and length of lost sound. Sound that arrives no more is shown at once. Nothing is filled in.
+**Unresponsive processes are treated like crashed ones** (`session.ts`). Recorder and engine report every second. The recorder is replaced
+after 15 s without a report, the engine after 90 s (240 s while loading models), and the translation backend after 75 s without a
+response. Restart delays increase, and after six engines within ten minutes only recording continues. System sleep is excluded.
 
-**Data is never begun anew without a question** (`open.ts`). `PRAGMA user_version` holds the layout. Before a change of it a copy is made, the change is one
-transaction, and a later layout is refused. A copy is also made once a day. If the database cannot be read, the user chooses between the copy, a new
-database that lists the recordings found, and quitting. The unreadable file is renamed, not deleted. Settings are kept twice, because they say where the data is.
+**Missing audio is reported.** A `Gap` stores position and duration of lost audio, and the interface indicates when no audio arrives.
+Gaps are never filled silently.
 
-**Pages are not trusted.** Sandboxed, no Node, a content policy that allows only own files, every request checked for its sender, and only files
-exported by the app are shown in their folder. The packaged program runs only its own archive (Electron fuses).
+**Data is never replaced without confirmation** (`open.ts`). `PRAGMA user_version` holds the schema version. A migration first copies the
+database and then runs in one transaction; databases of later versions are rejected. A backup is created daily. If the database cannot be
+read, the user chooses between the backup, a new database that lists all recordings found, and quitting. Damaged files are renamed, not
+deleted. Settings are stored with a backup, because they contain the location of the data.
 
-**The recording is the only source of truth.** Recorder and engine share nothing but a file. Whatever the engine has not
-processed waits on disk, so a slow computer costs delay, not memory and not audio. When the engine dies, a new one continues
-after the last finished caption (`Store.resumePoint`). When it fails twice without progress on the graphics card, it moves to the
-processor; when that fails too, recording goes on alone. After a crash of the whole app the session is marked incomplete and
-can be completed from History.
+## Live pipeline
 
-**Work is dropped in order of importance** (`engine.ts`). Behind by 8 s: no second pass, no live translation. More than four
-sentences waiting: newest first. Once recording has stopped, everything runs at full quality.
+**Two recognizers.** The streaming model never revises emitted words, which keeps captions stable, but it is less accurate. After each
+sentence, an offline model decodes the audio again and replaces the text once: Cohere Transcribe 2.0 in the balanced and high-quality
+tiers, its smaller variant (nano) in the others. If its output is empty, repetitive or inconsistent with the stream, the
+streaming text is kept (`chooseTranscript` in `text.ts`).
 
-**Every session is planned** (`shared/plan.ts`) from what is free now, not from the size of the card: free video memory, free
-main memory, installed models, and whether a level could not keep up in the last seven days. With little main memory,
-translation starts after recognition has ended, so both big models are never loaded together. On battery, optional work runs
-less often. A level chosen by hand is not changed.
+**Chinese uses different refinement models.** Qwen3-ASR recognizes distant Chinese speech more accurately (25). For files, a Cohere model still
+provides word timestamps, glossary terms and protection against hallucinated text. In live sessions on a processor, Cohere nano
+refines every sentence, and Qwen3-ASR 0.6B is consulted only if nano and stream differ in at least a fifth of the characters
+(`doubtful` in `engine.ts`, 30). This step is omitted on battery power, with insufficient memory and during a backlog.
 
-**Speakers are tracked by prompting with voice samples** (`speakers.ts`). The method, its accuracy and its limits are in
-[RESEARCH.md](RESEARCH.md). Voices are anonymous numbers until the user names them, are stored only on this computer, and
-are recognised in later lectures only if the user asked for that person to be remembered.
+**Early detection of sentence ends.** When a speaker does not pause, the refinement model reads the open text every four seconds, on a
+processor only if it is fast enough. Text of a completed sentence is reused as final text. On a processor, refinement also starts 0.2 s
+into a pause, before the end of the sentence is confirmed (`earlyDue`, 16).
 
-**Inference is native, scheduling is TypeScript.** All heavy work runs in C/C++ on Vulkan or the CPU. A CPU profile of the
-engine's main thread over a 40 s real-time run showed it idle 96.5 % of the time, so rewriting the scheduler in Rust or C
-could save at most about 3.5 % of one core and would not change latency.
+**Live translation follows words, not a timer.** It runs after a number of new words, at the end of a clause and during a pause, when the
+open sentence is translated completely; the result is reused if the sentence ends there. The common prefix of two consecutive translations is
+locked and becomes the forced beginning of the next one. The unstable end is shortened and dimmed.
 
-**Two recognisers.** The streaming model never revises a word, which keeps captions calm, but it makes more mistakes. When a
-sentence ends, a stronger model hears it again and replaces the text once: the 2B model on a card of 6 GB or more, its 450M sibling
-("nano") otherwise. If its output is empty, loops,
-or strays too far from the stream, the stream's text stays (`text.ts`, `chooseTranscript`).
+**Work is reduced in order of importance.** With a backlog of 8 s, refinement and live translation are suspended. If more than four
+sentences wait for translation, the newest is processed first. After the end of a recording, everything runs at full quality.
 
-**Chinese has its own second pass.** Qwen3-ASR hears distant Chinese better than Cohere (RESEARCH.md, 25). In files Cohere nano still supplies word times,
-terms and a check against invented text. Live on a processor nano hears everything, and the small Qwen only the sentences where nano and the stream differ
-in a fifth of the characters or more (`doubtful` in `engine.ts`; RESEARCH.md, 30). Not on battery, with little memory, or when the computer falls behind.
+**Glossary terms are verified rather than boosted.** The published speech library has no glossary support for this model.
+`native/transcribe.patch` adds it: text is decoded without boosting, and each candidate position is then scored with and without the term
+(15), supported by the acoustic similarity to earlier instances (20). `scripts/build-recognizer.mjs` builds the library from pinned
+source. Without a compiler, the published library is used and terms are restored from the streaming transcript (`restoreTerms`).
 
-**Speakers are checked once more at the end** of a file or a lecture (`recheck.ts`): each caption against the average voice of everybody in the recording. Found late means wrong early (RESEARCH.md, 31 and 35).
+## Translation
 
-**A second transcript never touches the first until it is complete.** It is a hidden session on the same recording. Then `src/main/merge.ts` divides both where
-they are cut between the same words and takes each part from one of them; parts the user corrected stay (RESEARCH.md, 29). The earlier version is kept.
+**Incremental verification.** `lecturiend-translate` receives the previous translation as a draft and verifies several tokens per step (27).
+Final text always uses the most likely token; drafts retain the displayed wording if it is almost as likely.
 
-**Glossary terms are checked, not favoured.** The published recognition library takes no glossary for this model. `native/transcribe.patch`
-adds one: the text is decoded as usual, then each place where a term could begin is judged against the sound with and without the term
-(RESEARCH.md, 15), and compared with how the same term sounded earlier in the session (RESEARCH.md, 20). `scripts/build-recognizer.mjs` builds the library from pinned source during `npm run setup`. If no compiler is found, the
-published library stays and terms are put back where the streaming model heard them (`restoreTerms`).
+**Context as a conversation.** Preceding sentences are presented as a conversation that has already taken place. This allows the KV cache to be
+reused and is more accurate than background text in the prompt (2). Hy-MT3 is a dedicated translation model that supports
+terminology; only terms that occur in the sentence are included.
 
-**Sentence ends are found early.** While someone speaks without pausing, the refiner reads the unfinished part every four seconds, on a
-processor only if it is fast enough. If it finds a finished sentence, that text is used at once. On a processor the second pass also starts
-0.2 s into a pause, before it is certain that the sentence has ended (`earlyDue`).
+## Speakers
 
-**Live translation follows the words, not a clock.** It runs when enough new words have arrived, at a clause end, and in a pause, where the
-open sentence is translated as a whole; that result is reused if the sentence ends there.
+Sample-prompted tracking (`speakers.ts`) is described in section 1 of the research log, including accuracy and limits. Voices are anonymous numbers
+until the user names them, are stored only locally, and are recognized in later sessions only after explicit enrollment. After a file or lecture,
+every caption is compared with the average voice of each speaker (`recheck.ts`, 31 and 35).
 
-**Files are not treated as lectures.** `batch.ts` plans pieces of up to 28 s with voice activity alone, running ahead of recognition, and has the
-accurate model hear four at a time. Where the speaker made no pause, pieces overlap by some seconds and are joined at a word that both heard
-(`joinWords`). Four conversations are translated at once, each a run of 12 sentences. Speakers are found in blocks of a minute. An imported file is a session whose recording is made by copying its sound (`main/decode.ts`), so pausing, crash recovery and
-retries are those of an interrupted lecture. Files wait in a queue and give way to a live session (`main/session.ts`).
-Between two files with the same settings the engine keeps its models (`Kept` in `batch.ts`, `spare` in `session.ts`). It ends when the queue is empty, and before a live session starts, because that needs the memory.
+## File pipeline
 
-**Subtitles are made at export** (`main/subtitles.ts`): lines of at most 42 columns, long captions divided where the text allows it, time to
-read added when nothing follows. The text itself is never changed.
+`batch.ts` plans segments of up to 28 s with voice activity detection, ahead of recognition. The accurate model decodes four segments per batch.
+Where the speaker did not pause, segments overlap by several seconds and are joined at a common word (`joinWords`). Four translation contexts run in
+parallel, each covering 12 sentences. Speakers are detected in blocks of one minute.
 
-**Live translation locks its prefix.** What two consecutive translations agree on is fixed and becomes the forced start of the
-next one. The unsure tail is dimmed and shortened. This trades a little delay for much less flicker.
+An imported file is a session whose recording is created by extracting its audio (`decode.ts`), so pausing, recovery and retries are identical to
+those of an interrupted lecture. Files wait in a queue and yield to live sessions. The engine keeps its models between files with
+identical settings (`Kept`, `spare`) and ends when the queue is empty or a live session needs the memory.
 
-**A translation model, not a chat model.** Hy-MT3 was trained to accept terminology; only terms that occur in the sentence are
-sent. Previous sentences are given as a conversation that already took place, which is both cheaper and more accurate than
-background text ([RESEARCH.md](RESEARCH.md)).
+**Second transcription.** A new transcript is created as a hidden session on the same recording. When it is complete, `merge.ts` divides both
+transcripts at common cuts and takes each section from one of them. Sections with user edits are preserved (29), and the previous version is kept.
 
-**Vulkan.** One build covers NVIDIA, AMD and Intel without a CUDA download. The usual tier follows from
-dedicated video memory (`catalog.ts`).
+**Subtitles** are created during export (`subtitles.ts`): at most 42 columns per line, divided at suitable positions, with extended display
+time where possible. The text itself is not changed.
 
-**Models are pinned** to a commit and SHA-256. Downloads resume and can use hf-mirror.com. Nothing else uses the network,
-except "Check for updates" when it is pressed.
+## Session planning
 
-**Look.** Mica window, the user's accent colour, WinUI proportions. The two floating bars refract what scrolls under them with
-an SVG displacement map (`glass.tsx`). Fades run in steps and voice-driven motion at 15 frames a second, because a 240 Hz
-display would otherwise composite every fade 240 times a second. Reduced motion and reduced transparency are respected.
+`shared/plan.ts` considers free video memory, free main memory, installed models and tiers that could not keep up during the last seven days.
+With insufficient main memory, translation starts after recognition, so that both large models are never loaded together. An explicit
+selection by the user is not changed.
+
+## Security
+
+Renderers are sandboxed, have no Node.js access and are restricted by a content security policy. The main process verifies the sender of every
+request, and only files exported by the application can be revealed in Explorer. Electron fuses restrict the packaged executable
+to its own archive. Models are pinned to a commit and a SHA-256 checksum. Network access is limited to model downloads and the
+update check, which only compares version numbers.
+
+## User interface
+
+The window uses Mica, the system accent color and WinUI proportions. The floating bars refract the content below through an SVG displacement map
+(`glass.tsx`). Fades use stepped timing and voice-driven motion runs at 15 frames per second, because a 240 Hz display would otherwise
+composite every animation 240 times per second. Reduced motion and reduced transparency are respected.
+
+## Language choice
+
+Computationally intensive work runs in C and C++ on Vulkan or the processor; scheduling is implemented in TypeScript. In a 40 s real-time profile, the main
+thread of the engine was idle for 96.5 % of the time. A native scheduler could therefore save at most about 3.5 % of one core.

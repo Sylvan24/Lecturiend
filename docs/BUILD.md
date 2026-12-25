@@ -1,7 +1,14 @@
-# Building
+# Building and releasing
 
-Windows 11, 64 bit. Node.js 22.12 or later, git, CMake, Ninja and gcc (MinGW-w64). Without CMake, Ninja and gcc the published speech library is
-used and glossary terms are only corrected afterwards.
+## Prerequisites
+
+Windows 11 x64, Node.js 22.12 or later, Git, CMake, Ninja and GCC (MinGW-w64).
+
+Without a C++ toolchain the application can still be developed, with two restrictions: the published speech library is used, so glossary terms are only
+corrected after recognition, and live translation runs on `llama-server`, which consumes more energy. The audio helper always requires GCC or the
+Visual Studio compiler.
+
+## Setup
 
 ```powershell
 npm ci
@@ -9,10 +16,19 @@ npm run setup
 npm run dev
 ```
 
-`npm run setup` fetches llama.cpp by its checksum and builds the translator, the helper and the speech library from pinned source.
-Run it again after every `npm ci`, which puts the published speech library back.
+`npm run setup` performs the following steps:
 
-## Checks
+| Script | Purpose |
+| --- | --- |
+| `fetch-runtime.mjs` | Downloads the pinned llama.cpp release and verifies its checksum |
+| `build-translator.mjs` | Compiles `lecturiend-translate.exe` |
+| `build-helper.mjs` | Compiles `lecturiend-helper.exe` |
+| `build-recognizer.mjs` | Builds transcribe.cpp with `native/transcribe.patch` |
+| `collect-redist.mjs` | Collects the Visual C++ runtime and third-party license texts |
+
+Repeat the setup after every `npm ci`, which restores the published speech library.
+
+## Verification
 
 ```powershell
 npm run typecheck
@@ -26,28 +42,51 @@ npm run dist
 node scripts/smoke.mjs
 ```
 
-`release/` then holds the installer, `SHA256SUMS.txt` and the list of parts (`.cdx.json`). Nothing is uploaded.
+`release/` then contains the installer, `SHA256SUMS.txt` and a CycloneDX bill of materials. Nothing is uploaded. `smoke.mjs` starts the packaged
+application and verifies the native libraries.
 
-The build is repeatable, not identical bit for bit: versions and checksums of all parts are fixed (`package-lock.json`, `fetch-runtime.mjs`,
-`build-recognizer.mjs`, `catalog.ts`), but the compilers are those of the computer and the installer contains the time.
+Builds are repeatable but not bit-identical. All dependencies are pinned (`package-lock.json`, `fetch-runtime.mjs`, `build-recognizer.mjs`,
+`catalog.ts`), but the compilers are those of the build computer, and the installer contains timestamps.
 
-**Trying the installer beside an installed Lecturiend.** The installer replaces the installed app. For tests give it another identity:
+### Testing next to an installed version
+
+The regular installer replaces an existing installation. Use a separate identity for tests:
 
 ```powershell
 npx electron-builder --win nsis --publish never -c.appId=io.github.sylvan24.lecturiend.selftest "-c.productName=Lecturiend Selftest" -c.directories.output=.dev/selftest
 ```
 
-and start the app with `LECTURIEND_USER_DATA` set to a folder of its own.
+Start the application with `LECTURIEND_USER_DATA` set to a separate folder.
 
-## A release
+## Environment variables
 
-1. Raise the version in `package.json` (`npm version --no-git-tag-version`), write `CHANGELOG.md` and `docs/releases/<version>.md`.
-2. Go through [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md).
-3. Commit, wait for CI, build, check the installer.
-4. Only with the owner's word: tag `v<version>`, make the repository or a release public, upload.
+| Variable | Effect |
+| --- | --- |
+| `LECTURIEND_USER_DATA` | Uses a separate profile and never accesses the default data folders |
+| `LECTURIEND_TEST_AUDIO` | Reads a WAV file instead of an audio device; development builds only |
+| `TRANSCRIBE_LIBRARY` | Loads a different speech library, which must be located next to its ggml libraries |
 
-"Check for updates" reads the latest release from GitHub without a token, so it answers only once the repository is public.
-It compares versions and opens the page; the app never downloads or runs anything by itself.
+## Benchmarks
 
-**Signing.** The installer is not signed. With a certificate, electron-builder signs when `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` are set
-as secrets of the build. Neither belongs in the repository.
+```powershell
+npx electron-vite build
+node bench/run.mjs --wav audio.wav --tier balanced --seconds 60 --out result.json
+python bench/score.py result.json reference.json
+```
+
+`--batch` processes the file like an import, and `--energy` records energy counters. Each script documents its options. Audio files and models are not part of
+the repository. Results are only comparable if no other program uses the GPU or processor.
+
+## Release procedure
+
+1. Update the version in `package.json` with `npm version --no-git-tag-version`. The application, the installer and the bill of materials read it from
+   there. Update the version references in both README files, `CHANGELOG.md` and `docs/releases/<version>.md`.
+2. Complete the [release checklist](RELEASE_CHECKLIST.md).
+3. Commit, wait for CI, build the installer and verify it.
+4. After approval by the project owner: create the tag `v<version>` and publish the release with its checksums.
+
+The update check reads the latest GitHub release without credentials and therefore requires a public repository. It compares versions and opens the release
+page; the application never downloads or executes updates.
+
+**Code signing.** The installer is currently unsigned. electron-builder signs it if `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` are provided as build secrets.
+Neither may be stored in the repository.
