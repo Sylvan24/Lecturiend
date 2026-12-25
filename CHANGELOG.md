@@ -3,12 +3,6 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
-
-### Fixed
-
-- *Check for updates* reported a connection error while only pre-releases were available
-
 ## [0.2.0-rc.1] - 2026-12-25
 
 Pre-release for testing.
@@ -38,6 +32,7 @@ Pre-release for testing.
 
 ### Fixed
 
+- *Check for updates* reported a connection error while only pre-releases were available
 - Manual edits could be lost or assigned to the wrong caption after a second transcription
 - Reopening a recording after an error could truncate it
 - Terms in Chinese PDF files were split, Word tables were incomplete, and slides were read in the wrong order
