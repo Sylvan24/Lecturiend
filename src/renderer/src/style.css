@@ -41,7 +41,9 @@ button:disabled, select:disabled { opacity: 0.45; cursor: default; }
 .titlebar { justify-content: space-between; padding-right: calc(100vw - env(titlebar-area-width, 100vw) + 8px); }
 .power { -webkit-app-region: no-drag; display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 9px; border-radius: 6px; color: var(--soft); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .power:hover, .power:has(+ :popover-open) { background: var(--hover); color: var(--ink); }
-.power-details { inset: auto; position-anchor: --power; top: calc(anchor(bottom) + 6px); right: anchor(right); width: 320px; max-width: calc(100vw - 24px); margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--popup); color: var(--ink); box-shadow: 0 8px 24px rgb(0 0 0 / 0.2); }
+/* The drag region is inherited, also by the backdrop, which covers the window. Windows would then treat every click as one
+   on the title bar, and the details could not be closed. */
+.power-details { -webkit-app-region: no-drag; inset: auto; position-anchor: --power; top: calc(anchor(bottom) + 6px); right: anchor(right); width: 320px; max-width: calc(100vw - 24px); margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--popup); color: var(--ink); box-shadow: 0 8px 24px rgb(0 0 0 / 0.2); }
 .power-details dl { display: grid; grid-template-columns: 1fr auto; gap: 6px 16px; font-size: 13px; }
 .power-details dt { color: var(--soft); }
 .power-details dd { font-variant-numeric: tabular-nums; text-align: right; }
