@@ -2,6 +2,7 @@ import type {
   AudioDevice, CaptionMode, DownloadProgress, EngineEvent, EngineState, ExportFormat, Gap, Glossary, GlossaryTerm, TermPackStatus,
   HardwareInfo, InputStatus, ModelStatus, Person, Segment, SessionInfo, Settings, Speaker, TierId
 } from './types'
+import type { PowerReading } from './power'
 
 export interface ImportResult {
   kind: 'terms' | 'material'
@@ -24,6 +25,7 @@ export interface RuntimeSnapshot {
   elapsedMs: number
   capturing: boolean
   input: InputStatus | null
+  power: PowerReading | null
   completion: Completion | null
 }
 
@@ -138,4 +140,6 @@ export interface PushEvents {
   look: Look
   /** Download of a term list, from 0 to 1. */
   pack: { id: string; done: number }
+  /** Present power consumption, or null while it is not measured. */
+  power: PowerReading | null
 }

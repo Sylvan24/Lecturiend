@@ -74,7 +74,7 @@ export function applyTheme(s: Settings): void {
   if (!mica) main?.setBackgroundColor(solid())
 }
 
-export function createMain(mayClose: () => Promise<boolean>): BrowserWindow {
+export function createMain(mayClose: () => Promise<boolean>, onVisible: (visible: boolean) => void): BrowserWindow {
   nativeTheme.themeSource = getSettings().theme
   main = new BrowserWindow({
     width: 1120,
@@ -93,6 +93,8 @@ export function createMain(mayClose: () => Promise<boolean>): BrowserWindow {
   powerMonitor.on('on-battery', () => push('look', look()))
   powerMonitor.on('on-ac', () => push('look', look()))
   main.once('ready-to-show', () => main?.show())
+  for (const e of ['show', 'restore'] as const) main.on(e as 'show', () => onVisible(true))
+  for (const e of ['hide', 'minimize', 'closed'] as const) main.on(e as 'hide', () => onVisible(false))
   let asking = false
   main.on('close', (e) => {
     if (sure) return

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type { Api, Completion, Look, PushEvents } from '../../shared/api'
-import type { DownloadProgress, EngineState, EngineStats, ErrorCode, LiveCaption, Segment, Settings, Speaker, TierId } from '../../shared/types'
+import type { PowerReading } from '../../shared/power'
+import type { DownloadProgress, EngineState, EngineStats, ErrorCode, InputStatus, LiveCaption, Segment, Settings, Speaker, TierId } from '../../shared/types'
 import { translator, type T } from './i18n'
 
 declare global {
@@ -23,6 +24,10 @@ export interface UiState {
   engine: EngineState
   /** Audio is arriving from the device. */
   capturing: boolean
+  input: InputStatus | null
+  /** The selected audio device is in use again after it had been replaced. */
+  restored: boolean
+  power: PowerReading | null
   segments: Segment[]
   speakers: Speaker[]
   /** Files and interrupted sessions that are transcribed in the background. */
@@ -98,7 +103,7 @@ export async function initStore(): Promise<void> {
   const speakers = snap.sessionId ? await api.speakers(snap.sessionId) : []
   state = {
     settings: snap.settings, version: snap.version, tier: snap.tier, sessionId: snap.sessionId, overlay: snap.overlayVisible, calm: snap.look.calm,
-    engine: snap.engine, capturing: snap.capturing, segments, speakers, completion: snap.completion,
+    engine: snap.engine, capturing: snap.capturing, input: snap.input, restored: false, power: snap.power, segments, speakers, completion: snap.completion,
     live: null, elapsedMs: snap.elapsedMs, speech: false, backlog: 0, stats: null, notice: null, packLoads: {}, download: null
   }
   applyLook(snap.look)
@@ -114,10 +119,11 @@ function listen(on: <K extends keyof PushEvents>(c: K, fn: (d: PushEvents[K]) =>
     void api.snapshot().then((s) => patch({ tier: s.tier }))
   })
   on('overlay', (overlay) => patch({ overlay }))
+  on('power', (power) => patch({ power }))
   on('download', (download) => patch({ download }))
   on('session', (sessionId) => {
-    if (sessionId) patch({ sessionId, segments: [], speakers: [], live: null, elapsedMs: 0, backlog: 0, stats: null, capturing: true })
-    else patch({ sessionId: null, live: null })
+    if (sessionId) patch({ sessionId, segments: [], speakers: [], live: null, elapsedMs: 0, backlog: 0, stats: null, capturing: true, input: null, restored: false })
+    else patch({ sessionId: null, live: null, input: null, restored: false })
   })
   on('completion', (completion) => patch({ completion }))
   on('pack', ({ id, done }) => {
@@ -157,6 +163,13 @@ function listen(on: <K extends keyof PushEvents>(c: K, fn: (d: PushEvents[K]) =>
         level.rms = 0
         patch({ capturing: e.ok })
         break
+      case 'input': {
+        const before = getState().input
+        const restored = !!before?.fallback && !e.input.fallback
+        patch({ input: e.input, restored: restored || (getState().restored && !e.input.fallback) })
+        if (restored) setTimeout(() => patch({ restored: false }), 8000)
+        break
+      }
       case 'stats':
         patch({ stats: e.stats, backlog: e.stats.asrLagMs })
         break

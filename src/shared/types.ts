@@ -43,6 +43,10 @@ export interface Settings {
   overlay: OverlaySettings
   useMirror: boolean
   onboarded: boolean
+  /** Displays the present power consumption. */
+  power: boolean
+  /** Checks for engine updates when the application starts. */
+  engineChecks: boolean
   /** Tiers that could not keep up, with the time until which they are avoided. */
   slowUntil: Partial<Record<TierId, number>>
 }

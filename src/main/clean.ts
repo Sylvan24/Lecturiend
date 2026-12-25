@@ -39,6 +39,8 @@ export function cleanSettings(raw: unknown, base: Settings): Settings {
     },
     useMirror: flag(s.useMirror, base.useMirror),
     onboarded: flag(s.onboarded, base.onboarded),
+    power: flag(s.power, base.power),
+    engineChecks: flag(s.engineChecks, base.engineChecks),
     slowUntil: Object.fromEntries(
       Object.entries(typeof s.slowUntil === 'object' && s.slowUntil !== null ? s.slowUntil : base.slowUntil).filter(([, v]) => typeof v === 'number')
     )

@@ -6,6 +6,7 @@ import { HistoryView } from './History'
 import { morph } from './motion'
 import { LanguagePair, LiveView } from './Live'
 import { DataFolder, DownloadPanel, SettingsView, useModels } from './Settings'
+import { PowerBadge } from './power'
 import { initStore, setSettings, useStore, useT } from './store'
 import { Guard } from './ui'
 import './style.css'
@@ -39,7 +40,7 @@ function App() {
   const items = [['live', Captions], ['history', History], ['glossary', BookA], ['settings', Settings]] as const
   return (
     <>
-      <div className="titlebar">Lecturiend</div>
+      <div className="titlebar"><span>Lecturiend</span>{onboarded && <PowerBadge />}</div>
       {!onboarded ? <Welcome /> : (
         <div className="shell">
           <nav>

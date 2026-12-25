@@ -141,6 +141,8 @@ export class SessionRunner {
       session(id: string | null): void
       speakers(id: string, s: Speaker[]): void
       completion(c: Completion | null): void
+      /** Work starts, is paused or ends. `card` tells whether the models run on the graphics card. */
+      work(w: 'begin' | 'pause' | 'resume' | 'end', card: boolean): void
     }
   ) {
     for (const [event, eco] of [['on-battery', true], ['on-ac', false]] as const) {
@@ -456,6 +458,7 @@ export class SessionRunner {
     this.known.clear()
     this.blocker = powerSaveBlocker.start('prevent-app-suspension')
     this.progress = { posMs: 0, endMs: 0, reading: false }
+    this.push.work('begin', setup.devices.mt !== null)
     if (completing) this.pushCompletion()
     else {
       this.push.session(id)
@@ -806,6 +809,7 @@ export class SessionRunner {
     }
     if (powerSaveBlocker.isStarted(this.blocker)) powerSaveBlocker.stop(this.blocker)
     const completing = this.completing
+    this.push.work('end', false)
     this.sessionId = this.setup = null
     this.completing = false
     if (completing) this.pushCompletion()
@@ -842,6 +846,7 @@ export class SessionRunner {
     this.paused = true
     this.tell({ type: 'pause' })
     this.send({ type: 'settle' })
+    this.push.work('pause', false)
     this.emit({ type: 'state', state: this.state })
   }
 
@@ -849,6 +854,7 @@ export class SessionRunner {
     if (!this.paused || this.finishing) return
     this.paused = false
     this.tell({ type: 'resume' })
+    this.push.work('resume', false)
     this.emit({ type: 'state', state: this.engine || this.gaveUp ? this.state : 'loading' })
   }
 

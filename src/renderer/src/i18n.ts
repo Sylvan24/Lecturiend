@@ -48,6 +48,10 @@ const zh = {
   restoreOriginal: '恢复最初的字幕', restoreConfirm: '换回重新转写之前的字幕，其中包含你当时的修改。现在的字幕会留作“上一版”，可以再换回来。',
   fileEncrypted: '这个文件有密码保护。请先在原来的程序里去掉密码，再导入。', fileTooLarge: '文件超过 500 MB，无法导入。', fileOld: '这是旧版 Office 格式（.doc 或 .ppt）。请先另存为 .docx 或 .pptx。',
   fillPartly: '有些术语没有得到译法，可以自己填写或再试一次。', fillBusy: '正在转写时不能补全译法。请等转写结束后再试。', saveFailed: '没有保存成功，请检查磁盘空间后重试。', moveFull: '没有移动：目标磁盘空间不足。原来的数据没有改动。',
+  reconnecting: '没有收到声音，正在重新连接', usingFallback: '所选设备不可用，正在使用 {device}', inputSilent: '麦克风没有声音，可能已静音', inputClipping: '声音过大，已失真', deviceRestored: '已恢复使用 {device}', lostSound: '缺失声音 {t}', defaultDevice: '{device}（系统默认）', comma: '，',
+  power: '功耗', powerShow: '显示实时功耗', powerMore: '点按查看详情', powerExtra: 'Lecturiend 增加的功耗（估算）', powerTotal: '处理器与显卡的总功率', powerCpu: '处理器封装', powerGpu: '独立显卡', powerBattery: '电池放电功率（整机）', powerAverage: '本次平均增加', powerEnergy: '本次增加的能耗',
+  powerMeasuring: '正在测量', powerUnsupported: '当前设备不支持', powerNoCard: '暂不可用', powerAfterStart: '开始听课后显示', powerNoBaseline: '缺少空闲基线', powerNotHere: '这台电脑不提供处理器或显卡的功率数据。',
+  powerNote: '估算值等于当前功率减去开始前的空闲功率，其他程序的变化也会计入。处理器与显卡之和不是整机功耗。',
   logs: '日志', logsHint: '只记录错误信息，不含字幕、标题和录音。反馈问题时可以附上。', openLogs: '打开日志文件夹'
 }
 
@@ -99,6 +103,10 @@ const en: typeof zh = {
   restoreOriginal: 'Restore the original captions', restoreConfirm: 'Goes back to the captions from before the second pass, with what you had corrected in them. The present ones are kept as the earlier version, so you can return to them.',
   fileEncrypted: 'This file is protected with a password. Remove the password in the program it comes from, then import it.', fileTooLarge: 'This file is larger than 500 MB and cannot be imported.', fileOld: 'This is an old Office format (.doc or .ppt). Save it as .docx or .pptx first.',
   fillPartly: 'Some terms got no translation. Fill them in yourself or try again.', fillBusy: 'Translations cannot be filled in while something is being transcribed. Try again afterwards.', saveFailed: 'This could not be saved. Check free disk space and try again.', moveFull: 'Nothing was moved: the disk of the new folder is too full. Your data is unchanged.',
+  reconnecting: 'No sound is arriving; reconnecting', usingFallback: 'Selected device unavailable, using {device}', inputSilent: 'The microphone is silent and may be muted', inputClipping: 'Too loud, the sound is distorted', deviceRestored: 'Using {device} again', lostSound: '{t} of sound missing', defaultDevice: '{device} (system default)', comma: ', ',
+  power: 'Power', powerShow: 'Show power consumption', powerMore: 'Click for details', powerExtra: 'Added by Lecturiend (estimate)', powerTotal: 'Processor and graphics card in total', powerCpu: 'Processor package', powerGpu: 'Graphics card', powerBattery: 'Battery discharge (whole computer)', powerAverage: 'Average added this session', powerEnergy: 'Energy added this session',
+  powerMeasuring: 'Measuring', powerUnsupported: 'Not supported here', powerNoCard: 'Not available', powerAfterStart: 'Shown while listening', powerNoBaseline: 'No idle baseline', powerNotHere: 'This computer does not report processor or graphics power.',
+  powerNote: 'The estimate is the present power minus the idle power before the start, so changes in other programs are included. Processor and graphics card together are not the consumption of the whole computer.',
   logs: 'Log', logsHint: 'Only errors, never captions, titles or recordings. Attach it when you report a problem.', openLogs: 'Open log folder'
 }
 

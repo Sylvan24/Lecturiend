@@ -122,6 +122,7 @@ export function SettingsView() {
   const version = useStore((x) => x.version)
   const tier = useStore((x) => x.tier)
   const running = useStore((x) => x.sessionId !== null)
+  const power = useStore((x) => x.power)
   const { models, missing, reload } = useModels()
   const [hw, setHw] = useState<HardwareInfo | null>(null)
   const [update, setUpdate] = useState<UpdateResult | null>(null)
@@ -185,6 +186,9 @@ export function SettingsView() {
       <Row label={t('uiLang')}><Segmented label={t('uiLang')} value={s.uiLang} onChange={(uiLang) => void setSettings({ uiLang })} options={[{ value: 'zh', label: '中文' }, { value: 'en', label: 'English' }]} /></Row>
       <Row label={t('theme')}><Segmented label={t('theme')} value={s.theme} onChange={(theme) => void setSettings({ theme })} options={[{ value: 'system', label: t('system') }, { value: 'light', label: t('light') }, { value: 'dark', label: t('dark') }]} /></Row>
       <Row label={t('glass')} hint={t('glassHint')}><Switch label={t('glass')} on={s.glass} onChange={(glass) => void setSettings({ glass })} /></Row>
+
+      <h2>{t('power')}</h2>
+      <Row label={t('powerShow')} hint={<>{t('powerNote')}{s.power && power?.state === 'unsupported' && <> {t('powerNotHere')}</>}</>}><Switch label={t('powerShow')} on={s.power} onChange={(power) => void setSettings({ power })} /></Row>
 
       <h2>{t('about')}</h2>
       <Row

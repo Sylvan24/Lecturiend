@@ -23,6 +23,7 @@ import { moveData } from './move'
 import { copyFor, folderState, renew, troubleOf } from './open'
 import { fetchPack } from './packs'
 import { bin } from './paths'
+import { PowerMonitor } from './power'
 import { resolveTier, SessionRunner } from './session'
 import { ensureDataDirs, getSettings, saveDataDir, saveSettings, suggestDataDir } from './settings'
 import { Store } from './store'
@@ -133,11 +134,23 @@ async function keepCopy(): Promise<void> {
 }
 
 const downloader = new Downloader()
+const power = new PowerMonitor({
+  helper: bin('bin', 'lecturiend-helper.exe'),
+  card: async () => cardOf(await detectHardware())?.uuid ?? null,
+  push: (r) => push('power', r)
+})
 const runner = new SessionRunner(() => store, {
   engine: (e) => push('engine', e),
   session: (id) => push('session', id),
   speakers: (id, speakers) => push('speakers', { id, speakers }),
-  completion: (c) => push('completion', c)
+  completion: (c) => push('completion', c),
+  work(w, card) {
+    if (w === 'begin') {
+      power.begin()
+      power.card(card)
+    } else if (w === 'end') power.end()
+    else power.pause(w === 'pause')
+  }
 })
 const changed = (id: string): Speaker[] => {
   const speakers = store.speakers(id)
@@ -207,6 +220,7 @@ const api: Api = {
       version: app.getVersion(),
       sessionId: runner.completing ? null : runner.sessionId,
       ...runner.now,
+      power: power.reading,
       overlayVisible: overlayVisible(),
       look: look(),
       tier: await resolveTier(settings)
@@ -218,6 +232,7 @@ const api: Api = {
     const s = saveSettings(safe)
     if (patch.theme) applyTheme(s)
     if (patch.overlay) applyOverlay(s)
+    if (s.power !== before.power) power.enable(s.power)
     if (s.audioKind !== before.audioKind || s.micId !== before.micId || s.loopbackId !== before.loopbackId) runner.updateAudio(s)
     push('settings', s)
     return s
@@ -538,7 +553,8 @@ async function start(): Promise<void> {
       }
     })
   }
-  createMain(async () => !runner.recording || (await ask('leave', ['stop', 'stay'])) === 'stop')
+  createMain(async () => !runner.recording || (await ask('leave', ['stop', 'stay'])) === 'stop', (visible) => power.show(visible))
+  power.enable(getSettings().power)
   setTimeout(() => void keepCopy(), 20_000)
   setInterval(() => void keepCopy(), 10 * 60_000)
 }
@@ -574,6 +590,7 @@ app.on('before-quit', (e) => {
 })
 app.on('window-all-closed', () => app.quit())
 app.on('will-quit', () => {
+  power.stop()
   // Flush all data before the process exits.
   try {
     store?.close()

@@ -2,11 +2,14 @@
  * lecturiend-helper: native companion process of Lecturiend.
  *
  * list                             Prints capture and loopback devices as JSON.
- * gpus                             Prints graphics adapters with system-wide memory usage as JSON.
+ * gpus                             Prints graphics adapters with PCI address and system-wide memory usage as JSON.
  * capture <mic|loopback> [id]      Streams 16 kHz mono s16le PCM to stdout and JSON status lines to stderr.
  *                                  Exits when stdin closes, so it cannot outlive the application.
  * decode <in> <out.wav>            Converts the first audio track of any media file supported by Windows to a 16 kHz
  *                                  mono WAV file. Progress is reported on stderr.
+ * energy <interval ms> [gpu uuid]  Prints the energy counters of the computer as one JSON object per interval until stdin
+ *                                  closes. Lines on stdin: "i <ms>" changes the interval, "g <0|1>" reads the graphics
+ *                                  card or leaves it alone.
  * supervise <exe> [args...]        Runs a child process inside a kill-on-close job object and terminates it when stdin
  *                                  closes.
  *
@@ -21,6 +24,8 @@
 #define COBJMACROS
 #include <dxgi.h>
 #include <pdh.h>
+#include <pdhmsg.h>
+#include <powrprof.h>
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
@@ -58,6 +63,7 @@ static ma_pcm_rb g_ring;
 static HANDLE g_wake;
 static volatile LONG g_stop;
 static volatile LONG g_lost;
+static volatile LONG g_rerouted;
 static volatile LONG64 g_dropped;
 static volatile LONG64 g_captured;
 
@@ -70,15 +76,17 @@ static void status_line(const char *fmt, ...) {
     fflush(stderr);
 }
 
-static void print_json_string(const char *s) {
-    putchar('"');
+static void json_string(FILE *f, const char *s) {
+    fputc('"', f);
     for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-        if (*p == '"' || *p == '\\') { putchar('\\'); putchar(*p); }
-        else if (*p < 0x20) printf("\\u%04x", *p);
-        else putchar(*p);
+        if (*p == '"' || *p == '\\') { fputc('\\', f); fputc(*p, f); }
+        else if (*p < 0x20) fprintf(f, "\\u%04x", *p);
+        else fputc(*p, f);
     }
-    putchar('"');
+    fputc('"', f);
 }
+
+static void print_json_string(const char *s) { json_string(stdout, s); }
 
 /* WASAPI device IDs are wide strings and are exposed as UTF-8. */
 static void id_to_utf8(const ma_device_id *id, char *out, int cap) {
@@ -140,7 +148,9 @@ static void on_notify(const ma_device_notification *n) {
         InterlockedExchange(&g_lost, 1);
         SetEvent(g_wake);
     } else if (n->type == ma_device_notification_type_rerouted) {
-        status_line("{\"event\":\"rerouted\"}");
+        /* The name of the new device must not be requested from within the callback. */
+        InterlockedExchange(&g_rerouted, 1);
+        SetEvent(g_wake);
     }
 }
 
@@ -152,6 +162,16 @@ static DWORD WINAPI stdin_watch(LPVOID arg) {
     InterlockedExchange(&g_stop, 1);
     SetEvent((HANDLE)arg);
     return 0;
+}
+
+/* Reports the device in use, which is unknown to the application if it follows the Windows default device. */
+static void device_line(ma_device *dev, const char *event) {
+    char name[MA_MAX_DEVICE_NAME_LENGTH + 1] = "";
+    ma_device_get_name(dev, dev->type, name, sizeof name, NULL);
+    fprintf(stderr, "{\"event\":\"%s\",\"nativeRate\":%u,\"nativeChannels\":%u,\"name\":", event, dev->capture.internalSampleRate, dev->capture.internalChannels);
+    json_string(stderr, name);
+    fputs("}\n", stderr);
+    fflush(stderr);
 }
 
 static int capture(const wchar_t *kind, const wchar_t *device_id) {
@@ -190,8 +210,7 @@ static int capture(const wchar_t *kind, const wchar_t *device_id) {
         return 3;
     }
     CreateThread(NULL, 0, stdin_watch, g_wake, 0, NULL);
-    status_line("{\"event\":\"started\",\"nativeRate\":%u,\"nativeChannels\":%u}",
-                dev.capture.internalSampleRate, dev.capture.internalChannels);
+    device_line(&dev, "started");
 
     /*
      * WASAPI loopback delivers no data while the endpoint is idle. Downstream components need a continuous clock, so
@@ -204,6 +223,7 @@ static int capture(const wchar_t *kind, const wchar_t *device_id) {
     static ma_int16 zeros[1600];
     while (!g_stop && !g_lost) {
         WaitForSingleObject(g_wake, 50);
+        if (InterlockedExchange(&g_rerouted, 0)) device_line(&dev, "rerouted");
         for (;;) {
             ma_uint32 n = 1600;
             void *src;
@@ -323,6 +343,27 @@ static LONGLONG dedicated_usage(LUID id) {
     return used;
 }
 
+/*
+ * PCI address of an adapter, the only identifier that DXGI, Vulkan and NVML have in common. Types and constants are
+ * those of d3dkmthk.h, which MinGW-w64 does not provide.
+ */
+typedef struct { LUID luid; UINT adapter; } open_from_luid_t;
+typedef struct { UINT adapter; int type; void *data; UINT size; } query_adapter_t;
+typedef struct { UINT bus, device, function; } adapter_address_t;
+
+static int pci_address(LUID id, adapter_address_t *out) {
+    HMODULE gdi = LoadLibraryW(L"gdi32.dll");
+    LONG(WINAPI * open)(open_from_luid_t *) = (void *)GetProcAddress(gdi, "D3DKMTOpenAdapterFromLuid");
+    LONG(WINAPI * query)(query_adapter_t *) = (void *)GetProcAddress(gdi, "D3DKMTQueryAdapterInfo");
+    LONG(WINAPI * done)(UINT *) = (void *)GetProcAddress(gdi, "D3DKMTCloseAdapter");
+    open_from_luid_t a = { id, 0 };
+    if (!open || !query || !done || open(&a) < 0) return 0;
+    query_adapter_t q = { a.adapter, 6 /* KMTQAITYPE_ADAPTERADDRESS */, out, sizeof *out };
+    const int ok = query(&q) >= 0 && out->bus < 256;
+    done(&a.adapter);
+    return ok;
+}
+
 static int list_gpus(void) {
     IDXGIFactory1 *factory;
     if (FAILED(CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&factory))) return 3;
@@ -336,6 +377,8 @@ static int list_gpus(void) {
             WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, name, sizeof name, NULL, NULL);
             printf("%s{\"name\":", first ? "" : ",");
             print_json_string(name);
+            adapter_address_t at;
+            if (pci_address(d.AdapterLuid, &at)) printf(",\"pci\":\"%02x:%02x.%x\"", at.bus, at.device, at.function);
             printf(",\"total\":%llu,\"used\":%lld}", (unsigned long long)d.DedicatedVideoMemory, dedicated_usage(d.AdapterLuid));
             first = 0;
         }
@@ -343,6 +386,162 @@ static int list_gpus(void) {
     }
     printf("]\n");
     IDXGIFactory1_Release(factory);
+    return 0;
+}
+
+/* ---- energy ---------------------------------------------------------------------------------------------------- */
+
+static volatile LONG g_interval = 1000;
+static volatile LONG g_read_gpu;
+
+static DWORD WINAPI energy_commands(LPVOID arg) {
+    char line[64];
+    while (fgets(line, sizeof line, stdin)) {
+        const int v = atoi(line + 1);
+        if (line[0] == 'i' && v >= 250 && v <= 60000) InterlockedExchange(&g_interval, v);
+        if (line[0] == 'g') InterlockedExchange(&g_read_gpu, v != 0);
+        SetEvent((HANDLE)arg);
+    }
+    InterlockedExchange(&g_stop, 1);
+    SetEvent((HANDLE)arg);
+    return 0;
+}
+
+/* Energy of all processor packages in joules, or a negative value if the processor or driver does not report it. */
+static double package_energy(PDH_HQUERY query, PDH_HCOUNTER counter) {
+    static BYTE buf[32768];
+    DWORD size = sizeof buf, n = 0;
+    double sum = -1;
+    if (PdhCollectQueryData(query) != ERROR_SUCCESS || PdhGetRawCounterArrayW(counter, &size, &n, (PDH_RAW_COUNTER_ITEM_W *)buf) != ERROR_SUCCESS) return -1;
+    const PDH_RAW_COUNTER_ITEM_W *item = (const PDH_RAW_COUNTER_ITEM_W *)buf;
+    for (DWORD i = 0; i < n; i++) {
+        const size_t len = wcslen(item[i].szName);
+        /* Instances are named RAPL_Package<n>_<part>; PKG covers cores, integrated graphics and caches. */
+        if (wcsncmp(item[i].szName, L"RAPL_Package", 12) || len < 4 || wcscmp(item[i].szName + len - 4, L"_PKG")) continue;
+        sum = (sum < 0 ? 0 : sum) + (double)item[i].RawValue.FirstValue * 3.6e-9; /* picowatt-hours */
+    }
+    return sum;
+}
+
+typedef struct {
+    HMODULE lib;
+    int (*init)(void);
+    int (*shutdown)(void);
+    int (*by_uuid)(const char *, void **);
+    int (*by_index)(unsigned, void **);
+    int (*energy)(void *, unsigned long long *);
+    int (*power)(void *, unsigned *);
+    void *device;
+} nvml_t;
+
+static int nvml_open(nvml_t *n, const char *uuid) {
+    if (!n->lib) {
+        n->lib = LoadLibraryExW(L"nvml.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!n->lib) return 0;
+        n->init = (void *)GetProcAddress(n->lib, "nvmlInit_v2");
+        n->shutdown = (void *)GetProcAddress(n->lib, "nvmlShutdown");
+        n->by_uuid = (void *)GetProcAddress(n->lib, "nvmlDeviceGetHandleByUUID");
+        n->by_index = (void *)GetProcAddress(n->lib, "nvmlDeviceGetHandleByIndex_v2");
+        n->energy = (void *)GetProcAddress(n->lib, "nvmlDeviceGetTotalEnergyConsumption");
+        n->power = (void *)GetProcAddress(n->lib, "nvmlDeviceGetPowerUsage");
+    }
+    if (!n->init || !n->shutdown || !n->by_uuid || !n->by_index || n->init()) return 0;
+    char id[80];
+    snprintf(id, sizeof id, "GPU-%s", uuid);
+    if (uuid[0] ? n->by_uuid(id, &n->device) == 0 : n->by_index(0, &n->device) == 0) return 1;
+    n->device = NULL;
+    n->shutdown();
+    return 0;
+}
+
+static void nvml_close(nvml_t *n) {
+    if (n->device) n->shutdown();
+    n->device = NULL;
+}
+
+/*
+ * Whether reading the NVIDIA card may wake it: it drives no display, and another adapter is present. Such a card is
+ * switched off by Windows while it is not in use.
+ */
+static int card_may_sleep(void) {
+    IDXGIFactory1 *factory;
+    if (FAILED(CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&factory))) return 0;
+    IDXGIAdapter1 *adapter;
+    int others = 0, shown = 0, found = 0;
+    for (UINT i = 0; IDXGIFactory1_EnumAdapters1(factory, i, &adapter) == S_OK; i++) {
+        DXGI_ADAPTER_DESC1 d;
+        if (SUCCEEDED(IDXGIAdapter1_GetDesc1(adapter, &d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+            IDXGIOutput *out;
+            if (d.VendorId != 0x10de) others = 1;
+            else {
+                found = 1;
+                if (IDXGIAdapter1_EnumOutputs(adapter, 0, &out) == S_OK) { shown = 1; IDXGIOutput_Release(out); }
+            }
+        }
+        IDXGIAdapter1_Release(adapter);
+    }
+    IDXGIFactory1_Release(factory);
+    return found && others && !shown;
+}
+
+/* Discharge rate of the battery in watts, or a negative value if there is none or it is not discharging. */
+static double battery_watts(void) {
+    SYSTEM_BATTERY_STATE b;
+    if (CallNtPowerInformation(SystemBatteryState, NULL, 0, &b, sizeof b) != 0 || !b.BatteryPresent || b.AcOnLine || !b.Discharging) return -1;
+    const LONG rate = (LONG)b.Rate;
+    return rate == LONG_MIN || rate == 0 ? -1 : abs(rate) / 1e3;
+}
+
+static void json_number(const char *name, double v) {
+    if (v < 0) printf(",\"%s\":null", name);
+    else printf(",\"%s\":%.3f", name, v);
+}
+
+static int energy(const wchar_t *interval, const wchar_t *gpu) {
+    const int ms = _wtoi(interval);
+    if (ms >= 250 && ms <= 60000) g_interval = ms;
+    char uuid[64] = "";
+    if (gpu) WideCharToMultiByte(CP_UTF8, 0, gpu, -1, uuid, sizeof uuid, NULL, NULL);
+    /* Measuring must cost as little as possible: prefer efficiency cores and low clock rates. */
+    PROCESS_POWER_THROTTLING_STATE eco = { PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_EXECUTION_SPEED };
+    BOOL(WINAPI * set)(HANDLE, int, LPVOID, DWORD) = (void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation");
+    if (set) set(GetCurrentProcess(), ProcessPowerThrottling, &eco, sizeof eco);
+
+    PDH_HQUERY query = NULL;
+    PDH_HCOUNTER counter = NULL;
+    const int pdh = PdhOpenQueryW(NULL, 0, &query) == ERROR_SUCCESS && PdhAddEnglishCounterW(query, L"\\Energy Meter(*)\\Energy", 0, &counter) == ERROR_SUCCESS;
+    nvml_t nvml = {0};
+    int failed = 0;
+    LARGE_INTEGER freq, now;
+    QueryPerformanceFrequency(&freq);
+    printf("{\"cardMaySleep\":%s}\n", card_may_sleep() ? "true" : "false");
+    HANDLE wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+    CreateThread(NULL, 0, energy_commands, wake, 0, NULL);
+    while (!g_stop) {
+        if (g_read_gpu && !nvml.device && !failed) failed = !nvml_open(&nvml, uuid);
+        if (!g_read_gpu) { nvml_close(&nvml); failed = 0; }
+        double joules = -1, watts = -1;
+        unsigned long long mj;
+        unsigned mw;
+        if (nvml.device) {
+            if (nvml.energy && nvml.energy(nvml.device, &mj) == 0) joules = mj / 1e3;
+            /* Older cards report only the present power. */
+            else if (nvml.power && nvml.power(nvml.device, &mw) == 0) watts = mw / 1e3;
+            else { nvml_close(&nvml); failed = 1; }
+        }
+        const double cpu = pdh ? package_energy(query, counter) : -1;
+        QueryPerformanceCounter(&now);
+        printf("{\"t\":%.1f", (double)now.QuadPart * 1e3 / (double)freq.QuadPart);
+        json_number("cpu", cpu);
+        json_number("gpu", joules);
+        json_number("gpuW", watts);
+        json_number("battery", battery_watts());
+        printf("}\n");
+        if (fflush(stdout)) break;
+        WaitForSingleObject(wake, (DWORD)g_interval);
+    }
+    nvml_close(&nvml);
+    if (query) PdhCloseQuery(query);
     return 0;
 }
 
@@ -553,7 +752,8 @@ int main(void) {
     if (argc >= 2 && wcscmp(argv[1], L"gpus") == 0) return list_gpus();
     if (argc >= 3 && wcscmp(argv[1], L"capture") == 0) return capture(argv[2], argc >= 4 ? argv[3] : NULL);
     if (argc >= 4 && wcscmp(argv[1], L"decode") == 0) return decode(argv[2], argv[3]);
+    if (argc >= 3 && wcscmp(argv[1], L"energy") == 0) return energy(argv[2], argc >= 4 ? argv[3] : NULL);
     if (argc >= 3 && wcscmp(argv[1], L"supervise") == 0) return supervise(argc - 2, argv + 2);
-    fprintf(stderr, "usage: lecturiend-helper list | gpus | capture <mic|loopback> [id] | decode <in> <out.wav> | supervise <exe> [args]\n");
+    fprintf(stderr, "usage: lecturiend-helper list | gpus | capture <mic|loopback> [id] | decode <in> <out.wav> | energy <ms> [gpu] | supervise <exe> [args]\n");
     return 2;
 }

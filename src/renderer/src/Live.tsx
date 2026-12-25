@@ -94,6 +94,9 @@ export function SourcePicker() {
   const refresh = (): void => void api.devices().then(setDevices).catch(() => {})
   useEffect(refresh, [])
   const id = s.audioKind === 'mic' ? s.micId : s.loopbackId
+  // While recording, the name of the default device is known.
+  const active = useStore((x) => (x.input && !x.input.fallback ? x.input.device : ''))
+  const standard = active && !id ? t('defaultDevice', { device: active }) : t('followDefault')
   const list = devices.filter((d) => d.kind === s.audioKind)
   return (
     <div className="source">
@@ -109,12 +112,42 @@ export function SourcePicker() {
         onFocus={refresh}
         onChange={(e) => void setSettings(s.audioKind === 'mic' ? { micId: e.target.value } : { loopbackId: e.target.value })}
       >
-        <button><span>{list.find((d) => d.id === id)?.name ?? t('followDefault')}</span></button>
-        <option value="">{t('followDefault')}</option>
+        <button><span>{list.find((d) => d.id === id)?.name ?? standard}</span></button>
+        <option value="">{standard}</option>
         {list.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
       </select>
     </div>
   )
+}
+
+/** Condition of the audio input, or the progress of the transcript if the input is in order. */
+function DeskStatus() {
+  const t = useT()
+  const engine = useStore((x) => x.engine)
+  const sessionId = useStore((x) => x.sessionId)
+  const capturing = useStore((x) => x.capturing)
+  const input = useStore((x) => x.input)
+  const restored = useStore((x) => x.restored)
+  const stats = useStore((x) => x.stats)
+  const pos = useStore((x) => x.backlog)
+  if (!sessionId) return null
+  const active = engine === 'running' || engine === 'paused'
+  const device = input?.device ?? ''
+  const [text, alert] =
+    engine === 'stopping' ? [t('catchingUp', { t: clock(pos) }), false]
+    : engine === 'paused' ? ['', false]
+    : !capturing ? [t('reconnecting'), true]
+    : input?.fallback ? [t('usingFallback', { device }), true]
+    : input?.quality === 'silent' ? [t('inputSilent'), true]
+    : input?.quality === 'clipping' ? [t('inputClipping'), true]
+    : restored ? [t('deviceRestored', { device }), false]
+    : engine === 'loading' ? [t('loading'), false]
+    : active && pos > 6000 ? [t('catchingUp', { t: clock(pos) }), false]
+    : active && stats && stats.finalLatencyMs > 0 ? [stats.queue > 2 ? t('behind', { n: stats.queue }) : `${t('lag')} ${(stats.finalLatencyMs / 1000).toFixed(1)} s`, false]
+    : ['', false]
+  const lost = input && input.lostMs >= 1000 ? t('lostSound', { t: clock(input.lostMs) }) : ''
+  const all = [text, lost].filter(Boolean).join(t('comma'))
+  return all ? <span className={`stat${alert ? ' alert' : ''}`} role="status" title={all}>{all}</span> : null
 }
 
 export function LiveView({ openSettings }: { openSettings(): void }) {
@@ -127,7 +160,6 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
   const live = useStore((x) => x.live)
   const elapsed = useStore((x) => x.elapsedMs)
   const speech = useStore((x) => x.speech)
-  const stats = useStore((x) => x.stats)
   const overlay = useStore((x) => x.overlay)
   const capturing = useStore((x) => x.capturing)
   const box = useRef<HTMLDivElement>(null)
@@ -136,7 +168,6 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
   const first = Math.max(0, (Math.floor(segments.length / BLOCK) - 1 - older) * BLOCK)
   const [editing, setEditing] = useState<{ id: number; anchor: HTMLElement } | null>(null)
   const openSpeaker = useCallback((id: number, anchor: HTMLElement) => setEditing({ id, anchor }), [])
-  const pos = useStore((x) => x.backlog)
   const langs = `${s.srcLang}>${s.tgtLang}`
   const active = engine === 'running' || engine === 'paused'
   const busy = engine === 'loading' || engine === 'stopping'
@@ -255,11 +286,7 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
           )}
         </div>
         <div className="desk-end">
-          {engine === 'loading' && sessionId && <span className="stat">{t('loading')}</span>}
-          {(engine === 'stopping' || (active && pos > 6000)) && <span className="stat">{t('catchingUp', { t: clock(pos) })}</span>}
-          {active && pos <= 6000 && stats && stats.finalLatencyMs > 0 && (
-            <span className="stat">{stats.queue > 2 ? t('behind', { n: stats.queue }) : `${t('lag')} ${(stats.finalLatencyMs / 1000).toFixed(1)} s`}</span>
-          )}
+          <DeskStatus />
           <button className={`btn${overlay ? ' on' : ''}`} onClick={() => void api.toggleOverlay()}>
             <PictureInPicture2 size={16} /> {t(overlay ? 'overlayHide' : 'overlayShow')}
           </button>
