@@ -4,8 +4,18 @@ import type { AudioConfig, ErrorCode } from '../shared/types'
 
 export const SAMPLE_RATE = 16000
 
+/** The device that delivers the audio, which is not necessarily the selected one. */
+export interface ActiveDevice {
+  name: string
+  /** The selected device is unavailable, and the Windows default device replaces it. */
+  fallback: boolean
+}
+
 export interface AudioCallbacks {
   onPcm(pcm: Int16Array): void
+  onDevice?(d: ActiveDevice): void
+  /** The device stopped delivering audio and is being reopened. */
+  onInterrupted?(): void
   onNotice(code: ErrorCode, detail?: string): void
   /** Audio was lost while the device remained open; duration in ms. */
   onLost(ms: number): void
@@ -17,6 +27,11 @@ export interface AudioCallbacks {
 const STALL_MS = 6000
 /** Interval at which the selected device is looked up again after falling back to the default device. */
 const RETURN_MS = 30_000
+/** Failures of the selected device after which the Windows default device is used. */
+const TRIES = 3
+/** Result codes of the audio library with a cause that the user can remove. */
+const ACCESS_DENIED = -6
+const BUSY = -19
 
 /** Captures 16 kHz mono PCM through the native helper and reconnects automatically. */
 export class AudioSource {
@@ -29,6 +44,10 @@ export class AudioSource {
   /** Loss counter of the helper process, which starts at zero for every process. */
   private dropped = 0
   private odd: Buffer | null = null
+  /** The present outage has been reported; further attempts to reconnect are not. */
+  private reported = false
+  /** Consecutive attempts to return to the selected device that failed. */
+  private returns = 0
 
   constructor(
     private readonly helper: string,
@@ -45,6 +64,7 @@ export class AudioSource {
   switchTo(config: AudioConfig): void {
     this.config = config
     this.failures = 0
+    this.reported = false
     if (this.closed) return
     this.kill()
     this.spawnHelper()
@@ -72,9 +92,9 @@ export class AudioSource {
     if (this.config.kind === 'file') return
     const { kind, deviceId } = this.config
     // After repeated failures of the selected device, fall back to the Windows default device.
-    const id = deviceId && this.failures < 3 ? deviceId : ''
+    const id = deviceId && this.failures < TRIES ? deviceId : ''
     // The selected device may have been unavailable only temporarily.
-    if (deviceId && !id) this.back = setTimeout(() => this.lookForChosen(deviceId), RETURN_MS)
+    if (deviceId && !id) this.back = setTimeout(() => this.lookForChosen(deviceId), RETURN_MS * 2 ** Math.min(this.returns, 5))
     this.dropped = 0
     const child = spawn(this.helper, ['capture', kind, ...(id ? [id] : [])], { windowsHide: true })
     this.child = child
@@ -84,7 +104,8 @@ export class AudioSource {
       if (this.child !== child) return
       // Remember that the default device replaces the selected one; otherwise the next failure would retry the
       // missing device.
-      if (id || !deviceId) this.failures = 0
+      if (id || !deviceId) this.failures = this.returns = 0
+      this.reported = false
       watch()
       let b = this.odd ? Buffer.concat([this.odd, chunk]) : chunk
       this.odd = b.length % 2 ? b.subarray(b.length - 1) : null
@@ -99,14 +120,18 @@ export class AudioSource {
     }
     watch()
     let err = ''
+    let reason = 0
     child.stderr.on('data', (d: Buffer) => {
       err += d.toString()
       const lines = err.split('\n')
       err = lines.pop() ?? ''
       for (const l of lines) {
         try {
-          const e = JSON.parse(l) as { event: string; frames?: number; ms?: number }
-          if (e.event === 'dropped' && e.frames) {
+          const e = JSON.parse(l) as { event: string; frames?: number; ms?: number; name?: string; code?: number }
+          if (this.child !== child) return
+          if (e.event === 'error') reason = e.code ?? 0
+          else if (e.event === 'started' || e.event === 'rerouted') this.cb.onDevice?.({ name: e.name ?? '', fallback: !!deviceId && !id })
+          else if (e.event === 'dropped' && e.frames) {
             this.cb.onLost((e.frames - this.dropped) / 16)
             this.dropped = e.frames
           } else if (e.event === 'gap' && e.ms) this.cb.onLost(e.ms)
@@ -121,10 +146,13 @@ export class AudioSource {
       clearTimeout(this.stall)
       clearTimeout(this.back)
       this.failures++
-      this.cb.onNotice(code === 4 ? 'device-lost' : 'device-open', String(code))
+      this.cb.onInterrupted?.()
+      if (!this.reported) this.cb.onNotice(code === 4 ? 'device-lost' : reason === ACCESS_DENIED ? 'device-denied' : reason === BUSY ? 'device-busy' : 'device-open', `${code} ${reason}`)
+      this.reported = true
       this.retry = setTimeout(() => this.spawnHelper(), Math.min(5000, 500 * this.failures))
     }
-    child.on('exit', ended)
+    // Emitted after the last status line has been read, unlike "exit".
+    child.on('close', ended)
     child.on('error', () => ended(null))
   }
 
@@ -132,8 +160,16 @@ export class AudioSource {
   private lookForChosen(deviceId: string): void {
     execFile(this.helper, ['list'], { windowsHide: true, encoding: 'utf8', timeout: 5000 }, (e, out) => {
       if (this.closed || this.config.kind === 'file' || this.config.deviceId !== deviceId || !this.failures) return
-      if (!e && out.includes(JSON.stringify(deviceId))) this.switchTo(this.config)
-      else this.back = setTimeout(() => this.lookForChosen(deviceId), RETURN_MS)
+      if (!e && out.includes(JSON.stringify(deviceId))) {
+        // A listed device may still be unusable. A single attempt is made at increasing intervals, because each one
+        // interrupts the working default device.
+        this.returns++
+        this.kill()
+        this.cb.onInterrupted?.()
+        this.failures = TRIES - 1
+        this.reported = true
+        this.spawnHelper()
+      } else this.back = setTimeout(() => this.lookForChosen(deviceId), RETURN_MS)
     })
   }
 

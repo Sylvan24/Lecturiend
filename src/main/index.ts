@@ -15,7 +15,7 @@ import { Translator } from '../engine/translator'
 import { MEDIA_EXTENSIONS } from './decode'
 import { ask } from './dialogs'
 import { render } from './exporters'
-import { detectHardware } from './hardware'
+import { cardOf, detectHardware } from './hardware'
 import { log, logDir } from './log'
 import { extractChineseTerms, extractTerms, MaterialError, parseGlossary, readMaterial } from './materials'
 import { Downloader, isInstalled, missingFor, modelPath, modelStatus, removeModel } from './models'
@@ -145,6 +145,11 @@ const changed = (id: string): Speaker[] => {
   return speakers
 }
 
+/** Translates glossary terms. A lecture ends it, because both require the same device. */
+let termTranslator: Translator | null = null
+/** The data folder is being moved; nothing may be written to it. */
+let moving = false
+
 async function translateTerms(terms: GlossaryTerm[]): Promise<GlossaryTerm[]> {
   const s = getSettings()
   const tier = await resolveTier(s)
@@ -153,7 +158,7 @@ async function translateTerms(terms: GlossaryTerm[]): Promise<GlossaryTerm[]> {
   if (!id) throw new Error('model-missing')
   // A lecture requires the memory and computing time of the same device.
   if (runner.sessionId) throw new Error('busy')
-  const gpu = TIERS[tier].gpu ? (await detectHardware()).gpus.find((g) => !g.integrated) : undefined
+  const gpu = TIERS[tier].gpu ? cardOf(await detectHardware()) : null
   const mt = new Translator({
     helperPath: bin('bin', 'lecturiend-helper.exe'),
     serverPath: bin('llama', 'llama-server.exe'),
@@ -165,6 +170,7 @@ async function translateTerms(terms: GlossaryTerm[]): Promise<GlossaryTerm[]> {
     onRestart: () => {},
     onFatal: () => {}
   })
+  termTranslator = mt
   try {
     await mt.start()
     // The remaining terms indicate the subject area to the model.
@@ -185,6 +191,7 @@ async function translateTerms(terms: GlossaryTerm[]): Promise<GlossaryTerm[]> {
     }
     return out
   } finally {
+    termTranslator = null
     mt.stop()
   }
 }
@@ -229,6 +236,8 @@ const api: Api = {
     const known = existsSync(join(to, 'lecturiend.db'))
     // A lecture may have started while the dialog was open.
     const done = await runner.alone(async () => {
+      if (downloader.active) return false
+      moving = true
       store.close()
       let move: Awaited<ReturnType<typeof moveData>> | null = null
       try {
@@ -246,7 +255,7 @@ const api: Api = {
       }
       await move?.commit()
       return true
-    })
+    }).finally(() => (moving = false))
     if (!done) return null
     push('settings', getSettings())
     return getSettings()
@@ -255,6 +264,7 @@ const api: Api = {
     return modelStatus(ensureDataDirs().models, getSettings().srcLang)
   },
   async downloadModels(tier) {
+    if (moving) return false
     const { models } = ensureDataDirs()
     return downloader.run(models, missingFor(models, tier, true, getSettings().srcLang), getSettings().useMirror, (p) => push('download', p))
   },
@@ -264,7 +274,10 @@ const api: Api = {
   async removeModel(id) {
     if (!runner.sessionId && !downloader.active) await removeModel(ensureDataDirs().models, id)
   },
-  startSession: (title) => runner.start(getSettings(), String(title).slice(0, 200)),
+  startSession(title) {
+    termTranslator?.stop()
+    return runner.start(getSettings(), String(title).slice(0, 200))
+  },
   async pauseSession() {
     runner.pause()
   },
