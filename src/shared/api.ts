@@ -2,6 +2,7 @@ import type {
   AudioDevice, CaptionMode, DownloadProgress, EngineEvent, EngineState, ExportFormat, Gap, Glossary, GlossaryTerm, TermPackStatus,
   HardwareInfo, InputStatus, ModelStatus, Person, Segment, SessionInfo, Settings, Speaker, TierId
 } from './types'
+import type { EngineStatus } from './engine'
 import type { PowerReading } from './power'
 
 export interface ImportResult {
@@ -25,6 +26,7 @@ export interface RuntimeSnapshot {
   elapsedMs: number
   capturing: boolean
   input: InputStatus | null
+  engineInUse: EngineStatus
   power: PowerReading | null
   completion: Completion | null
 }
@@ -105,6 +107,14 @@ export interface Api {
   openLogs(): Promise<void>
   openLicenses(): Promise<void>
   checkUpdate(): Promise<UpdateResult>
+  checkEngine(): Promise<void>
+  /** Downloads and verifies the engine found by the last check. */
+  installEngine(): Promise<void>
+  cancelEngine(): Promise<void>
+  /** Restarts the application, which activates the installed engine. Returns false during a session. */
+  applyEngine(): Promise<boolean>
+  /** Returns to the preceding engine. Returns false during a session. */
+  rollbackEngine(): Promise<boolean>
 }
 
 export const API_METHODS = [
@@ -112,7 +122,8 @@ export const API_METHODS = [
   'removeModel', 'startSession', 'pauseSession', 'resumeSession', 'stopSession', 'deferSession', 'completeSession', 'importMedia', 'sessions', 'segments', 'renameSession',
   'deleteSession', 'editSegment', 'redoSession', 'cancelRedo', 'swapPrevious', 'speakers', 'saveSpeaker', 'mergeSpeakers', 'enrolSpeaker', 'people', 'savePerson',
   'deletePerson', 'exportSession', 'glossaries', 'saveGlossary', 'deleteGlossary', 'termPacks', 'downloadPack', 'enablePack', 'removePack', 'importTerms',
-  'translateTerms', 'toggleOverlay', 'openLink', 'revealFile', 'openLogs', 'openLicenses', 'gaps', 'restoreOriginal', 'checkUpdate'
+  'translateTerms', 'toggleOverlay', 'openLink', 'revealFile', 'openLogs', 'openLicenses', 'gaps', 'restoreOriginal', 'checkUpdate',
+  'checkEngine', 'installEngine', 'cancelEngine', 'applyEngine', 'rollbackEngine'
 ] as const satisfies readonly (keyof Api)[]
 
 /** Recordings being transcribed. */
@@ -140,6 +151,7 @@ export interface PushEvents {
   look: Look
   /** Download of a term list, from 0 to 1. */
   pack: { id: string; done: number }
+  engines: EngineStatus
   /** Present power consumption, or null while it is not measured. */
   power: PowerReading | null
 }

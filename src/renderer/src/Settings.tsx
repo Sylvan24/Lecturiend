@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { TIERS } from '../../shared/catalog'
 import type { UpdateResult } from '../../shared/api'
 import type { HardwareInfo, ModelStatus, Person, TierId } from '../../shared/types'
+import { EngineSettings } from './engine'
 import type { Key } from './i18n'
 import { api, gb, patch, setSettings, useStore, useT } from './store'
 import { Confirm, Row, Segmented, Switch } from './ui'
@@ -192,7 +193,7 @@ export function SettingsView() {
 
       <h2>{t('about')}</h2>
       <Row
-        label={t('version', { v: version })}
+        label={t('appVersion', { v: version })}
         hint={update && t(({ latest: 'upToDate', available: 'newVersion', error: 'updateFailed' } as const)[update.status], { v: update.version ?? '' })}
       >
         {update?.status === 'available'
@@ -201,6 +202,7 @@ export function SettingsView() {
         <button className="btn" onClick={() => void api.openLink('https://github.com/Sylvan24/Lecturiend')}>{t('sourceCode')}</button>
         <button className="btn" onClick={() => void api.openLicenses()}>{t('licenses')}</button>
       </Row>
+      <EngineSettings backend={gpu && TIERS[tier].gpu ? `Vulkan, ${gpu.name}` : hw ? `CPU, ${hw.cpu}` : ''} />
       <Row label={t('logs')} hint={t('logsHint')}><button className="btn" onClick={() => void api.openLogs()}>{t('openLogs')}</button></Row>
 
       <footer className="colophon" lang="en">made with <span>❤</span> and Opus 5.6</footer>

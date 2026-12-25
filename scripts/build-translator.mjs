@@ -33,10 +33,11 @@ for (const [path, sha] of Object.entries(HEADERS)) {
   writeFileSync(file, Buffer.from(await r.arrayBuffer()))
   if (!ok()) throw new Error(`checksum mismatch: ${path}`)
 }
+const { engineVersion, engineApiVersion } = JSON.parse(readFileSync('engine.json', 'utf8'))
 const lib = (n) => join('resources/llama', n)
 execFileSync(
   'g++',
-  ['-O2', '-std=c++17', '-Wall', '-s', '-static', '-I', include, '-o', lib('lecturiend-translate.exe'), 'native/lecturiend_translate.cpp', lib('llama.dll'), lib('ggml.dll'), lib('ggml-base.dll'), '-lshell32'],
+  ['-O2', '-std=c++17', '-Wall', '-s', '-static', `-DENGINE_VERSION="${engineVersion}"`, `-DENGINE_API=${engineApiVersion}`, `-DLLAMA_BUILD="${BUILD}"`, '-I', include, '-o', lib('lecturiend-translate.exe'), 'native/lecturiend_translate.cpp', lib('llama.dll'), lib('ggml.dll'), lib('ggml-base.dll'), '-lshell32'],
   { stdio: 'inherit' }
 )
 console.log('live translator ready')

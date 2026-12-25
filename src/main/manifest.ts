@@ -1,0 +1,120 @@
+import { createHash, createPublicKey, verify, type KeyObject } from 'node:crypto'
+import { compareVersions } from '../shared/version.ts'
+
+/** Tag prefix of engine releases. Application releases use "v". */
+export const ENGINE_TAG = 'engine-v'
+export const MANIFEST = 'engine-manifest.json'
+export const SIGNATURE = 'engine-manifest.sig'
+
+export interface EngineFile {
+  path: string
+  size: number
+  sha256: string
+}
+
+/** Description of an engine bundle. The detached signature covers the exact bytes of this file. */
+export interface EngineManifest {
+  engineVersion: string
+  engineApiVersion: number
+  platform: string
+  architecture: string
+  /** Range of application versions, both ends included. */
+  minimumAppVersion: string
+  maximumAppVersion: string | null
+  supportedBackends: string[]
+  supportedModelFormats: string[]
+  /** `speechInterface` identifies the C interface of the speech library, which the application's binding must match. */
+  requiredRuntime: { windows: string; speechInterface: string }
+  components: Record<string, string>
+  assetName: string
+  size: number
+  sha256: string
+  files: EngineFile[]
+  releaseNotes: { zh: string; en: string }
+  publishedAt: string
+  signature: { algorithm: string; keyId: string }
+}
+
+/** Limits that exclude defective or hostile manifests before anything is written to disk. */
+const MAX_FILES = 200
+export const MAX_ASSET = 400e6
+export const MAX_CONTENT = 1.2e9
+
+/** Files without which an engine cannot work. */
+export const REQUIRED = ['llama/lecturiend-translate.exe', 'llama/llama-server.exe', 'llama/llama.dll', 'llama/ggml.dll', 'speech/transcribe.dll', 'speech/ggml.dll', 'licenses/THIRD_PARTY_NOTICES.txt']
+
+const VERSION = /^\d{1,5}\.\d{1,5}\.\d{1,5}(?:-[\da-z]+(?:\.[\da-z]+)*)?$/
+const SHA = /^[\da-f]{64}$/
+const PART = /^[\w+-][\w.+-]{0,99}$/
+const DEVICE = /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i
+
+/** Whether a relative path is safe on Windows: no parent folders, drives, streams, device names or trailing periods. */
+export const safePath = (p: string): boolean =>
+  p.split('/').length <= 4 && p.split('/').every((x) => PART.test(x) && !x.endsWith('.') && !DEVICE.test(x))
+
+export const keyOf = (base64: string): KeyObject => createPublicKey({ key: Buffer.from(base64, 'base64'), format: 'der', type: 'spki' })
+export const keyId = (base64: string): string => createHash('sha256').update(Buffer.from(base64, 'base64')).digest('hex').slice(0, 16)
+
+const text = (v: unknown, max = 200): v is string => typeof v === 'string' && v.length > 0 && v.length <= max
+const list = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.length <= 20 && v.every((x) => text(x))
+const bytes = (v: unknown, max: number): v is number => Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= max
+
+/** Validates the structure of a manifest. Throws on any deviation. */
+export function parseManifest(data: Buffer): EngineManifest {
+  const m = JSON.parse(data.toString('utf8')) as EngineManifest
+  const files = Array.isArray(m?.files) ? m.files : []
+  const names = files.map((f) => String(f?.path).toLowerCase())
+  const valid =
+    VERSION.test(m.engineVersion) &&
+    Number.isSafeInteger(m.engineApiVersion) &&
+    text(m.platform) &&
+    text(m.architecture) &&
+    VERSION.test(m.minimumAppVersion) &&
+    (m.maximumAppVersion === null || VERSION.test(m.maximumAppVersion)) &&
+    list(m.supportedBackends) &&
+    list(m.supportedModelFormats) &&
+    text(m.requiredRuntime?.windows) &&
+    text(m.requiredRuntime?.speechInterface) &&
+    PART.test(m.assetName) && m.assetName.endsWith('.zip') &&
+    bytes(m.size, MAX_ASSET) &&
+    SHA.test(m.sha256) &&
+    text(m.releaseNotes?.zh, 4000) &&
+    text(m.releaseNotes?.en, 4000) &&
+    m.signature?.algorithm === 'ed25519' &&
+    files.length > 0 && files.length <= MAX_FILES &&
+    files.every((f) => typeof f?.path === 'string' && safePath(f.path) && bytes(f.size, MAX_CONTENT) && SHA.test(f.sha256)) &&
+    new Set(names).size === names.length &&
+    files.reduce((a, f) => a + f.size, 0) <= MAX_CONTENT &&
+    REQUIRED.every((r) => names.includes(r.toLowerCase()))
+  if (!valid) throw new Error('invalid manifest')
+  return m
+}
+
+/** Whether one of the trusted keys has signed exactly these bytes. */
+export function signedBy(data: Buffer, signature: string, keys: string[]): boolean {
+  const s = Buffer.from(signature.trim(), 'base64')
+  return s.length === 64 && keys.some((k) => verify(null, data, keyOf(k), s))
+}
+
+export interface Host {
+  appVersion: string
+  api: number
+  platform: string
+  architecture: string
+  windows: string
+  speechInterface: string
+}
+
+/** Reason why an engine cannot run in this application, or null if it can. */
+export function incompatibility(m: EngineManifest, h: Host): string | null {
+  if (m.platform !== h.platform || m.architecture !== h.architecture) return 'platform'
+  if (m.engineApiVersion !== h.api) return 'interface'
+  if (compareVersions(h.appVersion, m.minimumAppVersion) < 0) return 'application too old'
+  if (m.maximumAppVersion && compareVersions(h.appVersion, m.maximumAppVersion) > 0) return 'application too new'
+  if (m.requiredRuntime.speechInterface !== h.speechInterface) return 'speech interface'
+  if (compareVersions(h.windows, m.requiredRuntime.windows) < 0) return 'windows'
+  if (!m.supportedModelFormats.includes('gguf')) return 'model format'
+  // Every computer needs the processor backend, at least as a fallback.
+  if (!m.supportedBackends.includes('cpu')) return 'backend'
+  return null
+}

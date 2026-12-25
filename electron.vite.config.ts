@@ -1,5 +1,6 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'electron-vite'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 const at = (p: string): string => resolve(import.meta.dirname, p)
@@ -18,8 +19,15 @@ const strictPolicy = {
   }
 }
 
+/**
+ * Tests of the engine update use a local server and their own key. Both are compiled in, so that a published build
+ * cannot be redirected by its environment. scripts/release-info.mjs rejects builds that contain them.
+ */
+const engineTest = process.env.LECTURIEND_ENGINE_TEST ? readFileSync(process.env.LECTURIEND_ENGINE_TEST, 'utf8') : 'null'
+
 export default defineConfig({
   main: {
+    define: { __ENGINE_TEST__: engineTest },
     build: {
       rollupOptions: {
         input: { index: at('src/main/index.ts'), engine: at('src/engine/index.ts'), recorder: at('src/recorder/index.ts'), probe: at('src/probe/index.ts') },

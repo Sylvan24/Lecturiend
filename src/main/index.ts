@@ -10,10 +10,12 @@ import type { Api } from '../shared/api'
 import { model, TIERS } from '../shared/catalog'
 import { TERM_PACKS } from '../shared/packs'
 import type { AudioDevice, GlossaryTerm, Speaker } from '../shared/types'
-import { compareVersions, newestVersion, type Release } from '../shared/version'
+import { compareVersions, newestVersion } from '../shared/version'
 import { Translator } from '../engine/translator'
 import { MEDIA_EXTENSIONS } from './decode'
 import { ask } from './dialogs'
+import { createEngines, RELEASES } from './engine-setup'
+import { listReleases } from './engines'
 import { render } from './exporters'
 import { cardOf, detectHardware } from './hardware'
 import { log, logDir } from './log'
@@ -139,7 +141,15 @@ const power = new PowerMonitor({
   card: async () => cardOf(await detectHardware())?.uuid ?? null,
   push: (r) => push('power', r)
 })
-const runner = new SessionRunner(() => store, {
+const engines = createEngines(
+  (s) => push('engines', s),
+  () => {
+    log('engine', 'replaced by the preceding version')
+    // The window may not have loaded yet.
+    setTimeout(() => push('engine', { type: 'notice', code: 'engine-rollback' }), mainWindow()?.webContents.isLoading() === false ? 0 : 3000)
+  }
+)
+const runner = new SessionRunner(() => store, engines, {
   engine: (e) => push('engine', e),
   session: (id) => push('session', id),
   speakers: (id, speakers) => push('speakers', { id, speakers }),
@@ -171,10 +181,11 @@ async function translateTerms(terms: GlossaryTerm[]): Promise<GlossaryTerm[]> {
   if (!id) throw new Error('model-missing')
   // A lecture requires the memory and computing time of the same device.
   if (runner.sessionId) throw new Error('busy')
+  await engines.ready
   const gpu = TIERS[tier].gpu ? cardOf(await detectHardware()) : null
   const mt = new Translator({
     helperPath: bin('bin', 'lecturiend-helper.exe'),
-    serverPath: bin('llama', 'llama-server.exe'),
+    serverPath: join(engines.runtime.llama, 'llama-server.exe'),
     modelPath: modelPath(models, id),
     device: gpu?.device ?? null,
     threads: Math.max(2, Math.floor(os.availableParallelism() / 3)),
@@ -221,6 +232,7 @@ const api: Api = {
       sessionId: runner.completing ? null : runner.sessionId,
       ...runner.now,
       power: power.reading,
+      engineInUse: engines.status,
       overlayVisible: overlayVisible(),
       look: look(),
       tier: await resolveTier(settings)
@@ -485,15 +497,27 @@ const api: Api = {
   async checkUpdate() {
     try {
       // The address of the latest release omits pre-releases and fails if there is no other release.
-      const r = await net.fetch('https://api.github.com/repos/Sylvan24/Lecturiend/releases?per_page=30', {
-        headers: { accept: 'application/vnd.github+json' }
-      })
-      if (!r.ok) return { status: 'error' }
-      const version = newestVersion((await r.json()) as Release[], app.getVersion())
+      const releases = await listReleases((url, init) => net.fetch(url, init), RELEASES)
+      const version = newestVersion(releases, app.getVersion())
       return version && compareVersions(version, app.getVersion()) > 0 ? { status: 'available', version } : { status: 'latest' }
     } catch {
       return { status: 'error' }
     }
+  },
+  checkEngine: () => engines.check(),
+  installEngine: () => engines.install(),
+  async cancelEngine() {
+    engines.cancel()
+  },
+  async applyEngine() {
+    if (runner.sessionId || downloader.active) return false
+    app.relaunch()
+    app.quit()
+    return true
+  },
+  async rollbackEngine() {
+    termTranslator?.stop()
+    return (await runner.alone(async () => (engines.rollback(), true))) ?? false
   }
 }
 
@@ -555,6 +579,9 @@ async function start(): Promise<void> {
   }
   createMain(async () => !runner.recording || (await ask('leave', ['stop', 'stay'])) === 'stop', (visible) => power.show(visible))
   power.enable(getSettings().power)
+  void engines.boot().then(() => {
+    if (getSettings().engineChecks) void engines.check()
+  })
   setTimeout(() => void keepCopy(), 20_000)
   setInterval(() => void keepCopy(), 10 * 60_000)
 }
@@ -570,6 +597,7 @@ if (first) {
 app.on('before-quit', (e) => {
   if (leaving === 'now') return
   downloader.cancel()
+  engines.cancel()
   runner.close()
   if (!runner.sessionId) return
   // Block repeated quit requests until the last sentence has been saved.

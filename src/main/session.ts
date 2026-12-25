@@ -11,6 +11,7 @@ import type { RecorderCommand } from '../recorder'
 import { decodeMedia, type Decoding } from './decode'
 import { cardOf, detectHardware, freeVramMiB } from './hardware'
 import { damagedModels, isInstalled, missingFor, modelPath } from './models'
+import type { EngineManager } from './engines'
 import { bin } from './paths'
 import { log } from './log'
 import { ensureDataDirs, getSettings, saveSettings } from './settings'
@@ -136,6 +137,7 @@ export class SessionRunner {
 
   constructor(
     private readonly store: () => Store,
+    private readonly engines: Pick<EngineManager, 'ready' | 'runtime' | 'demote' | 'prove'>,
     private readonly push: {
       engine(e: EngineEvent): void
       session(id: string | null): void
@@ -409,6 +411,8 @@ export class SessionRunner {
 
   private async prepare(s: Settings, batch: boolean): Promise<Omit<EngineSetup, 'wavPath' | 'batch'> | null> {
     const dirs = ensureDataDirs(s.dataDir)
+    // A new engine is tested when the application starts.
+    await this.engines.ready
     const p = (this.plan = await plan(s, dirs.models, batch))
     const { tier } = p
     if (missingFor(dirs.models, tier).length) return null
@@ -419,7 +423,7 @@ export class SessionRunner {
     const wording = batch ? pickWording(tier, installed, s.srcLang) : p.judge ? pickJudge(installed, s.srcLang) : undefined
     return {
       helperPath: bin('bin', 'lecturiend-helper.exe'),
-      llamaServerPath: bin('llama', 'llama-server.exe'),
+      llamaServerPath: this.serverPath,
       models: {
         vad: modelPath(dirs.models, models.vad),
         stream: modelPath(dirs.models, models.stream),
@@ -437,6 +441,10 @@ export class SessionRunner {
       translateLater: p.translateLater,
       eco: powerMonitor.isOnBatteryPower()
     }
+  }
+
+  private get serverPath(): string {
+    return join(this.engines.runtime.llama, 'llama-server.exe')
   }
 
   private begin(id: string, setup: EngineSetup, completing: boolean): void {
@@ -588,7 +596,10 @@ export class SessionRunner {
     const { startMs, nextId, unfinished } = store.resumePoint(id)
     if (this.spare) this.engine = this.spare.proc
     else {
-      const proc = utilityProcess.fork(join(import.meta.dirname, 'engine.js'), [], { serviceName: 'Lecturiend Engine', stdio: ['ignore', 'ignore', 'pipe'] })
+      const { speech, version } = this.engines.runtime
+      const env = { ...process.env, ...(speech ? { TRANSCRIBE_LIBRARY: speech } : {}) }
+      const proc = utilityProcess.fork(join(import.meta.dirname, 'engine.js'), [], { serviceName: 'Lecturiend Engine', env, stdio: ['ignore', 'ignore', 'pipe'] })
+      log('engine', `started, version ${version}`)
       this.engine = proc
       const said = tailOf(proc)
       proc.on('message', (e: EngineEvent) => this.engine === proc && this.guard(() => this.onEngine(e)))
@@ -745,7 +756,9 @@ export class SessionRunner {
       this.crashes = []
       this.setupKey = null
       this.translatorFailed = false
-      if (mt && devices.mt) this.setup = { ...this.setup!, devices: { ...devices, mt: null } }
+      // An engine that has never completed a session is replaced before the plan is reduced.
+      if (this.engines.demote()) this.setup = { ...this.setup!, llamaServerPath: this.serverPath }
+      else if (mt && devices.mt) this.setup = { ...this.setup!, devices: { ...devices, mt: null } }
       else if (mt && models.mt) {
         // Continue without translation rather than without captions.
         this.setup = { ...this.setup!, models: { ...models, mt: null } }
@@ -809,6 +822,7 @@ export class SessionRunner {
     }
     if (powerSaveBlocker.isStarted(this.blocker)) powerSaveBlocker.stop(this.blocker)
     const completing = this.completing
+    if (complete && !this.unsaved) this.engines.prove()
     this.push.work('end', false)
     this.sessionId = this.setup = null
     this.completing = false

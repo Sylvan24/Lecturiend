@@ -20,6 +20,8 @@ export interface TranslatorOptions {
   tgtLang: string
   /** Sends the instruction only once per conversation: fewer prompt tokens, slightly lower accuracy. */
   terse?: boolean
+  /** Reports a failure of the incremental backend instead of falling back to llama-server. */
+  strict?: boolean
   /** Response timeout; configurable for tests. */
   answerMs?: number
   onRestart(detail: string): void
@@ -419,7 +421,7 @@ export class Translator {
       // The first request compiles the GPU pipelines, which should happen before the user speaks.
       await this.answer(b, { prompt: this.conversation({ text: 'Hello.', background: '', terms: [] }, [], ''), prefix: '', max: 8, draft: '', chars: 0, slack: 0, frugal: false, lane: 0 })
     } catch (e) {
-      if (!this.native || this.closed) throw e
+      if (!this.native || this.closed || this.opt.strict) throw e
       this.native = null
       running = false
       b.stop()

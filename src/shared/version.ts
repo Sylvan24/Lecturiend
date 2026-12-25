@@ -28,10 +28,20 @@ export interface Release {
   draft?: boolean
 }
 
-/** Newest published version. Pre-releases are considered only if the current version is one as well. */
+/** Published engine versions, newest first. Pre-releases are included only if the application is one as well. */
+export function engineVersions(releases: Release[], app: string): string[] {
+  return releases
+    .filter((r) => !r.draft && /^engine-v\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(r.tag_name))
+    .map((r) => ({ version: r.tag_name.slice('engine-v'.length), pre: r.prerelease }))
+    .filter((r) => app.includes('-') || !(r.pre || r.version.includes('-')))
+    .map((r) => r.version)
+    .sort((a, b) => compareVersions(b, a))
+}
+
+/** Newest published application version. Tags of engine releases do not match. Pre-releases are considered only if the current version is one as well. */
 export function newestVersion(releases: Release[], current: string): string | null {
   const versions = releases
-    .filter((r) => !r.draft && (!r.prerelease || current.includes('-')) && /^v?\d+\.\d+\.\d+/.test(r.tag_name))
+    .filter((r) => !r.draft && (!r.prerelease || current.includes('-')) && /^v?\d+\.\d+\.\d+/.test(r.tag_name) && (current.includes('-') || !r.tag_name.includes('-')))
     .map((r) => r.tag_name.replace(/^v/, ''))
   return versions.sort(compareVersions).at(-1) ?? null
 }

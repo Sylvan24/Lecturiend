@@ -1,0 +1,12 @@
+{
+  "engineVersion": "1.0.0",
+  "engineApiVersion": 1,
+  "minimumAppVersion": "0.2.0-rc.2",
+  "maximumAppVersion": null,
+  "supportedBackends": ["vulkan", "cpu"],
+  "supportedModelFormats": ["gguf"],
+  "releaseNotes": {
+    "zh": "随 Lecturiend 0.2.0 提供的引擎。",
+    "en": "Engine supplied with Lecturiend 0.2.0."
+  }
+}

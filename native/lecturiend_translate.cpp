@@ -10,6 +10,8 @@
 //
 // Usage: lecturiend-translate <model.gguf> <device|cpu> <context> <threads>
 //
+//        lecturiend-translate --version    prints the engine version as JSON
+//
 // Prints "OK <bytes>\n<chat template>" once the model is loaded.
 //
 // Requests (stdin):
@@ -377,6 +379,10 @@ class Translator {
 int main(int argc, char ** argv) {
     int      n = 0;
     LPWSTR * w = CommandLineToArgvW(GetCommandLineW(), &n);
+    if (n == 2 && !wcscmp(w[1], L"--version")) {
+        printf("{\"engine\":\"%s\",\"api\":%d,\"llama\":\"%s\"}\n", ENGINE_VERSION, ENGINE_API, LLAMA_BUILD);
+        return 0;
+    }
     if (n != 5) {
         fprintf(stderr, "usage: lecturiend-translate model device context threads\n");
         return 2;
