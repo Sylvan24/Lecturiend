@@ -27,6 +27,7 @@ jobs:
         run: |
           code=0; resources/bin/lecturiend-helper.exe || code=$?
           test "$code" -eq 2
+      - run: npm run engine:build
       - run: npm run dist
       - name: Launch the packaged app
         run: node scripts/smoke.mjs

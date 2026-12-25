@@ -1,14 +1,16 @@
 // Launches the packaged application and checks aspects that only packaging can break: native libraries, helper and
 // database.
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { _electron } from 'playwright-core'
 
 const profile = mkdtempSync(join(tmpdir(), 'lecturiend-smoke-'))
 writeFileSync(join(profile, 'settings.json'), JSON.stringify({ dataDir: join(profile, 'data') }))
+const exe = resolve(process.argv[2] ?? 'release/win-unpacked/Lecturiend.exe')
 const start = () => _electron.launch({
-  executablePath: resolve(process.argv[2] ?? 'release/win-unpacked/Lecturiend.exe'),
+  executablePath: exe,
   env: { ...process.env, LECTURIEND_USER_DATA: profile }
 })
 let app = await start()
@@ -34,6 +36,11 @@ try {
   check('audio helper runs', Array.isArray(devices) || !!process.env.CI, Array.isArray(devices) ? `${devices.length} devices` : devices)
   check('built-in glossaries', (await w.evaluate(() => window.api.glossaries())).length >= 6)
   check('models are listed as missing', (await w.evaluate(() => window.api.modelStatus())).every((m) => !m.installed))
+  const engine = (await w.evaluate(() => window.api.snapshot())).engineInUse
+  const { engineVersion } = JSON.parse(readFileSync('engine.json', 'utf8'))
+  check('bundled engine in use', engine.source === 'bundled' && engine.version === engineVersion, engine.version)
+  const own = JSON.parse(execFileSync(join(dirname(exe), 'resources/llama/lecturiend-translate.exe'), ['--version'], { encoding: 'utf8' }))
+  check('engine programs match its version', own.engine === engineVersion && own.api === 1)
   // Settings of a previous installation can outlive the data folder.
   await app.close()
   const data = join(profile, 'data')

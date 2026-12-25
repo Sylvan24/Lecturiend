@@ -1,7 +1,7 @@
 {
   "name": "lecturiend",
   "productName": "Lecturiend",
-  "version": "0.2.0-rc.1",
+  "version": "0.2.0-rc.2",
   "description": "Offline real-time speech recognition, simultaneous translation and audio/video transcription for Windows",
   "license": "MIT",
   "author": "Sylvan24",
@@ -15,7 +15,7 @@
   "type": "module",
   "main": "out/main/index.js",
   "engines": {
-    "node": ">=22.12"
+    "node": ">=22.18"
   },
   "scripts": {
     "dev": "electron-vite dev",
@@ -23,7 +23,11 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run --dir tests",
     "setup": "node scripts/fetch-runtime.mjs && node scripts/build-translator.mjs && node scripts/build-helper.mjs && node scripts/build-recognizer.mjs && node scripts/collect-redist.mjs",
-    "dist": "npm run build && electron-builder --win nsis --publish never && node scripts/release-info.mjs"
+    "engine:build": "node scripts/engine.mjs build",
+    "engine:package": "node scripts/engine.mjs package",
+    "engine:verify": "node scripts/engine.mjs verify",
+    "engine:smoke": "node scripts/engine.mjs smoke",
+    "dist": "node scripts/collect-redist.mjs && npm run build && electron-builder --win nsis --publish never && node scripts/release-info.mjs"
   },
   "dependencies": {
     "fflate": "^0.8.4",

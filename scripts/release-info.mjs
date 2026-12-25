@@ -4,6 +4,9 @@ import { createReadStream, existsSync, readdirSync, readFileSync, writeFileSync 
 import { join } from 'node:path'
 import { shipped } from './shipped.mjs'
 
+// The test source of engine updates is compiled in and must not be published.
+const main = readFileSync('out/main/index.js', 'utf8')
+if (/https?:\/\/(?:127\.0\.0\.1|localhost)[:/]\d*\/?releases/.test(main) || process.env.LECTURIEND_ENGINE_TEST) throw new Error('this build uses a test server for engine updates')
 const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
 const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')).packages
 const read = (p) => readFileSync(p, 'utf8')
@@ -29,6 +32,7 @@ const miniaudio = /miniaudio - v([\d.]+)/.exec(read('native/third_party/miniaudi
 const vorbis = /stb_vorbis[^\n]*v([\d.]+)|Ogg Vorbis audio decoder - v([\d.]+)/.exec(read('native/third_party/stb_vorbis.c'))
 const native = [
   { type: 'framework', name: 'electron', version: lock['node_modules/electron'].version, purl: `pkg:npm/electron@${lock['node_modules/electron'].version}`, licenses: license('MIT'), description: 'Contains Chromium and Node.js; their licenses are in LICENSES.chromium.html beside the program.' },
+  { type: 'library', name: 'lecturiend-engine', version: JSON.parse(read('engine.json')).engineVersion, licenses: license('MIT'), description: 'Bundle of the translation and speech runtimes, which can be updated separately.' },
   { type: 'library', name: 'llama.cpp', version: llama, purl: `pkg:github/ggml-org/llama.cpp@${llama}`, licenses: license('MIT') },
   ...[['boringssl', 'Apache-2.0'], ['cpp-httplib', 'MIT'], ['nlohmann-json', 'MIT'], ['wuffs', 'Apache-2.0 OR MIT'], ['xxhash', 'BSD-2-Clause'], ['rotate-bits', 'MIT']]
     .map(([name, id]) => ({ type: 'library', name, version: `as in llama.cpp ${llama}`, licenses: license(id) })),

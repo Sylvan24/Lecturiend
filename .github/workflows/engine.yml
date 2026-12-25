@@ -1,0 +1,78 @@
+# Builds an engine package from a tag such as engine-v1.0.1, independently of the application.
+# The result is a draft release. It becomes visible to users only after a maintainer has reviewed and published it.
+name: Engine
+on:
+  push:
+    tags: ['engine-v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: engine-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Compare the tag with engine.json
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: test "$GITHUB_REF_NAME" = "engine-v$(node -p "JSON.parse(fs.readFileSync('engine.json')).engineVersion")"
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run engine:build
+      # The unsigned package is reviewable, but the application does not accept it.
+      - uses: actions/upload-artifact@v5
+        with:
+          name: engine-files
+          path: release/engine/*/
+          if-no-files-found: error
+          retention-days: 7
+  # The signing key is available only in this environment, for which the repository owner can require an approval.
+  release:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    environment: engine-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v5
+        with:
+          name: engine-files
+          path: release/engine
+      - name: Package and sign
+        shell: bash
+        env:
+          LECTURIEND_ENGINE_KEY: ${{ secrets.LECTURIEND_ENGINE_KEY }}
+        run: |
+          test -n "$LECTURIEND_ENGINE_KEY" || { echo "::error::The secret LECTURIEND_ENGINE_KEY is not configured"; exit 1; }
+          npm run engine:package
+      - run: npm run engine:smoke
+      - name: Create a draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#engine-v}"
+          pre=(); case "$version" in *-*) pre=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" release/engine/assets/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --latest=false "${pre[@]}" \
+            --title "Lecturiend Engine $version" --notes "$(node -p "JSON.parse(fs.readFileSync('engine.json')).releaseNotes.en")"
