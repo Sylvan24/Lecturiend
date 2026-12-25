@@ -39,6 +39,7 @@ missing. When the selected device returns, it is used again automatically.
 **Power.** The value in the title bar shows the power of processor and graphics card. During a session it is preceded by ≈ and shows an estimate of what Lecturiend adds: the present
 power minus the idle power before the start. Start the application at least ten seconds before the lecture so that this idle power can be measured. Select the value for details. The display can be
 turned off in *Settings*. On computers without the required counters it does not appear.
+During the first sessions after the installation or a graphics driver update, the NVIDIA driver compiles shaders in the background, and the value is considerably higher.
 
 ## Audio and video files
 
