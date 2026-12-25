@@ -195,6 +195,25 @@ describe('engine update', () => {
     await m.check()
     expect(m.status.update).toMatchObject({ state: 'available', version: '1.0.1' })
   })
+  it('finds a compatible version behind any number of incompatible or defective ones', async () => {
+    publish('1.0.1')
+    for (let i = 0; i < 12; i++) publish(`1.${i + 1}.0`, { manifest: { minimumAppVersion: '0.3.0' } })
+    publish('2.0.0', { secret: other.secret })
+    releases.unshift({ tag: 'engine-v2.0.1', files: {} })
+    const m = await start()
+    await m.check()
+    expect(m.status.update).toMatchObject({ state: 'available', version: '1.0.1' })
+    // Without an alternative, the defect is reported.
+    releases = releases.filter((r) => r.tag === 'engine-v2.0.0')
+    await m.check()
+    expect(m.status.update).toMatchObject({ state: 'error', error: 'signature' })
+    // A failure of the server must not lead to an older version.
+    publish('1.0.1')
+    publish('1.0.2')
+    respond = (p, res) => p.includes('1.0.2') && ((res.statusCode = 503), res.end(), true)
+    await m.check()
+    expect(m.status.update).toMatchObject({ state: 'error', error: 'network' })
+  })
   it('reports a missing network and an interrupted download, and succeeds later', async () => {
     publish('1.0.1')
     const m = await start()

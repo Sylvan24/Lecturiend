@@ -60,6 +60,13 @@ export interface EngineOptions {
   onRollback(): void
 }
 
+/** Verified description of an engine that can be installed. */
+interface Offer {
+  manifest: EngineManifest
+  raw: Buffer
+  signature: string
+}
+
 class Failure extends Error {
   constructor(
     readonly kind: EngineError,
@@ -174,7 +181,7 @@ export class EngineManager {
   private state: State = { ...EMPTY }
   private current: Runtime
   private update: EngineUpdate = { state: 'idle' }
-  private offer: { manifest: EngineManifest; raw: Buffer; signature: string } | null = null
+  private offer: Offer | null = null
   private abort: AbortController | null = null
   /** Resolves when the engine for this run of the application is selected. */
   ready: Promise<void> = Promise.resolve()
@@ -372,13 +379,18 @@ export class EngineManager {
     const r = await this.opt.fetch(url, { headers: { accept: 'application/octet-stream' }, signal: AbortSignal.timeout(QUERY_MS) }).catch((e: Error) => {
       throw new Failure('network', e.message)
     })
+    // A release without this file is incomplete; any other status is a problem of the server.
+    if (r.status === 404) throw new Failure('manifest', 'file missing in the release')
     if (!r.ok) throw new Failure('network', `HTTP ${r.status}`)
     const data = Buffer.from(await r.arrayBuffer())
     if (data.length > max) throw new Failure('manifest', 'too large')
     return data
   }
 
-  /** Looks for a newer engine that runs in this application. */
+  /**
+   * Looks for the newest engine that runs in this application. All newer versions are considered, because any number of
+   * them may require a later application. A defective release must not hide the intact ones before it.
+   */
   async check(): Promise<void> {
     if (!this.opt.keys.length || this.abort || ['checking', 'ready'].includes(this.update.state)) return
     this.show({ state: 'checking' })
@@ -387,32 +399,50 @@ export class EngineManager {
       const releases = await listReleases(this.opt.fetch, this.opt.releases)
       const found = engineVersions(releases, this.opt.host.appVersion).filter((v) => compareVersions(v, this.current.version) > 0)
       let incompatible: string | undefined
-      for (const version of found.slice(0, 5)) {
-        const base = `${this.opt.assets}${ENGINE_TAG}${version}/`
-        const raw = await this.get(base + MANIFEST, SMALL)
-        const signature = (await this.get(base + SIGNATURE, 1000)).toString('utf8')
-        if (!signedBy(raw, signature, this.opt.keys)) throw new Failure('signature')
-        let manifest: EngineManifest
+      let defect: Failure | undefined
+      for (const version of found) {
+        let offer: Offer
         try {
-          manifest = parseManifest(raw)
-        } catch {
-          throw new Failure('manifest')
+          offer = await this.describe(version)
+        } catch (e) {
+          // Without a connection, the result would depend on the moment of its failure.
+          if (!(e instanceof Failure) || e.kind === 'network') throw e
+          this.opt.log(`engine ${version} rejected: ${e.message}`)
+          defect ??= e
+          continue
         }
-        // Prevents an older signed manifest from being offered under a newer tag.
-        if (manifest.engineVersion !== version) throw new Failure('manifest', 'different version')
+        const { manifest } = offer
         const reason = incompatibility(manifest, this.opt.host)
         if (reason) {
           this.opt.log(`engine ${version} incompatible: ${reason}`)
           incompatible ??= version
           continue
         }
-        this.offer = { manifest, raw, signature }
+        this.offer = offer
         return this.show({ state: 'available', version, size: manifest.size, notes: manifest.releaseNotes, failedBefore: this.state.failed.includes(version) })
       }
+      if (defect) throw defect
       this.show(incompatible ? { state: 'incompatible', version: incompatible } : { state: 'latest' })
     } catch (e) {
       this.fail(e)
     }
+  }
+
+  /** Loads and verifies the description of a published version. */
+  private async describe(version: string): Promise<Offer> {
+    const base = `${this.opt.assets}${ENGINE_TAG}${version}/`
+    const raw = await this.get(base + MANIFEST, SMALL)
+    const signature = (await this.get(base + SIGNATURE, 1000)).toString('utf8')
+    if (!signedBy(raw, signature, this.opt.keys)) throw new Failure('signature')
+    let manifest: EngineManifest
+    try {
+      manifest = parseManifest(raw)
+    } catch {
+      throw new Failure('manifest')
+    }
+    // Prevents an older signed manifest from being offered under a newer tag.
+    if (manifest.engineVersion !== version) throw new Failure('manifest', 'different version')
+    return { manifest, raw, signature }
   }
 
   private fail(e: unknown): void {
