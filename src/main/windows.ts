@@ -18,7 +18,13 @@ export const mainWindow = (): BrowserWindow | null => main
 export const overlayVisible = (): boolean => overlay !== null && !overlay.isDestroyed()
 
 export function push<K extends keyof PushEvents>(channel: K, data: PushEvents[K]): void {
-  for (const w of [main, overlay]) if (w && !w.isDestroyed() && !w.webContents.isDestroyed()) w.webContents.send(channel, data)
+  // Input levels arrive several times per second and are displayed only in the main window.
+  const level = channel === 'engine' && (data as PushEvents['engine']).type === 'level'
+  for (const w of [main, overlay]) {
+    if (!w || w.isDestroyed() || w.webContents.isDestroyed()) continue
+    if ((level || channel === 'power') && (w === overlay || w.isMinimized() || !w.isVisible())) continue
+    w.webContents.send(channel, data)
+  }
 }
 
 /** Verifies that a request originates from the top-level frame of a page of this application. */

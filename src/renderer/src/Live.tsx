@@ -120,6 +120,13 @@ export function SourcePicker() {
   )
 }
 
+/** Recorded time. Only this element is rendered again while the time advances. */
+function Clock() {
+  const seconds = useStore((x) => Math.floor(x.elapsedMs / 1000))
+  const speaking = useStore((x) => x.speech && x.capturing && x.engine === 'running')
+  return <span className={`clock${speaking ? ' speaking' : ''}`}>{clock(seconds * 1000)}</span>
+}
+
 /** Condition of the audio input, or the progress of the transcript if the input is in order. */
 function DeskStatus() {
   const t = useT()
@@ -158,8 +165,6 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
   const speakers = useStore((x) => x.speakers)
   const sessionId = useStore((x) => x.sessionId)
   const live = useStore((x) => x.live)
-  const elapsed = useStore((x) => x.elapsedMs)
-  const speech = useStore((x) => x.speech)
   const overlay = useStore((x) => x.overlay)
   const capturing = useStore((x) => x.capturing)
   const box = useRef<HTMLDivElement>(null)
@@ -256,7 +261,7 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
         </button>
       )}
 
-      {sessionId && !capturing && engine !== 'paused' && engine !== 'stopping' && <div className="notice" role="alert"><span>{t('noSound')}</span></div>}
+      {sessionId && !capturing && engine !== 'paused' && engine !== 'stopping' && <div className="notice late" role="alert"><span>{t('noSound')}</span></div>}
       <Notice openSettings={openSettings} />
 
       {editing && sessionId && <SpeakerEditor key={editing.id} sessionId={sessionId} {...editing} speakers={speakers} segments={segments} onClose={() => setEditing(null)} />}
@@ -266,7 +271,7 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
         <div className="transport">
           {sessionId && (active || busy) ? (
             <>
-              <span className={`clock${speech && capturing && engine === 'running' ? ' speaking' : ''}`}>{clock(elapsed)}</span>
+              <Clock />
               <Meter />
               <button className="btn" disabled={engine === 'stopping'} onClick={() => void (engine === 'paused' ? api.resumeSession() : api.pauseSession())}>
                 {engine === 'paused' ? <Play size={16} /> : <Pause size={16} />}

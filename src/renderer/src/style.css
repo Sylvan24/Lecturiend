@@ -158,6 +158,8 @@ option::checkmark { display: none; }
 .notice { display: flex; align-items: center; gap: 10px; padding: 8px 12px 8px 16px; border-radius: 8px; border: 1px solid var(--line); background: color-mix(in srgb, var(--accent) 12%, var(--popup)); animation: drop-in 0.4s var(--out); }
 .live > .notice { position: absolute; z-index: 3; top: 76px; left: 28px; right: 28px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.2); }
 .notice span { flex: 1; }
+/* A short interruption is shown only in the status area. */
+.notice.late { animation-delay: 4s; animation-fill-mode: both; }
 .desk { position: absolute; z-index: 2; left: 20px; right: 20px; bottom: 18px; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 14px; padding: 12px 16px; border-radius: 34px; animation: rise-in 0.7s var(--out); }
 .transport > * { animation: pop-in 0.5s var(--spring) both; }
 .source { display: flex; gap: 8px; min-width: 0; }
@@ -170,7 +172,7 @@ option::checkmark { display: none; }
 .clock.speaking { color: var(--accent); }
 .meter { display: flex; align-items: center; gap: 3px; height: 26px; }
 .meter i { width: 4px; height: 100%; border-radius: 2px; background: var(--accent); transform: scaleY(0.16); }
-.stat.alert { color: var(--red); }
+.stat.alert { color: var(--red); white-space: normal; text-align: right; line-height: 1.35; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .desk-end .btn { flex: none; }
 .desk-end { min-width: 0; display: flex; justify-content: flex-end; align-items: center; gap: 14px; }
 .stat { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--soft); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -277,7 +279,7 @@ mark { background: color-mix(in srgb, var(--accent) 16%, transparent); color: va
 .row { display: flex; align-items: center; justify-content: space-between; gap: 28px; padding: 4px 0; }
 .row-text { min-width: 0; }
 .row-text p { color: var(--soft); font-size: 13px; max-width: 60ch; }
-.row-control { display: flex; align-items: center; gap: 10px; flex: none; max-width: 55%; }
+.row-control { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 10px; flex: none; max-width: 55%; }
 code { font-family: inherit; color: var(--ink); overflow-wrap: anywhere; }
 .models { border-collapse: collapse; }
 .models td { padding: 7px 12px 7px 0; border-top: 1px solid var(--line); }
