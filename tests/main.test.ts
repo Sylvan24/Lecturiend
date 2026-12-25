@@ -30,7 +30,7 @@ describe('export', () => {
     expect(s).toContain('1\r\n00:00:00,000 --> 00:00:01,500\r\nA & B\r\n甲和乙\r\n')
     expect(s).toContain('01:01:01,001 --> 01:01:02,001')
   })
-  it('escapes VTT and disarms spreadsheet formulas', () => {
+  it('escapes VTT and neutralizes spreadsheet formulas', () => {
     expect(render('vtt', info, segs, 'source')).toContain('A &amp; B')
     expect(render('csv', info, segs, 'both')).toContain(`"'=SUM(A1)"`)
   })
@@ -46,7 +46,7 @@ describe('subtitles', () => {
   const src = 'Today we look at the eigenvalues of a symmetric matrix, and why they are always real, which is what makes the spectral theorem work. After that, there is a short example with numbers.'
   const tgt = '今天我们来看对称矩阵的特征值，以及它们为什么总是实数，这正是谱定理成立的原因。之后有一个带数字的简短例子，用到 NumPy 2.0 和 GPT-4。'
   const long: Segment = { id: 1, t0: 1000, t1: 13_000, src, tgt, done: true }
-  it('fits the screen without losing a word', () => {
+  it('limits the line width without losing words', () => {
     const cues = toCues([long], (s) => [s.src, s.tgt])
     expect(cues.length).toBeGreaterThan(1)
     expect(plain(toCues([long], (s) => [s.src]).flatMap((c) => c.lines).join(''))).toBe(plain(src))
@@ -59,13 +59,13 @@ describe('subtitles', () => {
     expect(cues.at(-1)!.t1).toBeGreaterThanOrEqual(13_000)
     cues.slice(1).forEach((c, i) => expect(c.t0).toBeGreaterThanOrEqual(cues[i].t1))
   })
-  it('leaves words whole and time to read', () => {
+  it('preserves whole words and a readable display time', () => {
     expect(wrap('一个很长的句子里提到了 Transformer 模型以及它在机器翻译领域中的各种应用').join('|')).toMatch(/Transformer/)
     const quick = { ...long, t0: 0, t1: 400, src: 'That is a rather quick remark.' }
     expect(toCues([quick], (s) => [s.src])[0].t1).toBeGreaterThan(1500)
     expect(toCues([quick, { ...quick, id: 2, t0: 700, t1: 1100 }], (s) => [s.src])[0].t1).toBe(700)
   })
-  it('copes with text that has no place to break', () => expect(wrap('x'.repeat(100))).toEqual(['x'.repeat(100)]))
+  it('handles text without break positions', () => expect(wrap('x'.repeat(100))).toEqual(['x'.repeat(100)]))
 })
 
 describe('export with speakers', () => {
@@ -74,7 +74,7 @@ describe('export with speakers', () => {
     { id: 4, no: 2, name: '', role: null, personId: null, hasSample: false }
   ]
   const spoken = [{ ...segs[0], spk: 1 }, { ...segs[1], spk: 4 }, { ...segs[0], id: 3, spk: 0 }]
-  it('names every voice and admits when it is unclear', () => {
+  it('labels every speaker and marks unidentified ones', () => {
     const txt = render('txt', info, spoken, 'source', speakers) as string
     expect(txt).toContain('王老师：A & B')
     expect(txt).toContain('说话人 2：=SUM(A1)')
@@ -82,18 +82,18 @@ describe('export with speakers', () => {
     expect(render('vtt', info, spoken, 'source', speakers, 'en')).toContain('<v Speaker 2>')
     expect(render('csv', info, spoken, 'source', speakers)).toContain('"王老师"')
   })
-  it('stays quiet about a single nameless voice', () => {
+  it('omits the label of a single unnamed speaker', () => {
     expect(render('txt', info, spoken.slice(1, 2), 'source', speakers.slice(1))).not.toContain('说话人')
   })
 })
 
 describe('course material', () => {
-  it('reads glossaries in common shapes', () => {
+  it('parses common glossary formats', () => {
     expect(parseGlossary('source,target\neigenvalue,特征值\n"a, b",丙')).toEqual([{ src: 'eigenvalue', tgt: '特征值' }, { src: 'a, b', tgt: '丙' }])
     expect(parseGlossary('ring\t环\nfield = 域\nkernel')).toEqual([{ src: 'ring', tgt: '环' }, { src: 'field', tgt: '域' }, { src: 'kernel', tgt: '' }])
   })
   it('decodes GB18030 files', () => expect(decodeText(new Uint8Array([0xbb, 0xb7]))).toBe('环'))
-  it('finds repeated technical terms, not everyday words', () => {
+  it('extracts repeated technical terms but not common words', () => {
     const t = extractTerms(('We study the singular value decomposition. The SVD gives eigenvalues. ' + 'Consider the singular value decomposition and the SVD of a matrix with eigenvalues. ').repeat(3))
     expect(t).toContain('SVD')
     expect(t.join('|')).toMatch(/singular value decomposition/)
@@ -108,7 +108,7 @@ describe('course material', () => {
 })
 
 describe('store', () => {
-  it('keeps, searches, edits and deletes transcripts', () => {
+  it('stores, searches, edits and deletes transcripts', () => {
     const s = new Store(join(dir, 'a.db'), dir)
     const id = s.createSession('Lecture 1', 'en', 'zh')
     s.saveSegment(id, segs[0])
@@ -122,7 +122,7 @@ describe('store', () => {
     expect(() => s.audioPath('../../x')).toThrow()
     s.close()
   })
-  it('continues after an interruption without losing or repeating anything', () => {
+  it('resumes after an interruption without loss or duplication', () => {
     const s = new Store(join(dir, 'c.db'), dir)
     const id = s.createSession('L', 'en', 'zh')
     expect(s.resumePoint(id)).toEqual({ startMs: 0, nextId: 1, unfinished: [] })
@@ -138,7 +138,7 @@ describe('store', () => {
     expect(s.session(id)!.incomplete).toBe(false)
     s.close()
   })
-  it('learns the length of a session from its recording after a crash', () => {
+  it('determines the session length from the recording after a crash', () => {
     const p = join(dir, 'd.db')
     const a = new Store(p, dir)
     const id = a.createSession('L', 'en', 'zh')
@@ -148,7 +148,7 @@ describe('store', () => {
     expect(b.session(id)).toMatchObject({ incomplete: true, durationMs: 7000 })
     b.close()
   })
-  it('deletes the working copy when no recording is wanted', () => {
+  it('deletes the working copy if recordings are disabled', () => {
     const s = new Store(join(dir, 'e.db'), dir)
     const id = s.createSession('L', 'en', 'zh', false)
     writeFileSync(s.audioPath(id), 'x')
@@ -159,7 +159,7 @@ describe('store', () => {
     expect(s.samples(id)).toHaveLength(0)
     s.close()
   })
-  it('numbers, names, merges, remembers and forgets voices', () => {
+  it('numbers, names, merges, enrolls and deletes voices', () => {
     const s = new Store(join(dir, 'f.db'), dir)
     const id = s.createSession('L', 'en', 'zh')
     expect(s.ensureSpeaker(id, 5, null)).toBe(true)
@@ -178,14 +178,14 @@ describe('store', () => {
     s.ensureSpeaker(next, 1, p.id)
     expect(s.speakers(next)[0]).toMatchObject({ name: 'Ada', role: 'teacher', personId: p.id })
     s.deletePerson(p.id)
-    // No copy of the voice stays behind in the lectures it was heard in.
+    // No copy of the voice remains in the sessions in which it occurred.
     expect(s.speakers(id).find((x) => x.id === 5)).toMatchObject({ name: 'Ada', personId: null, hasSample: false })
     expect(s.samples(id).some((x) => x.id === 5)).toBe(false)
     expect(s.personSample(p.id)).toBeNull()
     expect(s.speakers(next)[0]).toMatchObject({ name: 'Ada', personId: null })
     s.close()
   })
-  it('never writes over what the user corrected', () => {
+  it('never overwrites user edits', () => {
     const s = new Store(join(dir, 'g.db'), dir)
     const id = s.createSession('L', 'en', 'zh')
     s.saveSegment(id, { ...segs[0], spk: 1 })
@@ -194,13 +194,13 @@ describe('store', () => {
     s.editSegment(id, 1, { src: 'A and B' })
     s.editSegment(id, 1, { spk: 2 })
     s.editSegment(id, 1, { spk: 99 }) // nobody
-    s.saveSegment(id, { ...segs[0], tgt: 'new', spk: 1 }) // the engine is still at work
+    s.saveSegment(id, { ...segs[0], tgt: 'new', spk: 1 }) // the engine is still active
     expect(s.segments(id)[0]).toMatchObject({ src: 'A and B', tgt: 'new', spk: 2, edited: 5 })
     expect(s.editSegment(id, 1, { tgt: 'mine' })).toEqual(s.segments(id)[0])
     expect(s.editSegment(id, 77, { tgt: 'mine' })).toBeNull()
     s.close()
   })
-  it('knows which transcripts are older than the record of corrections', () => {
+  it('detects transcripts without edit tracking', () => {
     const p = join(dir, 'old.db')
     let s = new Store(p, dir)
     const old = s.createSession('Old', 'en', 'zh')
@@ -215,7 +215,7 @@ describe('store', () => {
     expect([old, now].map((id) => s.session(id)!.oldEdits)).toEqual([true, false])
     s.close()
   })
-  it('leaves nothing of a deleted voice in the database files', () => {
+  it('removes deleted voices from the database files physically', () => {
     const p = join(dir, 'voice.db')
     const s = new Store(p, dir)
     const id = s.createSession('L', 'en', 'zh')
@@ -231,7 +231,7 @@ describe('store', () => {
     expect(found()).toBe(false)
     s.close()
   })
-  it('makes a second transcript beside the first and exchanges them only when it is complete', () => {
+  it('replaces the first transcript only after the second one is complete', () => {
     const p = join(dir, 'h.db')
     let s = new Store(p, dir)
     const id = s.createSession('Lecture', 'en', 'zh')
@@ -242,7 +242,7 @@ describe('store', () => {
     s.saveSpeaker(id, { id: 2, name: 'Ada', role: null })
     s.editSegment(id, 2, { src: 'My text.' })
     writeFileSync(s.audioPath(id), Buffer.alloc(44 + 32 * 12_000))
-    expect(s.createRedo(id)).toBeNull() // still being transcribed for the first time
+    expect(s.createRedo(id)).toBeNull() // first transcription still in progress
     s.setComplete(id)
     const redo = s.createRedo(id)!
     expect(s.createRedo(id)).toBe(redo)
@@ -251,7 +251,7 @@ describe('store', () => {
     s.setProgress(redo, 5000, 12_000)
     s.close()
 
-    s = new Store(p, dir) // the app was closed in between
+    s = new Store(p, dir) // the application was closed in between
     expect(s.sessions().map((x) => x.id)).toEqual([id])
     expect(s.sessions('Hello')).toEqual([])
     expect(s.session(id)).toMatchObject({ redoMs: 5000, incomplete: false, hasPrevious: false })
@@ -275,7 +275,7 @@ describe('store', () => {
     expect(s.speakers(id)).toHaveLength(3)
 
     const again = s.createRedo(id)!
-    s.deleteSession(again) // given up
+    s.deleteSession(again) // discarded
     expect(s.session(id)!.hasAudio).toBe(true)
     const empty = s.createRedo(id)!
     expect(s.applyRedo(empty)).toBeNull()
@@ -285,7 +285,7 @@ describe('store', () => {
     expect(s.sessions()).toEqual([])
     s.close()
   })
-  it('puts own terms before built-in ones and removes duplicates', () => {
+  it('prefers user terms over built-in ones and removes duplicates', () => {
     const s = new Store(join(dir, 'b.db'), dir)
     s.saveGlossary({ id: '', name: 'Mine', enabled: true, builtin: false, terms: [{ src: 'Rank', tgt: '秩!' }, { src: ' ', tgt: 'x' }] })
     s.saveGlossary({ ...s.glossaries().find((g) => g.id === 'math')!, enabled: true })
@@ -297,7 +297,7 @@ describe('store', () => {
 })
 
 describe('audio', () => {
-  it('follows a recording that is still growing', async () => {
+  it('follows a growing recording', async () => {
     const p = join(dir, 'grow.wav')
     const w = await WavWriter.create(p, () => {})
     const r = await RecordingReader.open(p, 0)
@@ -309,7 +309,7 @@ describe('audio', () => {
     expect(r.posMs).toBe(100)
     expect((await r.slice(50, 51))[0]).toBeCloseTo(800 / 32768)
     await w.close()
-    // A second writer, as after a crash, continues the same file.
+    // A second writer, as after a crash, appends to the same file.
     const again = await WavWriter.create(p, () => {})
     expect(again.durationMs).toBe(100)
     again.write(Int16Array.of(7))
@@ -317,7 +317,7 @@ describe('audio', () => {
     expect([...(await r.next(10))]).toEqual([7])
     await r.close()
   })
-  it('returns the right slice after the ring buffer wrapped', () => {
+  it('returns the correct section after the ring buffer has wrapped', () => {
     const h = new AudioHistory(1)
     for (let i = 0; i < 5; i++) h.push(new Float32Array(8000).fill(i))
     expect(h.endMs).toBe(2500)
@@ -352,7 +352,7 @@ describe('catalog', () => {
     for (const t of Object.values(TIERS)) expect(tierModels(t.id).length).toBeGreaterThanOrEqual(3)
     expect([16376, 12282, 8188, 6000, 2000, 0].map(recommendTier)).toEqual(['quality', 'balanced', 'balanced', 'light', 'cpu', 'cpu'])
   })
-  it('uses the accurate second pass for files and the quick one live on a processor', () => {
+  it('selects the accurate second pass for files and the fast one for live CPU sessions', () => {
     const both = (): boolean => true
     expect(pickRefiner('cpu', true, both)).toBe('refine')
     expect(pickRefiner('cpu', false, both)).toBe('refine-n')
@@ -360,14 +360,14 @@ describe('catalog', () => {
     expect(pickRefiner('cpu', true, (id) => id === 'refine-n')).toBe('refine-n')
     expect(pickRefiner('cpu', false, () => false)).toBeUndefined()
   })
-  it('uses other second-pass models for Chinese', () => {
+  it('selects different second-pass models for Chinese', () => {
     const all = (): boolean => true
     expect(pickRefiner('light', false, all, 'zh')).toBe('refine-s')
     expect(pickRefiner('cpu', false, all, 'zh')).toBe('refine-n')
     expect(pickWording('cpu', all, 'zh')).toBe('refine-s')
     expect(pickRefiner('balanced', false, all, 'zh')).toBe('refine-l')
     expect(pickRefiner('balanced', false, (id) => id === 'refine', 'zh')).toBe('refine')
-    // Files need word times, which only the Cohere models have.
+    // Files require word timestamps, which only the Cohere models provide.
     expect([pickRefiner('balanced', true, all, 'zh'), pickWording('balanced', all, 'zh')]).toEqual(['refine-n', 'refine-l'])
     expect(pickWording('balanced', (id) => id === 'refine-l', 'zh')).toBeUndefined()
     expect(pickWording('balanced', all, 'en')).toBeUndefined()

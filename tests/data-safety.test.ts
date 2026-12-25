@@ -26,7 +26,7 @@ const caption = (id: number, src: string, tgt = '', t0 = id * 1000): Segment => 
 const wav = (id: string, seconds: number, at = dir): void => writeFileSync(join(at, `${id}.wav`), Buffer.alloc(44 + seconds * 32000, 1))
 const title = (): string => 'Recovered'
 
-/** A database as the first versions of the app left it, with a correction nobody noted. */
+/** Database with the schema of the first versions and an unmarked user edit. */
 function oldDatabase(): string {
   const s = new Store(db, dir)
   const id = s.createSession('Old lecture', 'en', 'zh')
@@ -39,8 +39,8 @@ function oldDatabase(): string {
   return id
 }
 
-describe('opening the database', () => {
-  it('copies it before the layout is changed', () => {
+describe('database opening', () => {
+  it('creates a copy before a schema migration', () => {
     const id = oldDatabase()
     const s = new Store(db, dir)
     expect(s.segments(id)[0].src).toBe('corrected by hand')
@@ -50,9 +50,9 @@ describe('opening the database', () => {
     expect(copy.prepare('SELECT COUNT(*) AS n FROM segments').get()).toEqual({ n: 1 })
     copy.close()
   })
-  it('changes nothing if the change of the layout fails half way', () => {
+  it('rolls back a failed schema migration completely', () => {
     oldDatabase()
-    // A view in the place of a new table makes the last step fail.
+    // A view that occupies the name of a new table makes the last migration step fail.
     const raw = new DatabaseSync(db)
     raw.exec('CREATE VIEW gaps AS SELECT 1 AS session_id')
     raw.close()
@@ -63,7 +63,7 @@ describe('opening the database', () => {
     expect(after.prepare('SELECT src FROM segments').get()).toEqual({ src: 'corrected by hand' })
     after.close()
   })
-  it('refuses a database of a later version and leaves it alone', () => {
+  it('rejects a database of a later version without modifying it', () => {
     new Store(db, dir).close()
     const raw = new DatabaseSync(db)
     raw.exec(`PRAGMA user_version = ${SCHEMA + 1}`)
@@ -79,7 +79,7 @@ describe('opening the database', () => {
     expect(troubleOf(error)).toBe('newer')
     expect(readFileSync(db).equals(before)).toBe(true)
   })
-  it('restores the copy of a damaged database, keeps the damaged file and finds later recordings', async () => {
+  it('restores the backup, keeps the damaged file and recovers later recordings', async () => {
     const s = new Store(db, dir)
     const first = s.createSession('First', 'en', 'zh')
     s.saveSegment(first, caption(1, 'saved'))
@@ -105,18 +105,18 @@ describe('opening the database', () => {
     expect(r.store.session(later)).toMatchObject({ title: 'Recovered', incomplete: true, durationMs: 5000 })
     r.store.close()
   })
-  it('leaves everything as it was if the copy is damaged as well', () => {
+  it('restores the original state if the backup is damaged as well', () => {
     writeFileSync(db, Buffer.alloc(8192, 0x5a))
     writeFileSync(copyOf(db), Buffer.alloc(8192, 0x5b))
     expect(() => renew(db, dir, true, title, 'en', 'zh')).toThrow()
     expect([readFileSync(db)[0], readFileSync(copyOf(db))[0]]).toEqual([0x5a, 0x5b])
     expect(readdirSync(dir).filter((f) => f.includes('damaged'))).toEqual([])
-    // Starting anew is still possible.
+    // Creating a new database is still possible.
     const r = renew(db, dir, false, title, 'en', 'zh')
     expect(r.store.sessions()).toEqual([])
     r.store.close()
   })
-  it('does not let a damaged database replace the good copy', async () => {
+  it('does not overwrite an intact backup with a damaged database', async () => {
     const s = new Store(db, dir)
     for (let i = 0; i < 400; i++) s.saveSegment(i ? s.sessions()[0].id : s.createSession('A', 'en', 'zh'), caption(i + 1, 'words '.repeat(40)))
     await s.backup()
@@ -139,8 +139,8 @@ describe('opening the database', () => {
   })
 })
 
-describe('what the user wrote', () => {
-  it('survives a second transcript of a lecture that is older than the record of corrections', () => {
+describe('user edits', () => {
+  it('survive a second transcription of a session without edit tracking', () => {
     const id = oldDatabase()
     wav(id, 5)
     const s = new Store(db, dir)
@@ -150,7 +150,7 @@ describe('what the user wrote', () => {
       s.applyRedo(redo)
     }
     expect(s.segments(id)[0].src).toBe('third pass')
-    // "Previous" holds the second pass by now. The first one is still there.
+    // "Previous" now contains the second pass. The first transcript is still archived.
     expect(s.session(id)).toMatchObject({ hasPrevious: true, hasOriginal: true })
     s.restoreOriginal(id)
     expect(s.segments(id)[0]).toMatchObject({ src: 'corrected by hand', tgt: '手改的译文' })
@@ -159,7 +159,7 @@ describe('what the user wrote', () => {
     expect(s.segments(id)[0].src).toBe('third pass')
     s.close()
   })
-  it('is not put into a caption that has taken the place of the one on screen', () => {
+  it('are not applied to a caption that replaced the displayed one', () => {
     const s = new Store(db, dir)
     const id = s.createSession('A', 'en', 'zh')
     s.saveSegment(id, caption(1, 'new words', '', 7000))
@@ -168,7 +168,7 @@ describe('what the user wrote', () => {
     expect(s.editSegment(id, 1, { src: 'x' }, { t0: 7000 })?.src).toBe('x')
     s.close()
   })
-  it('is not lost when speakers are merged into one who is gone', () => {
+  it('are preserved when the target of a speaker merge no longer exists', () => {
     const s = new Store(db, dir)
     const id = s.createSession('A', 'en', 'zh')
     s.saveSegment(id, { ...caption(1, 'a'), spk: 1 })
@@ -179,7 +179,7 @@ describe('what the user wrote', () => {
     expect(s.segments(id)[0].spk).toBe(1)
     s.close()
   })
-  it('keeps one entry per glossary term', () => {
+  it('are deduplicated per glossary term', () => {
     const s = new Store(db, dir)
     s.saveGlossary({ id: '', name: 'G', enabled: true, builtin: false, terms: [{ src: ' SVD ', tgt: '' }, { src: 'svd', tgt: '奇异值分解' }, { src: '', tgt: 'x' }, { src: 'y'.repeat(900), tgt: '' }] })
     const g = s.glossaries().find((x) => !x.builtin)!
@@ -188,8 +188,8 @@ describe('what the user wrote', () => {
   })
 })
 
-describe('what the user deleted', () => {
-  it('is in no copy either', async () => {
+describe('deleted data', () => {
+  it('is removed from all backups', async () => {
     const s = new Store(db, dir)
     const id = s.createSession('Secret title', 'en', 'zh')
     wav(id, 1)
@@ -203,8 +203,8 @@ describe('what the user deleted', () => {
   })
 })
 
-describe('gaps in a recording', () => {
-  it('are kept with the session', () => {
+describe('recording gaps', () => {
+  it('are stored with the session', () => {
     const s = new Store(db, dir)
     const id = s.createSession('A', 'en', 'zh')
     s.addGap(id, 9000.4, 41_000)
@@ -216,7 +216,7 @@ describe('gaps in a recording', () => {
   })
 })
 
-describe('moving the data', () => {
+describe('moving the data folder', () => {
   const fill = (): string => {
     const from = join(dir, 'from')
     for (const d of ['recordings', 'models']) mkdirSync(join(from, d), { recursive: true })
@@ -225,7 +225,7 @@ describe('moving the data', () => {
     writeFileSync(join(from, 'models', 'm.gguf'), 'model')
     return from
   }
-  it('brings everything along, and back again', async () => {
+  it('moves all files and reverts the move', async () => {
     const from = fill()
     const to = join(dir, '新的 folder')
     const move = await moveData(from, to)
@@ -235,7 +235,7 @@ describe('moving the data', () => {
     expect(readFileSync(join(from, 'lecturiend.db'), 'utf8')).toBe('db')
     expect(readFileSync(join(from, 'models', 'm.gguf'), 'utf8')).toBe('model')
   })
-  it('refuses a folder inside the present one, and one with other recordings', async () => {
+  it('rejects nested folders and folders with other recordings', async () => {
     const from = fill()
     await expect(moveData(from, join(from, 'recordings', 'x'))).rejects.toThrow('target-inside')
     const to = join(dir, 'to')
@@ -246,12 +246,12 @@ describe('moving the data', () => {
   })
 })
 
-describe('settings from a file', () => {
+describe('settings validation', () => {
   const base = cleanSettings(
     { srcLang: 'en', tgtLang: 'zh', uiLang: 'zh', theme: 'system', tier: 'auto', audioKind: 'mic', captionMode: 'both', fontSize: 20, dataDir: 'D:\\x', overlay: { mode: 'both', fontSize: 30, opacity: 0.5, lines: 2, clickThrough: false, textColor: '#ffffff', bounds: null } },
     { slowUntil: {}, overlay: {} } as unknown as Settings
   )
-  it('keep what makes sense and nothing else', () => {
+  it('keeps valid values only', () => {
     const s = cleanSettings({ fontSize: 9999, tier: 'ultra', srcLang: 'zh', overlay: { lines: 'many', textColor: 'red; background: url(x)', bounds: { x: 1, y: 2, width: -5, height: 3 } }, extra: 1 }, base)
     expect(s).toMatchObject({ fontSize: 44, tier: 'auto', srcLang: 'zh', dataDir: 'D:\\x', overlay: { lines: 2, textColor: '#ffffff', bounds: null } })
     expect('extra' in s).toBe(false)
@@ -259,8 +259,8 @@ describe('settings from a file', () => {
   })
 })
 
-describe('versions and the log', () => {
-  it('orders versions as semver does', () => {
+describe('versions and logging', () => {
+  it('compares versions according to semver', () => {
     const order = ['0.1.0', '0.2.0-beta.2', '0.2.0-rc.1', '0.2.0-rc.2', '0.2.0-rc.10', '0.2.0', '0.10.0', '1.0.0']
     for (let i = 1; i < order.length; i++) {
       expect(compareVersions(order[i], order[i - 1])).toBe(1)
@@ -268,10 +268,10 @@ describe('versions and the log', () => {
     }
     expect(compareVersions('0.2.0', '0.2.0')).toBe(0)
   })
-  it('leaves the name of the user out of the log', () => {
+  it('removes the user name from log messages', () => {
     expect(clean('ENOENT C:\\Users\\Ada (x)\\AppData\\f and c:/users/ada (x)/g', 'C:\\Users\\Ada (x)')).toBe('ENOENT ~\\AppData\\f and ~/g')
   })
-  it('leaves names of files out of the log', () => {
+  it('removes file names from log messages', () => {
     let error: unknown
     try {
       readFileSync(join(dir, 'My lecture.docx'))

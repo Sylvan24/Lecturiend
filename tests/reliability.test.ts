@@ -22,15 +22,15 @@ const dir = mkdtempSync(join(tmpdir(), 'lecturiend-rel-'))
 afterAll(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
 afterEach(() => vi.restoreAllMocks())
 
-describe('writing a recording', () => {
-  it('holds the sound while the disk refuses it, says so once, and loses nothing', async () => {
+describe('recording file', () => {
+  it('buffers audio while the disk rejects writes and reports it once', async () => {
     const p = join(dir, 'full.wav')
     const errors: string[] = []
     const w = await WavWriter.create(p, (e) => errors.push(e.message))
     const fh = (w as unknown as { fh: fsp.FileHandle }).fh
     const write = fh.write.bind(fh) as (...a: unknown[]) => Promise<{ bytesWritten: number }>
     let refuse = 2
-    // The disk is full twice, and then takes half of what it is given.
+    // The disk rejects two writes and then accepts half of the third.
     fh.write = (async (b: Buffer, from: number, length: number, at: number) => {
       if (refuse-- > 0) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' })
       return write(b, from, Math.max(1, length >> 1), at)
@@ -44,7 +44,7 @@ describe('writing a recording', () => {
     expect(b.readUInt32LE(40)).toBe(16_000)
     expect([0, 1, 2, 3, 4].map((i) => b.readInt16LE(44 + i * 3200))).toEqual([1, 2, 3, 4, 5])
   })
-  it('never empties a recording that it cannot open', async () => {
+  it('never truncates a recording that it cannot open', async () => {
     const p = join(dir, 'locked.wav')
     writeFileSync(p, Buffer.alloc(3244, 7))
     await fsp.chmod(p, 0o444)
@@ -65,7 +65,7 @@ describe('recorder', () => {
     await vi.waitFor(() => expect(events.some((e) => e.type === 'ended')).toBe(true))
     return { r, events }
   }
-  it('does not call a device silent because of what an earlier recorder heard', async () => {
+  it('ignores audio of a previous recorder when detecting a silent device', async () => {
     const path = join(dir, 'long.wav')
     writeFileSync(path, Buffer.concat([Buffer.from('RIFF0000WAVEfmt 0000000000000000000data0000'), Buffer.alloc(32_000 * 20)]))
     const events: { type: string; code?: string }[] = []
@@ -77,24 +77,24 @@ describe('recorder', () => {
     expect(events.some((e) => e.type === 'level')).toBe(true)
     expect(events.some((e) => e.code === 'silent-input')).toBe(false)
   })
-  it('notes what is missing after an earlier recorder failed, with what that one never wrote', async () => {
+  it('records the gap after a failure, including unwritten audio', async () => {
     const { r, events } = await record({ at: Date.now() - 4000, heardMs: 3000 })
     const gaps = events.filter((e) => e.type === 'gap')
-    // The main process has said meanwhile that nothing arrives.
+    // The main process has reported missing audio in the meantime.
     expect(events.filter((e) => e.type === 'capture')).toEqual([{ type: 'capture', ok: true }])
     expect(gaps).toHaveLength(1)
     expect(gaps[0].lostMs).toBeGreaterThan(6900)
     expect(gaps[0].lostMs).toBeLessThan(8500)
     await r.close()
   })
-  it('notes the time the computer slept, and nothing for a pause', async () => {
+  it('records a gap for system sleep but not for a pause', async () => {
     const { r, events } = await record(null)
     expect(events.filter((e) => e.type === 'gap')).toEqual([])
     r.pause()
     const now = Date.now()
     const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 60_000)
     r.suspend()
-    r.wake() // paused, so it stays quiet
+    r.wake() // paused, so no gap is reported
     r.resume()
     await vi.waitFor(() => expect(events.filter((e) => e.type === 'ended')).toHaveLength(2))
     expect(events.filter((e) => e.type === 'gap')).toEqual([])
@@ -105,7 +105,7 @@ describe('recorder', () => {
     expect(events.filter((e) => e.type === 'gap').map((e) => e.lostMs)).toEqual([300_000])
     await r.close()
   })
-  it('says when no sound arrives, and when it does again', async () => {
+  it('reports the loss and the return of audio', async () => {
     const { r, events } = await record(null)
     await vi.waitFor(() => expect(events.filter((e) => e.type === 'capture')).toEqual([{ type: 'capture', ok: true }, { type: 'capture', ok: false }]), { timeout: 6000 })
     await r.close()
@@ -114,7 +114,7 @@ describe('recorder', () => {
 })
 
 describe('translator', () => {
-  /** A translator program that answers, or does not. */
+  /** A translation backend that responds or remains silent. */
   const program = (answers: boolean) => (): unknown => {
     const c = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null as number | null, signalCode: null, kill: () => {} })
     const end = (code: number): void => {
@@ -130,18 +130,18 @@ describe('translator', () => {
     c.stdin.on('data', (d: Buffer) => {
       const [kind, id] = d.toString().split(' ')
       if (kind !== 'Q') return
-      // The first question only warms it up.
+      // The first request is the warm-up.
       if (answers || !asked++) c.stdout.write(`R ${id} 0 1 1 0 0 1 6\n${asked === 1 && !answers ? '你好。' : '你好。'}`.replace(' 6\n', ` ${Buffer.byteLength('你好。')}\n`))
     })
     return c
   }
-  it('gives up on a program that does not answer and asks its successor', async () => {
+  it('replaces an unresponsive backend and repeats the request', async () => {
     writeFileSync(join(dir, 'lecturiend-translate.exe'), '')
     const restarts: string[] = []
     const t = new Translator({ helperPath: '', serverPath: join(dir, 'llama-server.exe'), modelPath: '', device: null, threads: 1, srcLang: 'en', tgtLang: 'zh', answerMs: 200, onRestart: (d) => restarts.push(d), onFatal: () => {} })
     spawned.push(program(false))
     await t.start()
-    // The successor would be the general server; let it be another of ours, which needs no network.
+    // The successor would be llama-server; a second mock avoids the network.
     const inner = t as unknown as { native: string | null; launch(): Promise<void> }
     const { native } = inner
     const launch = inner.launch.bind(t)
@@ -166,7 +166,7 @@ describe('engine', () => {
     e.report = () => {}
     return e
   }
-  it('goes on with the text of the stream when the second pass fails', async () => {
+  it('keeps the streaming text if the second pass fails', async () => {
     const events: { type: string; code?: string }[] = []
     const e = bare(events)
     const done: string[] = []
@@ -180,7 +180,7 @@ describe('engine', () => {
     expect(e.refining).toBe(false)
     expect(events.filter((x) => x.type === 'notice').map((x) => x.code)).toEqual(['refine-failed'])
   })
-  it('ends after repeated failures instead of skipping the lecture, but bears a single one', async () => {
+  it('tolerates a single failure but ends after repeated ones', async () => {
     for (const [bad, ends] of [[[2], false], [[2, 3, 4], true]] as const) {
       const events: { type: string; code?: string }[] = []
       const e = bare(events)
@@ -210,7 +210,7 @@ describe('model downloads', () => {
     vi.unstubAllGlobals()
     return { ok, at, errors }
   }
-  it('starts again where the server does not continue', async () => {
+  it('restarts if the server does not support resuming', async () => {
     const whole = (): Response => new Response(data)
     const wrong = (): Response => new Response(data, { status: 206, headers: { 'content-range': `bytes 0-${data.length - 1}/${data.length}` } })
     const never = (): Response => new Response(null, { status: 416 })
@@ -220,12 +220,12 @@ describe('model downloads', () => {
       expect(readFileSync(join(r.at, spec.file)).equals(data)).toBe(true)
     }
   })
-  it('continues what is there', async () => {
+  it('resumes a partial file', async () => {
     let asked = -1
     const r = await run('resumes', data.subarray(0, 4000), [(from) => ((asked = from), new Response(data.subarray(from), { status: 206, headers: { 'content-range': `bytes ${from}-${data.length - 1}/${data.length}` } }))])
     expect([asked, r.ok]).toEqual([4000, true])
   })
-  it('finds and removes a model that was damaged on disk, and only that', async () => {
+  it('removes only models that are damaged on disk', async () => {
     const at = join(dir, 'damaged')
     mkdirSync(at)
     const real = join(at, MODELS[0].file)

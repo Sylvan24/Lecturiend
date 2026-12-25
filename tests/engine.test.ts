@@ -4,7 +4,7 @@ vi.mock('transcribe-cpp', () => ({}))
 const { Engine } = await import('../src/engine/engine')
 const { BatchEngine } = await import('../src/engine/batch')
 
-// The models are not loaded here; the loops between them are what is tested.
+// Models are not loaded; the tests cover the loops that coordinate them.
 function bare(): any {
   const e = new Engine(() => {}) as any
   e.cfg = { terms: [], liveTranslation: true, translateLater: false, eco: false, models: {}, startOffsetMs: 0 }
@@ -17,7 +17,7 @@ function bare(): any {
 const job = (id: number, src: string): unknown => ({ segment: { id, t0: 0, t1: 1, src, tgt: '', done: false }, refineFrom: null, refined: null, endedAt: 0 })
 
 describe('translation loop', () => {
-  it('makes fewer drafts on battery', async () => {
+  it('creates fewer drafts on battery power', async () => {
     for (const [eco, drafts] of [[false, 1], [true, 0]] as const) {
       const e = bare()
       e.cfg.eco = eco
@@ -27,7 +27,7 @@ describe('translation loop', () => {
       expect(e.translated.length).toBe(drafts)
     }
   })
-  it('asks the third model only where the other two disagree, and not on battery', async () => {
+  it('consults the third model only on disagreement and not on battery power', async () => {
     for (const [second, eco, asked, result] of [
       ['我们今天讲特征值', false, 0, '我们今天讲特征值'],
       ['我们明天将特征', false, 1, '我们今天讲特征值。'],
@@ -45,7 +45,7 @@ describe('translation loop', () => {
       expect(j.segment.src).toBe(result)
     }
   })
-  it('gives a caption to the person it sounds like once everything has been heard', async () => {
+  it('reassigns captions to the matching speaker after the whole recording', async () => {
     const e = bare()
     e.cfg.models.diar = 'x'
     e.toRefine = { push: () => {} }
@@ -55,13 +55,13 @@ describe('translation loop', () => {
     e.emit = (x: { type: string }) => x.type === 'segment' && sent.push(x)
     e.report = () => {}
     e.reader = { slice: async (a: number) => a }
-    // The last caption was given to the first speaker but sounds like the second.
+    // The last caption is attributed to the first speaker but matches the voice of the second.
     e.voices = (at: number) => Float32Array.from(at < 5000 || (at >= 10_000 && at < 15_000) ? [1, 0] : [0, 1])
     await e.recheck({ current: (n: number) => n, voiceprint: e.voices })
     expect(e.captions.map((c: { spk: number }) => c.spk)).toEqual([1, 2, 1, 2, 2])
     expect(sent).toHaveLength(1)
   })
-  it('looks for sentence ends less often where there are hardly any', async () => {
+  it('reduces sentence end probing when the success rate is low', async () => {
     for (const [answer, least, most] of [['and so on without an end', 25, 45], ['One sentence. And the next', 100, 100]] as const) {
       const e = bare()
       let looks = 0
@@ -74,16 +74,16 @@ describe('translation loop', () => {
       expect(looks).toBeLessThanOrEqual(most)
     }
   })
-  it('does not overlook a sentence that arrives while it is about to stop', async () => {
+  it('processes a sentence that is queued while the loop is ending', async () => {
     const e = bare()
-    void e.translateLoop() // finds nothing to do and is on its way out
+    void e.translateLoop() // finds no work and is about to return
     e.toTranslate.push(job(1, 'The last sentence of the lecture.'))
     void e.translateLoop()
     await new Promise((r) => setTimeout(r, 20))
     expect(e.translated).toEqual(['The last sentence of the lecture.'])
     expect(e.translating).toBe(false)
   })
-  it('keeps the start of the context until it is long, so the translator can reuse it', () => {
+  it('keeps the context prefix stable for cache reuse', () => {
     const e = bare()
     let reused = 0
     let before: { id: number }[] = []
@@ -96,10 +96,10 @@ describe('translation loop', () => {
       e.remember(id, `Sentence ${id}.`, `第${id}句。`)
     }
     expect(reused).toBeGreaterThanOrEqual(55)
-    // A caption that was put off only sees what came before it.
+    // A deferred caption only receives preceding captions as context.
     expect(e.context(58).map((t: { id: number }) => t.id).every((id: number) => id < 58)).toBe(true)
   })
-  it('translates a sentence once when it was already complete during the pause', async () => {
+  it('reuses a complete translation from the preceding pause', async () => {
     const e = bare()
     const word = (text: string, t0: number): unknown => ({ text, t0, t1: t0 + 200 })
     e.segmenter.push([word('This', 0), word(' is', 300), word(' the', 600), word(' end.', 900)])
@@ -111,12 +111,12 @@ describe('translation loop', () => {
     e.toTranslate.push(job(e.live.id, 'This is the end.'))
     await e.translateLoop()
     expect(e.translated).toHaveLength(1)
-    // Any correction of the words needs a new translation.
+    // Any correction of the text requires a new translation.
     e.toTranslate.push(job(e.live.id, 'This is the end!'))
     await e.translateLoop()
     expect(e.translated).toHaveLength(2)
   })
-  it('hears a sentence again during the pause and does not repeat that work afterwards', async () => {
+  it('reuses a refinement from the preceding pause', async () => {
     const e = bare()
     const word = (text: string, t0: number): unknown => ({ text, t0, t1: t0 + 200 })
     let heard = 0
@@ -138,7 +138,7 @@ describe('translation loop', () => {
   })
 })
 
-describe('several files', () => {
+describe('file queue', () => {
   const model = (log: string[], name: string): object => ({ renew: () => log.push(`renew ${name}`), dispose: () => log.push(`dispose ${name}`), stop: () => log.push(`stop ${name}`) })
   const made = (log: string[]): any => {
     const e = new BatchEngine(() => {}) as any
@@ -148,14 +148,14 @@ describe('several files', () => {
     e.mt = model(log, 'mt')
     return e
   }
-  it('keeps the models of a finished file', async () => {
+  it('keeps models loaded after a finished file', async () => {
     const log: string[] = []
     const e = made(log)
     await e.finish()
     expect(e.kept.refiner).toBeTruthy()
     expect(log).toEqual([])
   })
-  it('keeps nothing after a failure or when models were unloaded for lack of memory', async () => {
+  it('releases models after a failure or a memory shortage', async () => {
     const log: string[] = []
     const failed = made(log)
     failed.stopped = true
@@ -167,11 +167,11 @@ describe('several files', () => {
     expect(small.kept).toBeNull()
     expect(log).toContain('stop mt')
   })
-  it('may be told twice that the recording is over', async () => {
+  it('accepts repeated finish requests', async () => {
     const e = made([])
     await expect(Promise.all([e.finish(), e.finish()])).resolves.toBeTruthy()
   })
-  it('passes an error on, so that the file does not count as complete', async () => {
+  it('propagates errors so that the file is not marked as complete', async () => {
     const e = made([])
     e.following = Promise.reject(new Error('device lost'))
     await expect(e.finish()).rejects.toThrow('device lost')
@@ -185,12 +185,12 @@ describe('two models for one file', () => {
     e.refiner = { takesTerms: false }
     return e.reword(heard, second)
   }
-  it('takes the words of the second and the times of the first', () => {
+  it('combines the words of the second with the timestamps of the first', () => {
     const r = reword('我们开始。')
     expect(r.text).toBe('我们开始。')
     expect(r.words[3]).toEqual({ text: '始', t0Ms: 300, t1Ms: 400 })
   })
-  it('keeps the first when the second is empty or repeats itself', () => {
+  it('keeps the first if the second is empty or repetitive', () => {
     expect(reword('')).toBe(heard)
     expect(reword('好'.repeat(200))).toBe(heard)
   })

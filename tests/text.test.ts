@@ -2,18 +2,18 @@ import { describe, expect, it } from 'vitest'
 import { chooseTranscript, commonPrefix, distance, dropOpenWord, isLooping, maskTail, matchTerms, repairEdges, stripFillers, restoreTerms } from '../src/engine/text'
 import { buildPrompt, templateOf } from '../src/engine/translator'
 
-describe('transcript choice', () => {
+describe('transcript selection', () => {
   const heard = 'the eigen value of this matrix is always positive'
-  it('takes the refined text when it agrees', () => {
+  it('selects the refined text if both agree', () => {
     expect(chooseTranscript(heard, 'The eigenvalue of this matrix is always positive.')).toBe('The eigenvalue of this matrix is always positive.')
   })
-  it('keeps the stream when the refiner is empty, loops, truncates or invents', () => {
+  it('keeps the streaming text if the refined text is implausible', () => {
     expect(chooseTranscript(heard, '')).toBe(heard)
     expect(chooseTranscript(heard, 'the matrix '.repeat(8))).toBe(heard)
     expect(chooseTranscript(heard, 'The.')).toBe(heard)
     expect(chooseTranscript(heard, 'Thanks for watching and please subscribe to us today')).toBe(heard)
   })
-  it('puts back a clipped first or last word', () => {
+  it('restores a clipped first or last word', () => {
     expect(repairEdges('the task that we proposed', 'Task that we proposed.')).toBe('The task that we proposed.')
     expect(repairEdges('and then we proposed it', 'And then we proposed.')).toBe('And then we proposed it.')
     expect(repairEdges('the task that we proposed', 'The task that we proposed.')).toBe('The task that we proposed.')
@@ -30,12 +30,12 @@ describe('text helpers', () => {
     expect(distance('a b c d', 'a b x d')).toBe(0.25)
     expect(distance('特征值', '特征向')).toBeCloseTo(1 / 3)
   })
-  it('strips hesitation but not words that contain it', () => {
+  it('removes hesitation sounds but not words that contain them', () => {
     expect(stripFillers('And uh, borrowing um is ah common.')).toBe('And borrowing is common.')
     expect(stripFillers('The umbrella term')).toBe('The umbrella term')
     expect(stripFillers('Um.')).not.toMatch(/um/i)
   })
-  it('drops an open word and masks the unstable tail', () => {
+  it('removes an incomplete word and masks the unstable end', () => {
     expect(dropOpenWord('words from one la')).toBe('words from one')
     expect(dropOpenWord('words from one.')).toBe('words from one.')
     expect(maskTail('我们已发布的数据集')).toBe('我们已发')
@@ -58,10 +58,10 @@ describe('glossary matching', () => {
     expect(matchTerms('Every normal subgroup of these rings', terms).map((t) => t.src)).toEqual(['normal subgroup', 'ring'])
     expect(matchTerms('Bring it during spring', terms)).toEqual([])
   })
-  it('survives terms with special characters', () => {
+  it('handles terms with special characters', () => {
     expect(matchTerms('we use C++ here', [{ src: 'C++', tgt: 'C++' }])).toHaveLength(1)
   })
-  it('writes terms and context in the trained format', () => {
+  it('formats terms and context as in the training data', () => {
     const p = buildPrompt({ text: 'A ring.', background: 'Algebra.', terms: [terms[0]] }, 'zh')
     expect(p).toContain('ring 翻译成 环')
     expect(p).toContain('【背景信息】\nAlgebra.')
@@ -71,18 +71,18 @@ describe('glossary matching', () => {
 
 describe('restoreTerms', () => {
   const fix = (stream: string, refined: string, ...terms: string[]): string => restoreTerms(stream, refined, terms)
-  it('puts a term back that only the stream was told about', () => {
+  it('restores a term confirmed by the stream', () => {
     expect(fix('we compare it with BETO on both sets', 'We compare it with Beta on both sets.', 'BETO')).toBe('We compare it with BETO on both sets.')
     expect(fix('这个 矩阵 的 特征值 是 三', '这个矩阵的特征指是三。', '特征值')).toBe('这个矩阵的特征值是三。')
   })
-  it('joins terms that fell apart', () => {
+  it('joins split terms', () => {
     expect(fix('', 'We present Kinya Bert for Kenya Rwanda text.', 'KinyaBERT', 'BERT', 'Kinyarwanda')).toBe('We present KinyaBERT for Kinyarwanda text.')
   })
-  it('never swallows neighbouring words', () => {
+  it('never removes neighboring words', () => {
     for (const s of ['two gigabytes of Kinyarwanda text', "Richmond's first team", 'the user utterance is translated into a program', 'syntax trees or semantic role labelling'])
       expect(fix(s, s, 'Kinyarwanda', 'Richmond', 'Translate', 'Semantic')).toBe(s)
   })
-  it('leaves ordinary words alone', () => {
+  it('leaves ordinary words unchanged', () => {
     expect(fix('put glue on the paper', 'Put glue on the paper.', 'NLP', 'BLEU')).toBe('Put glue on the paper.')
     expect(fix('we heard nlp here', 'We heard another word there and here.', 'NLP')).toBe('We heard another word there and here.')
     expect(fix('', 'The realm of physics. Realm is a word.', 'REALM')).toBe('The realm of physics. Realm is a word.')
@@ -90,7 +90,7 @@ describe('restoreTerms', () => {
 })
 
 describe('chat template', () => {
-  it('knows both translation models and nothing else', () => {
+  it('detects the supported translation models only', () => {
     expect(templateOf("{% if message['role'] == 'user' %}<｜hy_User｜>{{ message['content'] }}")?.ask).toBe('<｜hy_Assistant｜>')
     expect(templateOf("{% set content = '<|startoftext|>' + content + '<|extra_0|>' %}")?.next).toBe('<|eos|><|startoftext|>')
     expect(templateOf('{{ messages }}')).toBeNull()

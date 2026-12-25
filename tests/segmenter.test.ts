@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { lastInnerSentenceEnd, locateBoundary, Segmenter, type Tok } from '../src/engine/segmenter'
 
-/** One token per word, 300 ms each, unless a gap is given as a number. */
+/** One token per word with 300 ms each, unless a number specifies a gap. */
 function toks(...parts: (string | number)[]): Tok[] {
   let t = 0
   const out: Tok[] = []
@@ -38,7 +38,7 @@ describe('Segmenter', () => {
     expect(q.next(1000, 0)).toBeNull()
   })
 
-  it('cuts at a pause, sooner when the sentence is complete', () => {
+  it('cuts at a pause, earlier if the sentence is complete', () => {
     const s = new Segmenter()
     s.push(toks('we will see that'))
     expect(s.next(980 + 400, 2000)).toBeNull()
@@ -48,7 +48,7 @@ describe('Segmenter', () => {
     expect(s.next(680 + 400, 2000)?.text).toBe('that is all.')
   })
 
-  it('prefers a clause break when a sentence runs too long', () => {
+  it('prefers a clause break if a sentence is too long', () => {
     const s = new Segmenter()
     s.push(toks('a b c d e f g h i j k l m n, o p q r s t u v w x y z aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp'))
     const c = s.next(13000, 0)
@@ -56,7 +56,7 @@ describe('Segmenter', () => {
     expect(c?.text.endsWith('n,')).toBe(true)
   })
 
-  it('never splits a word made of several pieces', () => {
+  it('never splits a word that consists of several tokens', () => {
     const s = new Segmenter({ minSentenceMs: 1400, pauseMs: 640, maxMs: 1000, minClauseMs: 100 })
     s.push([
       { text: ' trans', t0: 0, t1: 80 },
@@ -74,7 +74,7 @@ describe('Segmenter', () => {
     expect(s.next(2300, 0)?.text).toBe('今天我们讨论特征值。')
   })
 
-  it('loses nothing: all cuts joined equal the input', () => {
+  it('preserves the input across all cuts', () => {
     const words = Array.from({ length: 400 }, (_, i) => `w${i}${i % 17 === 0 ? '.' : i % 7 === 0 ? ',' : ''}`)
     const all = toks(words.join(' '))
     const s = new Segmenter()
@@ -90,7 +90,7 @@ describe('Segmenter', () => {
 })
 
 describe('sentence probing', () => {
-  it('finds the last sentence end that has text after it', () => {
+  it('finds the last sentence end that is followed by text', () => {
     const t = 'Borrowing is common. For instance, e.g. this. And here'
     expect(t.slice(0, lastInnerSentenceEnd(t))).toBe('Borrowing is common. For instance, e.g. this.')
     expect(lastInnerSentenceEnd('Only one sentence.')).toBe(-1)
@@ -103,7 +103,7 @@ describe('sentence probing', () => {
     expect(s[i].text).toBe(' Spanish')
   })
 
-  it('refuses a boundary the stream does not agree with', () => {
+  it('rejects a boundary that does not match the stream', () => {
     expect(locateBoundary(toks('completely different words here now'), 'All these are English words.', ' Lexical borrowing')).toBe(-1)
   })
 })
