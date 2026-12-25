@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PowerMeter, type PowerSample } from '../src/shared/power'
 
 /** Generates counter values from the power of each component. */
@@ -15,6 +15,8 @@ function source(meter: PowerMeter, o: { gpu?: boolean; cpu?: boolean } = {}): (s
     }
   }
 }
+
+afterEach(() => void vi.useRealTimers())
 
 describe('power meter', () => {
   it('estimates the increase over the idle state and its energy', () => {
@@ -74,6 +76,18 @@ describe('power meter', () => {
     m.begin()
     for (let i = 0; i < 20; i++) add(true)
     expect(m.reading).toMatchObject({ baselineW: 10, extraW: 30 })
+  })
+  it('does not use idle samples from long ago as the baseline', () => {
+    vi.useFakeTimers({ now: 0 })
+    const m = new PowerMeter()
+    const run = source(m)
+    run(20, 10, 10)
+    expect(m.needsBaseline).toBe(false)
+    vi.setSystemTime(11 * 60_000)
+    expect(m.needsBaseline).toBe(true)
+    m.begin()
+    run(20, 30, 30)
+    expect(m.reading).toMatchObject({ baselineW: null, extraW: null })
   })
   it('limits a decrease of the background load to zero', () => {
     const m = new PowerMeter()

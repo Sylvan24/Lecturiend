@@ -35,6 +35,8 @@ export interface PowerReading {
 /** Idle samples required for a baseline, and the number of recent ones it is based on. */
 const BASELINE_MIN = 5
 const BASELINE_MAX = 30
+/** Older idle samples, for example from before the window was minimized, do not describe the present state. */
+const BASELINE_AGE_MS = 10 * 60_000
 /** Samples ignored after the start of the measurement or the end of a session, while models are loaded or released. */
 const SETTLE = 2
 /** Samples included in the displayed value; a single one fluctuates by several watts. */
@@ -56,6 +58,11 @@ interface Interval {
   gpu: number | null
 }
 
+interface IdleSample extends Pick<Interval, 'cpu' | 'gpu'> {
+  /** Time of day in ms, because the clock of the measuring process has no relation to the present time. */
+  at: number
+}
+
 /**
  * Derives power and energy from counter readings.
  *
@@ -66,7 +73,7 @@ interface Interval {
 export class PowerMeter {
   private last: PowerSample | null = null
   private recent: Interval[] = []
-  private idle: { cpu: number | null; gpu: number | null }[] = []
+  private idle: IdleSample[] = []
   private base: { cpu: number | null; gpu: number | null } | null = null
   private battery: number | null = null
   private session = false
@@ -86,7 +93,7 @@ export class PowerMeter {
   /** Starts a session. The baseline is the median of the preceding idle samples. */
   begin(): void {
     const of = (k: 'cpu' | 'gpu'): number | null => {
-      const v = this.idle.map((x) => x[k]).filter((x): x is number => x !== null)
+      const v = this.recentIdle.map((x) => x[k]).filter((x): x is number => x !== null)
       return v.length >= BASELINE_MIN ? median(v) : null
     }
     const cpu = of('cpu')
@@ -106,9 +113,13 @@ export class PowerMeter {
     this.skip = SETTLE
   }
 
+  private get recentIdle(): IdleSample[] {
+    return this.idle.filter((x) => Date.now() - x.at < BASELINE_AGE_MS)
+  }
+
   /** More idle samples are required before a session can be compared with them. */
   get needsBaseline(): boolean {
-    return !this.session && this.idle.length < BASELINE_MIN
+    return !this.session && this.recentIdle.length < BASELINE_MIN
   }
 
   pause(on: boolean): void {
@@ -143,7 +154,7 @@ export class PowerMeter {
     this.recent = [...this.recent, v].slice(-SMOOTH)
     if (!this.session) {
       if (this.skip > 0) this.skip--
-      else this.idle = [...this.idle, v].slice(-BASELINE_MAX)
+      else this.idle = [...this.idle, { cpu: v.cpu, gpu: v.gpu, at: Date.now() }].slice(-BASELINE_MAX)
     }
     else if (!this.paused) {
       const extra = this.extra(v)
