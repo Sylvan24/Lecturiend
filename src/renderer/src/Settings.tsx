@@ -194,6 +194,8 @@ export function SettingsView() {
         <button className="btn" onClick={() => void api.openLicenses()}>{t('licenses')}</button>
       </Row>
       <Row label={t('logs')} hint={t('logsHint')}><button className="btn" onClick={() => void api.openLogs()}>{t('openLogs')}</button></Row>
+
+      <footer className="colophon" lang="en">made with <span>❤</span> and Opus 5.6</footer>
     </section>
   )
 }
