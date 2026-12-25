@@ -8,8 +8,8 @@ import { log } from './log'
 import { bin } from './paths'
 
 /**
- * Memory of the best graphics card that no program uses right now, in MiB; 0 if
- * unknown. Vulkan's own number leaves out what other programs hold.
+ * Free memory of the best graphics adapter across all processes, in MiB; 0 if unknown. The value reported by Vulkan
+ * ignores memory held by other programs.
  */
 export async function freeVramMiB(): Promise<number> {
   const best = (await detectHardware()).gpus.find((g) => !g.integrated)
@@ -26,12 +26,12 @@ export async function freeVramMiB(): Promise<number> {
 
 let cached: Promise<HardwareInfo> | null = null
 
-/** Enumerate GPUs through the same library that runs the models, so what we show is what we use. */
+/** Enumerates GPUs through the library that also runs the models, so that displayed and used devices are identical. */
 export function detectHardware(): Promise<HardwareInfo> {
   cached ??= (async () => {
     const devices = await getAvailableBackendsAsync().catch((e: Error) => {
       log('hardware', e)
-      // Perhaps the driver was just being renewed. Ask again next time.
+      // Detection may fail during a driver update, so the result is not cached.
       cached = null
       return []
     })

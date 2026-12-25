@@ -9,8 +9,8 @@ const MAX_BYTES = 1e6
 export const logDir = (): string => join(app.getPath('userData'), 'logs')
 
 /**
- * A short record of failures on this computer, for the user to look at or attach to a report. Never what was said, titles
- * or names of files: only parts of the program, codes and technical messages, with the home folder left out.
+ * Local error log that the user can view or attach to a report. It contains component names, error codes and
+ * technical messages. Transcript content, titles, file names and the home directory are never logged.
  */
 export function log(part: string, what: unknown): void {
   const line = `${new Date().toISOString()} ${part}: ${clean(textOf(what), os.homedir())}\n`
@@ -21,10 +21,10 @@ export function log(part: string, what: unknown): void {
     try {
       if (statSync(file).size > MAX_BYTES) renameSync(file, join(logDir(), 'lecturiend.old.log'))
     } catch {
-      // There is none yet.
+      // No log file exists yet.
     }
     appendFileSync(file, line)
   } catch {
-    // Without a log the app still works.
+    // Logging is optional; the application continues without it.
   }
 }

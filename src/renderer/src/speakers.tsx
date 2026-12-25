@@ -6,13 +6,13 @@ import { api, clock, useStore, useT } from './store'
 
 const ROLES: Role[] = ['teacher', 'student', 'other']
 
-/** A steady colour per speaker number, spaced so that neighbours differ clearly. */
+/** Stable color per speaker number with clearly distinguishable neighbors. */
 export const speakerColor = (speakers: Speaker[], id: number | undefined): string => {
   const no = speakers.find((s) => s.id === id)?.no
   return no ? `light-dark(oklch(0.52 0.14 ${(230 + (no - 1) * 137.5) % 360}), oklch(0.8 0.11 ${(230 + (no - 1) * 137.5) % 360}))` : 'var(--soft)'
 }
 
-/** Name above a caption. Opens the editor. */
+/** Speaker name above a caption. Opens the editor. */
 export function SpeakerTag({ s, speakers, onOpen }: { s: Segment; speakers: Speaker[]; onOpen?: (id: number, anchor: HTMLElement) => void }) {
   const lang = useStore((x) => x.settings.uiLang)
   if (s.spk === undefined) return null
@@ -24,11 +24,11 @@ export function SpeakerTag({ s, speakers, onOpen }: { s: Segment; speakers: Spea
   )
 }
 
-/** Whether a caption needs a name: only when the voice changes, like in a script. */
+/** Whether a caption requires a speaker name: only when the speaker changes. */
 export const startsTurn = (s: Segment, before: Segment | undefined): boolean =>
   s.spk !== undefined && (before === undefined || before.spk !== s.spk || (s.mixed ?? false) !== (before.mixed ?? false))
 
-/** Puts an open popover next to what was pressed, inside the window. */
+/** Positions an open popover next to its trigger, inside the window. */
 function placeAt(el: HTMLElement, anchor: HTMLElement): void {
   el.showPopover()
   const a = anchor.getBoundingClientRect()
@@ -36,7 +36,7 @@ function placeAt(el: HTMLElement, anchor: HTMLElement): void {
   el.style.top = `${a.bottom + 6 + el.offsetHeight > innerHeight ? Math.max(8, a.top - el.offsetHeight - 6) : a.bottom + 6}px`
 }
 
-/** Who said this one caption. One list for the whole transcript instead of one in every caption. */
+/** Speaker selection for a single caption. One shared list serves the whole transcript. */
 export function SpeakerPicker({ anchor, speakers, value, onPick, onClose }: { anchor: HTMLElement; speakers: Speaker[]; value: number | undefined; onPick(id: number): void; onClose(): void }) {
   const t = useT()
   const lang = useStore((x) => x.settings.uiLang)
@@ -62,7 +62,7 @@ export function SpeakerPicker({ anchor, speakers, value, onPick, onClose }: { an
   )
 }
 
-/** Name, role, merge and remember one voice. */
+/** Editor for the name, role, merging and enrollment of a speaker. */
 export function SpeakerEditor({ sessionId, id, speakers, segments, anchor, onClose, onChange }: {
   sessionId: string
   id: number
@@ -116,12 +116,12 @@ export function SpeakerEditor({ sessionId, id, speakers, segments, anchor, onClo
   )
 }
 
-/** Who spoke when, over the whole session. Click to jump there. */
+/** Timeline of all speakers over the session. A click jumps to the position. */
 export function SpeakerTimeline({ segments, speakers, durationMs, cursor, only, onOnly, onSeek, onOpen }: {
   segments: Segment[]
   speakers: Speaker[]
   durationMs: number
-  /** The line that shows the position; the player moves it. */
+  /** Position marker, moved directly by the player. */
   cursor: RefObject<HTMLElement | null>
   only: number | null
   onOnly(id: number | null): void

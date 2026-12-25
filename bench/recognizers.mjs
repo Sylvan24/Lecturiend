@@ -1,7 +1,8 @@
 /**
- * Decodes the reference sentences of a recording one by one with one model and stores text and token probabilities.
- *   node bench/recognizers.mjs model.gguf audio.wav ref.json out.json [right] [device]
- * right: look-ahead of the streaming model; "-" for offline decoding.
+ * Decodes the reference sentences of a recording one by one with a single model and stores text and token probabilities.
+ *
+ * Usage: node bench/recognizers.mjs model.gguf audio.wav ref.json out.json [right] [device]
+ * right: look-ahead of the streaming model; "-" selects offline decoding.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { getAvailableBackendsAsync, initialize, TranscribeModel } from 'transcribe-cpp'
@@ -14,7 +15,7 @@ const b = readFileSync(wav)
 const at = b.indexOf('data', 12, 'latin1') + 8
 const ref = JSON.parse(readFileSync(refFile, 'utf8'))
 const streaming = /nemotron/.test(file)
-// Optional glossary: a JSON list of terms.
+// Optional glossary: a JSON array of terms.
 const vocabulary = process.env.VOCAB ? JSON.parse(readFileSync(process.env.VOCAB, 'utf8')) : undefined
 const res = []
 const t0 = performance.now()

@@ -1,8 +1,6 @@
 /**
- * Languages offered in the UI: English and Chinese only, by decision of the owner.
- * The models know more. `stream` is the locale for the streaming
- * recogniser, `asr` the code for the refinement recogniser, `mt` the names the
- * translation model expects inside Chinese / English prompts.
+ * Supported languages. `stream` is the locale of the streaming recognizer, `asr` the code of the refinement
+ * recognizer, and `mt` the names used in Chinese and English translation prompts.
  */
 export interface Language {
   code: string

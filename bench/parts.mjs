@@ -1,9 +1,10 @@
 /**
- * Energy and time of one recognition model on one device, as fast as it goes.
- *   node bench/parts.mjs --model x.gguf --device cpu|gpu|igpu --threads 4 --right 6 --wav x.wav --seconds 30
- * With --pace the audio arrives at normal speed, as in a lecture.
- * Prints extra joules per second of audio above the idle stretch measured right before.
- * Needs out/bench/energy.exe, see bench/energy.c.
+ * Measures energy and time of one recognition model on one device at maximum speed.
+ *
+ * Usage: node bench/parts.mjs --model x.gguf --device cpu|gpu|igpu --threads 4 --right 6 --wav x.wav --seconds 30
+ *
+ * With --pace, audio arrives in real time, as during a lecture. Prints the additional joules per second of audio above
+ * the idle interval measured immediately before. Requires out/bench/energy.exe, see bench/energy.c.
  */
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'

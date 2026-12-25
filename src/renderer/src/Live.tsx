@@ -23,8 +23,8 @@ const Caption = memo(function Caption({ s, mode, langs, named, speakers, onSpeak
 })
 
 /**
- * A caption costs about 250 KB in the browser, a day of lectures a gigabyte. So the page holds the
- * latest ones and gets older ones when someone scrolls up. They leave in blocks, not one by one.
+ * Limits the number of rendered captions: one costs about 250 KB in the browser, a full day about 1 GB. Older
+ * captions are loaded when the user scrolls up and are removed in blocks.
  */
 const BLOCK = 60
 
@@ -51,7 +51,7 @@ function LiveLine({ mode, langs }: { mode: CaptionMode; langs: string }) {
 
 function Meter() {
   const ref = useRef<HTMLSpanElement>(null)
-  // Five bars; the middle one follows the voice most closely.
+  // Five bars; the center bar follows the input level most closely.
   useVoice(true, (v, now) => {
     const bars = ref.current?.children ?? []
     for (let i = 0; i < bars.length; i++) {
@@ -140,7 +140,7 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
   const active = engine === 'running' || engine === 'paused'
   const busy = engine === 'loading' || engine === 'stopping'
 
-  // Glide to the newest line instead of jumping whenever a caption grows.
+  // Scroll smoothly to the newest line when a caption grows.
   const gliding = useRef(0)
   const last = useRef({ top: 0, height: 0 })
   useLayoutEffect(() => {
@@ -199,7 +199,7 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
           const near = b.scrollHeight - b.scrollTop - b.clientHeight < 60
           if (near) setFollow(true)
           else if (b.scrollTop < 600 && first > 0 && !follow) setOlder((n) => n + 1)
-          // Moving up with nothing taken away above: that was the user.
+          // Upward movement without removed content above indicates scrolling by the user.
           else if (b.scrollTop < last.current.top - 2 && b.scrollHeight >= last.current.height) setFollow(false)
           last.current = { top: b.scrollTop, height: b.scrollHeight }
         }}

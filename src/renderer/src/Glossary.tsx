@@ -19,7 +19,7 @@ export function GlossaryView() {
   const toggle = async (g: Glossary, enabled: boolean): Promise<void> => {
     setAll((x) => x.map((y) => (y.id === g.id ? { ...y, enabled } : y)))
     await api.saveGlossary({ ...g, enabled }).catch((e) => {
-      load() // the switch shows what is saved
+      load() // the switch reflects the saved state
       throw e
     })
   }
@@ -66,7 +66,7 @@ export function GlossaryView() {
   )
 }
 
-/** A list may have 2000 terms; typing in one must not draw the others. */
+/** Memoized: a list may contain 2000 terms, and typing in one row must not re-render the others. */
 const TermRow = memo(function TermRow({ i, x, set, remove }: { i: number; x: GlossaryTerm; set(i: number, p: Partial<GlossaryTerm>): void; remove(i: number): void }) {
   const t = useT()
   return (
@@ -91,12 +91,12 @@ function Editor({ initial, note, close }: { initial: Glossary; note?: string; cl
     setFailed(null)
     try {
       const terms = await api.translateTerms(g.terms.filter((x) => x.src.trim()))
-      // Someone may have typed meanwhile: only what is still empty is filled in.
+      // The user may have typed in the meantime, so only empty fields are filled.
       const found = new Map(terms.map((x) => [x.src, x.tgt]))
       setG((c) => ({ ...c, terms: c.terms.map((x) => (x.tgt ? x : { ...x, tgt: found.get(x.src) ?? '' })) }))
       if (terms.some((x) => !x.tgt)) setFailed('fillPartly')
     } catch (e) {
-      setFailed(String(e).includes('busy') ? 'fillBusy' : 'fillFailed') // the list stays as it is
+      setFailed(String(e).includes('busy') ? 'fillBusy' : 'fillFailed') // the list remains unchanged
     } finally {
       setBusy(false)
     }

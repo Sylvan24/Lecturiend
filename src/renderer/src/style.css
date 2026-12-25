@@ -1,7 +1,6 @@
 /*
- * Windows 11: Mica window, Segoe UI Variable, the user's own accent colour, WinUI
- * control metrics. The
- * accent marks what is being said right now and what can be pressed.
+ * Design system: Windows 11 Mica window, Segoe UI Variable, system accent color and WinUI control metrics. The accent
+ * color marks active speech and interactive elements.
  */
 :root {
   color-scheme: light dark;
@@ -83,7 +82,7 @@ input[type='color'] { width: 48px; height: 32px; padding: 2px; border: 1px solid
 .switch[aria-checked='true'] { background: var(--accent); box-shadow: none; }
 .switch[aria-checked='true'] span { background: var(--on-accent); transform: translateX(20px); }
 .switch[aria-checked='true']:active span { transform: translateX(16px); }
-/* The list of a select, drawn like a WinUI flyout. */
+/* Select list, styled like a WinUI flyout */
 select, ::picker(select) { appearance: base-select; }
 select { position: relative; padding-right: 32px !important; text-align: left; }
 .panel select { border-radius: 18px; padding-inline: 14px; }
@@ -98,9 +97,9 @@ option:checked { background: var(--hover); box-shadow: inset 3px 0 0 -0.5px var(
 option::checkmark { display: none; }
 
 /*
- * Panels that float over the captions; glass.tsx adds the refraction. The layer below
- * must be opaque: over the see-through Mica window the blurred copy is see-through
- * too, and the sharp text shines through it. Mica stays in the title bar and navigation.
+ * Floating panels; glass.tsx adds the refraction. The layer below must be opaque: on the translucent Mica window the
+ * blurred copy would be translucent as well, and the sharp text would remain visible. Mica is therefore limited to the
+ * title bar and the navigation.
  */
 .panel { isolation: isolate; background: light-dark(rgb(252 252 252 / 0.94), rgb(43 43 46 / 0.94)); box-shadow: 0 10px 30px light-dark(rgb(0 0 0 / 0.13), rgb(0 0 0 / 0.34)); }
 .panel.glass { background: none; }
@@ -113,7 +112,7 @@ option::checkmark { display: none; }
 .voice-light i { position: absolute; width: 90%; aspect-ratio: 1.5; left: 5%; bottom: -46%; border-radius: 50%; background: radial-gradient(closest-side, light-dark(rgb(0 120 255 / 0.3), rgb(20 110 255 / 0.5)), transparent); opacity: calc(0.35 + 0.65 * var(--v)); transform: scale(calc(0.85 + 0.3 * var(--v))); }
 .voice-light i + i { left: 45%; bottom: -30%; width: 60%; background: radial-gradient(closest-side, light-dark(rgb(0 190 200 / 0.28), rgb(0 200 210 / 0.36)), transparent); transform: scale(calc(1.05 - 0.25 * var(--v))); }
 
-/* Live */
+/* Live captions */
 .live { position: relative; min-height: 0; }
 .toolbar { position: absolute; z-index: 2; top: 12px; left: 20px; right: 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 12px; border-radius: 26px; animation: drop-in 0.6s var(--out); }
 .langs { display: flex; align-items: center; gap: 4px; }
@@ -129,7 +128,7 @@ option::checkmark { display: none; }
 .caption time, .stamp { padding-top: 0.35em; font-size: 12px; color: var(--soft); text-align: right; line-height: 1.5; }
 .caption .src { font-size: calc(var(--cap) * 0.74); line-height: 1.5; color: var(--soft); text-wrap: pretty; }
 .caption .tgt { font-size: var(--cap); line-height: 1.55; font-weight: 500; text-wrap: pretty; }
-/* The Chinese system font has no medium weight, so English terms in a Chinese sentence would look bold. */
+/* The Chinese system font has no medium weight, so English terms in a Chinese sentence would appear bold. */
 .caption .tgt:lang(zh) { font-weight: 400; }
 .caption.live, .caption:last-child { content-visibility: visible; }
 .caption.live { display: grid; }
@@ -137,8 +136,8 @@ option::checkmark { display: none; }
 .caption.live .src { color: var(--ink); }
 .caption.live .tgt { color: var(--accent); min-height: 1.55em; }
 .tentative { opacity: 0.62; }
-/* Steps: on a 240 Hz display a smooth fade is composited 240 times a second. */
-/* On battery */
+/* Stepped timing: on a 240 Hz display, a smooth fade is composited 240 times per second. */
+/* Battery power */
 .calm .ink, .calm .caption { animation: none !important; }
 .calm .voice-light, .calm .meter { display: none; }
 .ink { animation: surface 0.4s steps(6) both; }

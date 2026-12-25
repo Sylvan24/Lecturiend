@@ -4,26 +4,25 @@ import { AudioSource, SAMPLE_RATE, WavWriter } from './audio'
 export type RecorderEvent =
   | { type: 'ready' }
   | { type: 'level'; rms: number; elapsedMs: number }
-  /** Sent every second, so that a recorder that hangs can be told from one that has nothing to say. */
+  /** Heartbeat sent every second, which distinguishes a blocked recorder from an idle one. */
   | { type: 'alive' }
-  /** Whether sound is arriving from the device. */
+  /** Whether audio is arriving from the device. */
   | { type: 'capture'; ok: boolean }
-  /** Sound is missing at this place in the recording. */
+  /** Audio is missing at this position in the recording. */
   | { type: 'gap'; atMs: number; lostMs: number }
   | { type: 'notice'; code: ErrorCode; detail?: string }
   /** A file source has been played to its end. */
   | { type: 'ended' }
   | { type: 'closed'; durationMs: number }
 
-/** Opening a device takes up to a second. Longer than this without sound is worth a note. */
+/** Minimum duration of a reported gap. Opening a device takes up to one second. */
 const GAP_MS = 1500
-/** A device sends sound all the time, silence too. When it stops, something is wrong. */
+/** A working device delivers data continuously, including silence. A longer interruption is a fault. */
 const QUIET_MS = 2500
 
 /**
- * Captures sound and writes it to disk, and does nothing else. It runs in its
- * own process, so neither a crash nor an overload of recognition or translation
- * can cost any audio. The file is the only link to the engine.
+ * Captures audio and writes it to disk. The recorder runs in its own process, so neither a crash nor an overload of
+ * recognition or translation affects the recording. The file is the only interface to the engine.
  */
 export class Recorder {
   private wav: WavWriter | null = null
@@ -33,13 +32,13 @@ export class Recorder {
   private count = 0
   private peak = 0
   private warned = false
-  /** What this recorder has heard. The file may hold more, from one before it. */
+  /** Samples received by this instance. The file may contain more from a previous one. */
   private heard = 0
-  /** When sound arrived last. */
+  /** Time at which audio was last received. */
   private heardAt = 0
-  /** Since when sound should be arriving and does not. */
+  /** Start of the current interruption, or null while audio is arriving. */
   private missingSince: number | null = null
-  /** What the main process believes about it; a new recorder does not know. */
+  /** Capture state last reported to the main process; unknown to a new instance. */
   private told: boolean | null = null
   private readonly timer: NodeJS.Timeout
 
@@ -47,13 +46,13 @@ export class Recorder {
     private readonly helper: string,
     private audio: AudioConfig,
     private readonly emit: (e: RecorderEvent) => void,
-    /** An earlier recorder of this session failed at this time, after hearing this much. */
+    /** Time at which a previous recorder of this session failed, and the amount of audio it had received. */
     private readonly failed: { at: number; heardMs: number } | null = null
   ) {
     this.timer = setInterval(() => this.look(), 1000)
   }
 
-  /** Appends when the file exists, for example after a restart. */
+  /** Appends if the file exists, for example after a restart. */
   async open(path: string): Promise<void> {
     this.wav = await WavWriter.create(path, (e) => this.emit({ type: 'notice', code: 'disk-write', detail: e.message }))
     this.emit({ type: 'ready' })
@@ -71,10 +70,10 @@ export class Recorder {
     this.source.start()
   }
 
-  /** After the first opening: goes on where an earlier recorder failed. */
+  /** Starts capturing. After a restart, the interruption since the failure of the previous recorder is recorded as a gap. */
   begin(): void {
     const { failed, wav } = this
-    // Some of what it had heard may never have reached the disk.
+    // Audio received by the previous recorder may not have reached the disk completely.
     this.resume(failed ? failed.at - Math.max(0, failed.heardMs - (wav?.durationMs ?? 0)) : undefined)
   }
 
@@ -85,7 +84,7 @@ export class Recorder {
     this.tell(true)
   }
 
-  /** The computer goes to sleep. What is said until it wakes is missing. */
+  /** The computer enters sleep mode. Audio is missing until it wakes up. */
   suspend(): void {
     if (!this.source) return
     this.source.stop()

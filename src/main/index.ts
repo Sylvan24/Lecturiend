@@ -29,11 +29,11 @@ import { applyOverlay, applyTheme, closeForGood, createMain, look, mainWindow, o
 const run = promisify(execFile)
 
 if (process.env.LECTURIEND_USER_DATA) app.setPath('userData', resolve(process.env.LECTURIEND_USER_DATA))
-// The app that runs already owns the data. This one must not touch it, not even to look.
+// The running instance owns the data. This one must exit before accessing any of it.
 const first = app.requestSingleInstanceLock()
 if (!first) app.exit(0)
 
-// A lecture may be running: note the error and go on, instead of the dialog that Electron would show.
+// A lecture may be in progress: log the error and continue instead of showing the default Electron dialog.
 process.on('uncaughtException', (e) => {
   log('main', e)
   push('engine', { type: 'notice', code: 'action-failed' })
@@ -48,14 +48,14 @@ const openStore = (): void => {
 }
 
 /**
- * Opens the data, and asks the user what to do when that fails. Nothing is ever deleted or begun anew without a word.
- * Returns false if the app should close.
+ * Opens the data folder and asks the user how to proceed on failure. Data is never deleted or replaced without
+ * confirmation. Returns false if the application should quit.
  */
 async function openData(): Promise<boolean> {
   for (;;) {
     const s = getSettings()
     try {
-      // Making the folder anew would look as if all transcripts were gone.
+      // Creating the folder again would suggest that all transcripts were lost.
       if (s.onboarded && !existsSync(s.dataDir)) throw new Error('data folder missing')
       ensureDataDirs()
     } catch (e) {
@@ -72,7 +72,7 @@ async function openData(): Promise<boolean> {
       const d = ensureDataDirs()
       if (!existsSync(d.db) && (copyFor(d.db) || readdirSync(d.audio).some((f) => f.endsWith('.wav')))) throw Object.assign(new Error('database missing'), { errcode: 26 })
       openStore()
-      // From now on the folder is fixed. Before the first save it would be chosen anew at every start.
+      // Persist the folder now. Until the first save, it would be selected anew on every start.
       saveSettings({})
       return true
     } catch (e) {
@@ -96,7 +96,7 @@ async function openData(): Promise<boolean> {
         const title = (d: Date): string => `${s.uiLang === 'zh' ? '找回的录音' : 'Recovered recording'} ${d.toLocaleString(s.uiLang === 'zh' ? 'zh-CN' : 'en')}`
         const done = renew(db, audio, answer === 'restore', title, s.srcLang, s.tgtLang)
         store = done.store
-        log('data', `renewed, ${done.found} recordings found`)
+        log('data', `database recreated, ${done.found} recordings restored`)
         if (existsSync(done.aside)) await ask('renewed', ['ok'], done.aside)
         return true
       } catch (again) {
@@ -107,12 +107,12 @@ async function openData(): Promise<boolean> {
   }
 }
 
-/** Use a folder of our own unless the user picked an existing Lecturiend folder. */
+/** Uses a dedicated subfolder unless the user selected an existing Lecturiend folder. */
 const ownFolder = (picked: string): string =>
   existsSync(join(picked, 'models')) || existsSync(join(picked, 'lecturiend.db')) || /lecturiend/i.test(basename(picked)) ? picked : join(picked, 'LecturiendData')
 
 const DAY_MS = 86_400_000
-/** One copy a day, while nothing else is going on. */
+/** Creates one backup per day while the application is idle. */
 async function keepCopy(): Promise<void> {
   if (runner.sessionId || !store.backupOlderThan(DAY_MS)) return
   try {
@@ -142,7 +142,7 @@ async function translateTerms(terms: GlossaryTerm[]): Promise<GlossaryTerm[]> {
   const { models } = ensureDataDirs()
   const id = [TIERS[tier].models.mt, 'mt-l', 'mt-m', 'mt-s'].find((m) => isInstalled(models, model(m)))
   if (!id) throw new Error('model-missing')
-  // A lecture needs the memory and the time of the same card.
+  // A lecture requires the memory and computing time of the same device.
   if (runner.sessionId) throw new Error('busy')
   const gpu = TIERS[tier].gpu ? (await detectHardware()).gpus.find((g) => !g.integrated) : undefined
   const mt = new Translator({
@@ -158,14 +158,14 @@ async function translateTerms(terms: GlossaryTerm[]): Promise<GlossaryTerm[]> {
   })
   try {
     await mt.start()
-    // The other terms tell the model which discipline it is in.
+    // The remaining terms indicate the subject area to the model.
     const background = terms.slice(0, 40).map((t) => t.src).join(', ')
     const out: GlossaryTerm[] = []
     let failed = 0
     for (const t of terms) {
       if (t.tgt) out.push(t)
       else {
-        // One term the model cannot translate stays open; the others do not have to suffer for it.
+        // A term that cannot be translated remains empty and does not affect the others.
         const tgt = await mt.translate({ text: t.src, background, terms: [] }).catch((e) => {
           if (++failed > 3) throw e
           return ''
@@ -180,7 +180,7 @@ async function translateTerms(terms: GlossaryTerm[]): Promise<GlossaryTerm[]> {
   }
 }
 
-/** Files this app has written. Only those are shown in their folder on request of a page. */
+/** Files exported by the application. Renderers may only reveal these in Explorer. */
 const exported = new Set<string>()
 
 const api: Api = {
@@ -218,7 +218,7 @@ const api: Api = {
     if (r.canceled || !r.filePaths[0] || resolve(r.filePaths[0]) === resolve(s.dataDir)) return null
     const to = ownFolder(r.filePaths[0])
     const known = existsSync(join(to, 'lecturiend.db'))
-    // While the dialog was open, a lecture may have begun.
+    // A lecture may have started while the dialog was open.
     const done = await runner.alone(async () => {
       store.close()
       let move: Awaited<ReturnType<typeof moveData>> | null = null
@@ -228,7 +228,8 @@ const api: Api = {
         openStore()
       } catch (e) {
         log('move', e)
-        // Where the files are is what counts. If they cannot go back, the app stays with them.
+        // The actual location of the files is authoritative. If they cannot be moved back, the application keeps
+        // using the new folder.
         const back = await (move?.undo() ?? Promise.resolve()).then(() => true, (x) => (log('move', x), false))
         saveDataDir(back ? s.dataDir : to)
         openStore()
@@ -352,7 +353,7 @@ const api: Api = {
       filters: [{ name: format.toUpperCase(), extensions: [format] }]
     })
     if (r.canceled || !r.filePath) return null
-    // Under another name first: a full disk must not leave half a file, or destroy the one that is replaced.
+    // Write to a temporary file first: a full disk must neither leave a partial file nor destroy the existing one.
     const tmp = `${r.filePath}.${process.pid}.tmp`
     try {
       await writeFile(tmp, render(format, info, store.segments(id), mode, store.speakers(id), getSettings().uiLang), { flush: true })
@@ -393,12 +394,13 @@ const api: Api = {
       const terms = parseGlossary(text)
       const paired = terms.filter((t) => t.tgt).length
       const short = terms.filter((t) => t.src.length < 50).length
-      // A .txt may be a term list or lecture notes; look at its shape.
+      // A .txt file may be a term list or lecture notes; the format is detected from its content.
       if (ext !== '.txt' || paired > terms.length * 0.6 || (terms.length > 2 && short === terms.length && text.length / terms.length < 40)) {
         return { kind: 'terms', name, terms: terms.slice(0, 2000) }
       }
     }
-    // The terms that will be said: Chinese ones for a lecture in Chinese. Where there are none, those of the other language are better than nothing.
+    // Prefer terms in the spoken language: Chinese ones for a lecture in Chinese. If there are none, use those of the
+    // other language.
     const [here, other] = getSettings().srcLang === 'zh' ? [extractChineseTerms, extractTerms] : [extractTerms, extractChineseTerms]
     const found = here(text)
     return { kind: 'material', name, terms: (found.length ? found : other(text)).map((src) => ({ src, tgt: '' })) }
@@ -434,7 +436,7 @@ const api: Api = {
   }
 }
 
-/** Serves recordings to the player with byte ranges, so seeking works in long files. */
+/** Serves recordings to the player with byte-range support, which enables seeking in long files. */
 function serveRecording(req: Request): Response {
   const id = new URL(req.url).pathname.slice(1)
   let path: string
@@ -463,7 +465,7 @@ function serveRecording(req: Request): Response {
 }
 
 let leaving: 'no' | 'soon' | 'now' = 'no'
-/** Someone started the app while it was still finishing a lecture without a window. */
+/** The application was started again while it was still completing a lecture without a window. */
 let wanted = false
 
 app.on('second-instance', () => {
@@ -508,12 +510,12 @@ app.on('before-quit', (e) => {
   downloader.cancel()
   runner.close()
   if (!runner.sessionId) return
-  // Until the last sentence is saved, however often someone asks.
+  // Block repeated quit requests until the last sentence has been saved.
   e.preventDefault()
   closeForGood()
   if (leaving === 'soon') return
   leaving = 'soon'
-  // Finish the last sentence if that is quick; otherwise the session can be completed next time.
+  // Complete the last sentence if possible within the time limit; otherwise the session can be completed later.
   const late = new Promise<void>((r) => setTimeout(r, 12_000))
   void Promise.race([runner.completing ? runner.defer() : runner.stop(), late])
     .then(() => runner.defer())
@@ -526,10 +528,10 @@ app.on('before-quit', (e) => {
 })
 app.on('window-all-closed', () => app.quit())
 app.on('will-quit', () => {
-  // Written completely before the process ends.
+  // Flush all data before the process exits.
   try {
     store?.close()
   } catch {
-    // It was never opened, or is closed already.
+    // The store was never opened or is already closed.
   }
 })

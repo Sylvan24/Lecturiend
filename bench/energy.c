@@ -1,15 +1,15 @@
 /*
- * energy: prints the running energy counters of this computer as JSON, in joules.
- * Take one reading before and one after the work and subtract.
+ * energy: prints the energy counters of this computer as JSON, in joules. Take one reading before and one after a
+ * workload and subtract.
  *
- *   cpu   processor package (RAPL), includes integrated graphics
- *   cores, igpu, dram   parts of it as far as the processor reports them
- *   gpu   NVIDIA card (NVML), null without one
+ *   cpu         processor package (RAPL), including integrated graphics
+ *   igpu, dram  components of the package, where the processor reports them
+ *   gpu         NVIDIA card (NVML), null if there is none
  *
- * These are readings for the whole computer, not for one program: measure an idle
- * stretch as well. The screen, drives and voltage converters are not included.
+ * The readings cover the whole computer rather than one program, so an idle interval has to be measured as well.
+ * Display, drives and voltage converters are not included.
  *
- *   gcc -O2 -o out/bench/energy.exe bench/energy.c -lpdh
+ * Build: gcc -O2 -o out/bench/energy.exe bench/energy.c -lpdh
  */
 #define UNICODE
 #include <windows.h>

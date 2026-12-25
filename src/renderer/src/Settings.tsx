@@ -79,7 +79,7 @@ export function DataFolder() {
   )
 }
 
-/** Voices the user chose to keep. */
+/** Voices enrolled by the user. */
 function People() {
   const t = useT()
   const [people, setPeople] = useState<Person[]>([])
@@ -102,7 +102,7 @@ function People() {
               <option value="">{t('noRole')}</option>
               {(['teacher', 'student', 'other'] as const).map((r) => <option key={r} value={r}>{t(r)}</option>)}
             </select>
-            <Switch label={t('recognise', { name: p.name })} on={p.enabled} onChange={(enabled) => save({ ...p, enabled })} />
+            <Switch label={t('recognize', { name: p.name })} on={p.enabled} onChange={(enabled) => save({ ...p, enabled })} />
             <button className="link" onClick={() => setRemove(p)}>{t('delete')}</button>
           </li>
         ))}

@@ -1,4 +1,4 @@
-/** Order of two versions such as 0.2.0-rc.1, by the rules of semver.org: a candidate comes before its release. */
+/** Compares two versions according to semver.org; a pre-release such as 0.2.0-rc.1 precedes its release. */
 export function compareVersions(a: string, b: string): number {
   const parse = (v: string): { core: number[]; pre: string[] } => {
     const [, core = '0', pre = ''] = /^v?([\d.]+)(?:-([\w.-]+))?/.exec(v.trim()) ?? []

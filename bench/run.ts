@@ -1,6 +1,7 @@
 /**
- * End-to-end benchmark: plays a WAV through the real engine and records every event.
- *   node bench/run.mjs --wav x.wav --tier quality --speed 1 --seconds 180 --out result.json
+ * End-to-end benchmark: plays a WAV file through the real engine and records every event.
+ *
+ * Usage: node bench/run.mjs --wav x.wav --tier quality --speed 1 --seconds 180 --out result.json
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -25,21 +26,21 @@ const { values: a } = parseArgs({
     src: { type: 'string', default: 'en' },
     tgt: { type: 'string', default: 'zh' },
     terms: { type: 'string', default: '' },
-    /** Another refinement model file from the models folder. */
+    /** Alternative refinement model from the models folder. */
     refine: { type: 'string', default: '' },
-    /** Files: a second model file whose words are used, with the times of the first. */
+    /** Files only: second model that supplies the words, aligned to the timestamps of the first. */
     wording: { type: 'string', default: '' },
     norefine: { type: 'boolean', default: false },
     nomt: { type: 'boolean', default: false },
     nolive: { type: 'boolean', default: false },
     later: { type: 'boolean', default: false },
     eco: { type: 'boolean', default: false },
-    /** Transcribe the finished recording as a file import does; ignores --speed. */
+    /** Transcribes the finished recording like a file import; ignores --speed. */
     batch: { type: 'boolean', default: false },
     nospeakers: { type: 'boolean', default: false },
-    /** gpu, igpu or cpu for everything, or three of them for stream, refinement and translation: igpu,igpu,cpu. */
+    /** gpu, igpu or cpu for all stages, or a list for streaming, refinement and translation, such as igpu,igpu,cpu. */
     device: { type: 'string', default: '' },
-    /** Measure energy: a quiet stretch of 6 s before and after the run is subtracted. */
+    /** Measures energy: idle intervals of 6 s before and after the run are subtracted. */
     energy: { type: 'boolean', default: false }
   }
 })
@@ -76,12 +77,12 @@ const engine = new (a.batch ? BatchEngine : Engine)(
     peakRss = Math.max(peakRss, process.memoryUsage().rss)
   }
 )
-// The recorder writes the file that the engine follows, exactly as in the app.
+// The recorder writes the file that the engine follows, exactly as in the application.
 const audio = { kind: 'file', path: resolve(a.wav!), speed: a.batch ? 1e6 : Number(a.speed) } as const
 const wavPath = resolve(a.out! + '.wav')
 rmSync(wavPath, { force: true })
 if (a.batch) {
-  // The file is there from the start; --seconds is the length of audio to use.
+  // The file is complete from the start; --seconds limits the amount of audio used.
   const all = readFileSync(resolve(a.wav!))
   writeFileSync(wavPath, Number(a.seconds) ? all.subarray(0, 44 + Number(a.seconds) * 32000) : all)
 }
@@ -136,7 +137,7 @@ rmSync(wavPath, { force: true })
 writeFileSync(a.out!, JSON.stringify({ args: a, devices: place, loadMs, peakRss, energy, work, events }))
 console.error(`took ${took.toFixed(1)} s, load ${loadMs | 0} ms, events ${events.length}, rss ${(peakRss / 1e6) | 0} MB`)
 if (energy) {
-  // A graphics card needs a while to calm down after loading, so the quieter stretch counts as idle.
+  // A GPU needs time to settle after model loading, so the lower of the two intervals counts as idle.
   const above = (k: 'cpu' | 'gpu'): number => energy.run[k] - Math.min(energy.before[k], energy.after[k])
   const extra = (k: 'cpu' | 'gpu'): string => above(k).toFixed(1)
   const span = (k: 'cpu' | 'gpu'): string => `${energy.before[k].toFixed(1)}..${energy.after[k].toFixed(1)}`

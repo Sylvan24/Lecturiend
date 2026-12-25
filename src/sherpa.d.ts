@@ -1,4 +1,4 @@
-/** The part of sherpa-onnx-node in use; the package has no type declarations. */
+/** Type declarations for the used subset of sherpa-onnx-node, which does not provide its own. */
 declare module 'sherpa-onnx-node' {
   interface Stream {
     acceptWaveform(a: { sampleRate: number; samples: Float32Array }): void

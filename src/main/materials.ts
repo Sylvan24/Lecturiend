@@ -4,20 +4,20 @@ import { dirname, extname, join } from 'node:path'
 import { strFromU8, unzipSync } from 'fflate'
 import type { GlossaryTerm } from '../shared/types'
 
-/** Slides full of pictures reach a few hundred MB. Anything larger would not fit into memory with everything else. */
+/** Presentations with many images reach a few hundred MB. Larger files would exceed the available memory. */
 const FILE_MAX = 500e6
 const PAGES_MAX = 600
-/** Two books. More makes the search for terms slow, not better. */
+/** Text limit, equivalent to about two books. More text slows down term extraction without improving it. */
 const TEXT_MAX = 4e6
 
-/** Why a document gives no text. */
+/** Reason why no text could be extracted from a document. */
 export class MaterialError extends Error {
   constructor(readonly reason: 'encrypted' | 'too-large' | 'old-format') {
     super(reason)
   }
 }
 
-/** Reads the text of course material. Nothing leaves this computer. */
+/** Extracts the text of course material. Processing is entirely local. */
 export async function readMaterial(path: string): Promise<string> {
   return (await readText(path)).slice(0, TEXT_MAX)
 }
@@ -28,14 +28,14 @@ async function readText(path: string): Promise<string> {
   switch (extname(path).toLowerCase()) {
     case '.pdf': {
       const pdf = await import('pdfjs-dist/legacy/build/pdf.mjs')
-      // Many Chinese PDFs name a standard character map instead of embedding one.
+      // Many Chinese PDF files reference a predefined character map instead of embedding one.
       const cMapUrl = join(dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json')), 'cmaps') + '/'
       const task = pdf.getDocument({ data: new Uint8Array(data), cMapUrl, cMapPacked: true, useSystemFonts: true, verbosity: 0 })
       try {
         const doc = await task.promise
         const pages: string[] = []
         for (let i = 1, length = 0; i <= Math.min(doc.numPages, PAGES_MAX) && length < TEXT_MAX; i++) {
-          // One page that cannot be read does not spoil the others.
+          // An unreadable page does not prevent the others from being processed.
           const c = await doc.getPage(i).then((p) => p.getTextContent()).catch(() => null)
           pages.push(joinItems(c?.items ?? []))
           length += pages[pages.length - 1].length
@@ -56,7 +56,7 @@ async function readText(path: string): Promise<string> {
   }
 }
 
-/** Chinese is set piece by piece; a space between two pieces would tear words apart. */
+/** Joins text fragments. Chinese text is positioned fragment by fragment; a space between two of them would split words. */
 function joinItems(items: object[]): string {
   let out = ''
   for (const t of items) {
@@ -71,7 +71,7 @@ const HAN = /[\u3400-\u9fff]/
 const ENTITIES: Record<string, string> = { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' }
 
 function officeText(data: Uint8Array, want: RegExp, ns: string): string {
-  // Not a zip but the older container: a document with a password, or one from before 2007 under a new name.
+  // OLE container instead of ZIP: a password-protected document, or a legacy one with a new extension.
   if (data[0] === 0xd0 && data[1] === 0xcf) {
     throw new MaterialError(Buffer.from(data.buffer, data.byteOffset, data.byteLength).includes(Buffer.from('EncryptedPackage', 'utf16le')) ? 'encrypted' : 'old-format')
   }
@@ -82,7 +82,7 @@ function officeText(data: Uint8Array, want: RegExp, ns: string): string {
     .sort(([a], [b]) => page(a) - page(b))
     .map(([, f]) =>
       strFromU8(f)
-        // Text boxes are in the file twice, the second time for older programs.
+        // Text boxes are stored twice; the fallback copy is intended for older versions of Office.
         .replace(/<mc:Fallback\b[\s\S]*?<\/mc:Fallback>/g, '')
         .replace(new RegExp(`</${ns}:p>|<${ns}:br\\b[^>]*>`, 'g'), '\n')
         .replace(new RegExp(`<${ns}:tab\\b[^>]*>`, 'g'), ' ')
@@ -96,7 +96,7 @@ function officeText(data: Uint8Array, want: RegExp, ns: string): string {
     .join('\n')
 }
 
-/** UTF-8 first; files saved by older Chinese Windows programs are GB18030. */
+/** Tries UTF-8 first; files created by older Chinese Windows programs use GB18030. */
 export function decodeText(data: Uint8Array): string {
   if (data[0] === 0xfe && data[1] === 0xff) return new TextDecoder('utf-16be').decode(data)
   if (data[0] === 0xff && data[1] === 0xfe) return new TextDecoder('utf-16le').decode(data)
@@ -107,7 +107,7 @@ export function decodeText(data: Uint8Array): string {
   }
 }
 
-/** Parses "term<sep>translation" lines; CSV quoting, tabs, "=" and arrows are accepted. */
+/** Parses "term<separator>translation" lines. Supports CSV quoting, tabs, "=" and arrows. */
 export function parseGlossary(text: string): GlossaryTerm[] {
   const out: GlossaryTerm[] = []
   for (const raw of text.replace(/^\ufeff/, '').split(/\r?\n/)) {
@@ -130,20 +130,22 @@ const COMMON = new Set(
   )
 )
 
-/** Everyday nouns that are still fine in the middle of a term: "singular value decomposition". */
+/** Common nouns that are still valid inside a term: "singular value decomposition". */
 const INNER = new Set('value point order state number level line part set system time form change term test problem type large small high low real general'.split(' '))
 
-/** Characters that hold Chinese sentences together. No term contains one of them. */
+/** Function characters of Chinese sentences, which never occur in a term. */
 const GLUE = new Set('的了是在与及而但就都也很没这那其之于把被让吗呢吧啊们我你他她它您哪谁么怎')
-/** Others are part of many terms, such as 向量 and 对称, but no term begins or ends with these. */
+/** Characters that occur inside many terms, such as 向量 and 对称, but never at their beginning or end. */
 const NO_START = new Set('和或到由则若如以为并使令即既又再还更最只仅才已曾所将给得着过来去个种些时后中上下里')
 const NO_END = new Set('和或到由则若如以为并使令即既又再还更最只仅才已曾所将给得着个种些从向对当每各某该此不可能会要需请')
-/** Common words that repeat in every course. */
+/** Common words that are frequent in any course. */
 const COMMON_ZH = new Set('问题 方法 内容 部分 情况 进行 通过 根据 例如 比如 因此 所以 但是 然后 同学 老师 课程 课堂 作业 考试 练习 习题 参考 目录 章节 第章 小结 总结 介绍 概述 说明 注意 定义 性质 结果 过程 特点 作用 关系 条件 基本 主要 重要 具体 一般 常见 不同 相同 其他 大家 今天 我们 他们 知识 学习 教学 教材 大学 学院 图片 表格 示例 案例 思考 讨论 目标 要点 重点 难点 步骤 分析 研究 实现 提高 增加 减少 产生 形成 包括 属于 表示 表明 认为 发现 需要 可能 可以 应用 使用 利用 结构 系统 数据 信息 技术 理论 模型 计算 方式 类型 形式 对象 功能 特征 影响 变化 发展'.split(' '))
 
 /**
- * Technical words in Chinese text, which has no spaces: strings that repeat, whose characters belong together more than chance
- * would have it, and whose neighbours on both sides vary, which they do not inside a longer word.
+ * Extracts technical terms from Chinese text, which has no word separators.
+ *
+ * A candidate is a repeated string whose characters co-occur more often than expected by chance (pointwise mutual
+ * information) and that has many different neighbors on both sides, which is not the case inside a longer word.
  */
 export function extractChineseTerms(text: string, limit = 80): string[] {
   const runs = (text.match(/[\u3400-\u9fff]+/g) ?? []).flatMap((r) => {
@@ -152,7 +154,7 @@ export function extractChineseTerms(text: string, limit = 80): string[] {
     for (const c of r) {
       if (!GLUE.has(c)) part += c
       else {
-        // The character itself remains as a neighbour that varies.
+        // The character itself counts as a varying neighbor.
         if (part.length > 1) out.push(part)
         part = ''
       }
@@ -170,7 +172,7 @@ export function extractChineseTerms(text: string, limit = 80): string[] {
         count.set(w, (count.get(w) ?? 0) + 1)
         if (n < 2) continue
         const [left, right] = near.get(w) ?? near.set(w, [new Set(), new Set()]).get(w)!
-        // The end of a run counts as a new neighbour each time.
+        // Every end of a text run counts as a distinct neighbor.
         left.add(r[i - 1] ?? `<${Math.min(left.size, 4)}`)
         right.add(r[i + n] ?? `>${Math.min(right.size, 4)}`)
       }
@@ -185,7 +187,7 @@ export function extractChineseTerms(text: string, limit = 80): string[] {
     let bond = Infinity
     for (let i = 1; i < w.length; i++) bond = Math.min(bond, Math.log(p(w) / (p(w.slice(0, i)) * p(w.slice(i)))))
     if (bond < 1.5) continue
-    // Longer strings are more likely terms than two characters, which are mostly everyday words.
+    // Longer strings are more likely to be terms than strings of two characters, which are mostly common words.
     found.push({ w, n, s: Math.log2(1 + n) * (w.length === 2 ? 0.5 : w.length === 3 ? 1 : 1.3) * Math.min(bond, 6) })
   }
   found.sort((a, b) => b.s - a.s)
@@ -201,9 +203,8 @@ export function extractChineseTerms(text: string, limit = 80): string[] {
 const singular = (w: string): string => (/[^su]s$/i.test(w) && w.length > 4 ? w.slice(0, -1) : w)
 
 /**
- * Picks likely technical terms from course material: acronyms, repeated
- * multi-word phrases and repeated long or rare words, ranked by how often they
- * occur weighted by how specific they look.
+ * Extracts likely technical terms from course material: acronyms, repeated phrases and repeated long or rare words,
+ * ranked by frequency and specificity.
  */
 export function extractTerms(text: string, limit = 80): string[] {
   const clean = text
@@ -243,7 +244,7 @@ export function extractTerms(text: string, limit = 80): string[] {
     .sort((a, b) => b.s - a.s)
   const kept: typeof ranked = []
   for (const r of ranked) {
-    // Drop a fragment that mostly occurs inside a longer phrase already kept, and vice versa.
+    // Drop fragments that mostly occur inside a longer accepted phrase, and vice versa.
     if (kept.some((k) => ` ${k.key} `.includes(` ${r.key} `) && r.n <= k.n * 1.5)) continue
     if (kept.some((k) => ` ${r.key} `.includes(` ${k.key} `) && r.n < k.n * 0.5)) continue
     kept.push(r)

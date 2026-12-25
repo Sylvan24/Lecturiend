@@ -9,8 +9,8 @@ index 8bf00b9..818755d 100644
 -// exp(x - max) of the log-softmax sum. SLEEF's expf is exactly 0 below -104,
 -// so those terms (almost every class of a peaked CTC frame) are skipped.
 +// exp(x - max) of the log-softmax sum. Lecturiend: terms below exp(-24) are
-+// skipped, and with them almost every class. 16 k of them add less than 1e-6 to
-+// the sum, which no word time can feel (upstream skips below -104, bit-exact).
++// skipped, which excludes almost every class. 16 k of them contribute less than
++// 1e-6 and do not affect word times (upstream skips below -104, bit-exact).
 +constexpr float kNegligible = -24.0f;
 +
  inline float exp_term(float x, float m) {
@@ -58,8 +58,8 @@ index d171208..8f5e3db 100644
      std::vector<float>                    mel_buf;
      // Decoder caches, reused across runs / chunks (index = batch stream).
      std::vector<std::unique_ptr<KvCache>> caches;
-+    // Lecturiend: how glossary terms sounded so far, as encoder frames of length 1
-+    // (row-major, dec_d_model wide). Kept in memory for the life of the session only.
++    // Lecturiend: encoder frames of glossary terms heard so far, normalized to unit
++    // length (row-major, dec_d_model wide). Held in memory for the session only.
 +    std::map<std::string, std::deque<std::vector<float>>> heard;
  
      CohereV2Session() = default;
@@ -99,7 +99,7 @@ index c4386b3..1fb94d6 100644
  
 +    if (params != nullptr) {
 +        for (const std::string & term : transcribe::prompting::terms(params)) {
-+            // Inside a text without spaces a term has no word-start mark in front.
++            // In text without spaces a term has no preceding word-start marker.
 +            static const std::string   stop = "\xE3\x80\x82";
 +            const std::vector<int32_t> mark = m->text.encode(stop);
 +            std::vector<int32_t>       bare = m->text.encode(stop + term);
@@ -128,7 +128,7 @@ index c4386b3..1fb94d6 100644
      DumpLevel                    dump      = DumpLevel::None;  // single stream only
      bool                         long_form = false;
 +    const std::vector<std::vector<int32_t>> * terms = nullptr;  // glossary
-+    std::string                  language;                     // for the sound of its terms
++    std::string                  language;                     // selects the acoustic term memory
  };
  
  KvCache * ensure_cache(CohereV2Session * s, CohereV2Model * m, size_t idx, int n_ctx, int T, ggml_type type) {
@@ -139,18 +139,18 @@ index c4386b3..1fb94d6 100644
 +// ---------------------------------------------------------------------------
 +// Glossary (Lecturiend)
 +//
-+// The model takes no glossary. A bonus for the tokens of every term during
-+// decoding also pays for terms that are begun and never finished, which writes
-+// words nobody said and can loop. Here the transcript is decoded without any
-+// bonus first. Wherever a term could have begun instead, the decoder judges
-+// both versions as a whole, with the same audio and the same words before:
++// The model has no glossary input. Boosting the tokens of all terms during
++// decoding also rewards terms that are started but never completed, which
++// inserts unspoken words and may cause loops. The transcript is therefore
++// decoded without boosting first. At each position where a term could start,
++// the decoder scores two complete hypotheses with identical audio and context:
 +//
-+//     words before | what was written | words after
-+//     words before | the term         | words after
++//     preceding words | decoded text | following words
++//     preceding words | the term     | following words
 +//
-+// The term wins if it is not much less likely; how much less is allowed is the
-+// bonus of being in the glossary. The words before are still in the cache, so
-+// a question costs a few tokens, not a second decoding.
++// The term is accepted if its score is lower by no more than a margin, which
++// represents the glossary prior. The preceding words remain in the KV cache, so
++// each comparison costs a few tokens rather than a second decoding pass.
 +// ---------------------------------------------------------------------------
 +
 +// Log-probabilities of one row of a logits tensor.
@@ -174,16 +174,16 @@ index c4386b3..1fb94d6 100644
 +};
 +
 +struct TermStep {
-+    float              own = 0.0f;  // log-probability of the token that was written
++    float              own = 0.0f;  // log-probability of the decoded token
 +    std::vector<float> first;       // of the first token of every term
 +};
 +
-+// The sound of a term, compared with places where it is already known to have been said.
++// Compares the acoustic evidence for a term with confirmed instances of the same term.
 +//
-+// The decoder's opinion of a rare word is partly prejudice: it has hardly ever seen it.
-+// The encoder has none. Its frames for a doubtful place are compared with those of the
-+// same term elsewhere in the recording, where the decoder wrote it unaided or the
-+// check of both versions was clear. (Query by example, with the frames that are there anyway.)
++// The decoder is biased against rare words, because they were rare in its training data.
++// The encoder is not. Its frames for an uncertain position are compared with those of the
++// same term elsewhere in the recording, where the decoder produced it unaided or the
++// hypothesis test was unambiguous (query by example, reusing existing encoder frames).
 +class TermSound {
 +  public:
 +    TermSound(CohereV2Session * s, CohereV2Model * m, const Encoded & enc, const std::vector<int32_t> & text, const std::string & language)
@@ -191,7 +191,7 @@ index c4386b3..1fb94d6 100644
 +
 +    bool known(const std::string & term) const { return s_->heard.count(term) > 0; }
 +
-+    // Remembers tokens [i, end) as an instance of `term`.
++    // Stores tokens [i, end) as an instance of `term`.
 +    void remember(const std::string & term, int i, int end) {
 +        int a = 0, b = 0;
 +        if (!span(i, end, a, b) || b - a < 2 || b - a > kLongest) {
@@ -201,7 +201,7 @@ index c4386b3..1fb94d6 100644
 +        auto &             list = s_->heard[term];
 +        for (const auto & old : list) {
 +            if (match(old, x) > kSame) {
-+                return;  // the same moment, heard again in a later pass
++                return;  // same instance, processed again in a later pass
 +            }
 +        }
 +        list.push_back(std::move(x));
@@ -210,7 +210,7 @@ index c4386b3..1fb94d6 100644
 +        }
 +    }
 +
-+    // How much tokens [i, end) sound like `term`: -1 to 1, or -2 if unknown.
++    // Acoustic similarity of tokens [i, end) to `term`: -1 to 1, or -2 if unknown.
 +    float likeness(const std::string & term, int i, int end) {
 +        const auto it = s_->heard.find(term);
 +        int        a = 0, b = 0;
@@ -241,7 +241,7 @@ index c4386b3..1fb94d6 100644
 +    int                          D_;
 +    bool                         aligned_ = false;
 +    struct Word {
-+        size_t from, to;  // bytes of the text without spaces
++        size_t from, to;  // byte range in the text without spaces
 +        int    a, b;      // encoder frames
 +    };
 +    std::vector<Word> words_;
@@ -315,7 +315,7 @@ index c4386b3..1fb94d6 100644
 +        return x;
 +    }
 +
-+    // Mean cosine similarity of q with the best stretch of x (dynamic time warping).
++    // Mean cosine similarity of q with the best matching section of x (dynamic time warping).
 +    float match(const std::vector<float> & q, const std::vector<float> & x) const {
 +        const int          n = static_cast<int>(q.size()) / D_, w = static_cast<int>(x.size()) / D_;
 +        std::vector<float> cost(w), len(w), pc, pl;
@@ -330,7 +330,7 @@ index c4386b3..1fb94d6 100644
 +                    dot += u[d] * v[d];
 +                }
 +                const float c  = 1.0f - dot;
-+                float       bc = 0.0f, bl = 0.0f;  // a match may start anywhere
++                float       bc = 0.0f, bl = 0.0f;  // a match may start at any frame
 +                if (i > 0) {
 +                    bc          = pc[j];
 +                    bl          = pl[j];
@@ -365,23 +365,23 @@ index c4386b3..1fb94d6 100644
 +                              const Encoded &               enc,
 +                              const std::vector<TermStep> & trail,
 +                              std::vector<int32_t> &        out) {
-+    // Chosen on one set of lectures and confirmed on another; docs/RESEARCH.md of Lecturiend, 15.
-+    constexpr float kStart      = 9.0f;   // a term must begin at most this much less likely than what was written
-+    constexpr float kGive       = 12.0f;  // hopeless after the first look, before asking about the words after
++    // Tuned on one set of lectures and validated on another; see Lecturiend docs/RESEARCH.md, 15.
++    constexpr float kStart      = 9.0f;   // maximum log-probability deficit of the first token of a term
++    constexpr float kGive       = 12.0f;  // early rejection before the following words are scored
 +    constexpr float kBonus      = 1.0f;
-+    constexpr float kTokenBonus = 2.0f;   // rare words have many tokens, and each costs some probability
-+    // Section 20: what the sound of earlier instances adds.
++    constexpr float kTokenBonus = 2.0f;   // compensates for the length penalty of terms with many tokens
++    // Section 20: contribution of acoustic similarity to earlier instances.
 +    constexpr float kLikeness   = 0.65f;
 +    constexpr float kLikeBonus  = 8.0f;
 +    constexpr float kUnlike     = 0.3f;
-+    constexpr float kClear      = 5.0f;   // won by this much, a place serves as an example itself
++    constexpr float kClear      = 5.0f;   // margin above which an instance is stored as a reference
 +    constexpr int   kAfter      = 4;
 +    constexpr int   kWords      = 3;
 +
 +    const int            n = static_cast<int>(out.size());
 +    std::vector<int32_t> seq(out);
 +    seq.push_back(m->hparams.eos_id);
-+    // Characters missing from the vocabulary are written as bytes, "<0xE8>".
++    // Characters missing from the vocabulary are encoded as bytes, "<0xE8>".
 +    auto byte = [&](int32_t id) {
 +        const std::string & t = m->text.token(id);
 +        return t.size() == 6 && t.compare(0, 3, "<0x") == 0 ? std::stoi(t.substr(3, 2), nullptr, 16) : -1;
@@ -399,16 +399,16 @@ index c4386b3..1fb94d6 100644
 +        if (i == n || wide(seq[i]) || m->text.token(seq[i]).compare(0, 3, "\xE2\x96\x81") == 0) {
 +            return true;
 +        }
-+        // Latin letters right after a Chinese character.
++        // Latin letters directly after a Chinese character.
 +        return i > 0 && !rest_of_char(seq[i]) && (wide(seq[i - 1]) || rest_of_char(seq[i - 1]));
 +    };
-+    // What a term is worth: the bytes of one character count once.
++    // Bonus of a term: all bytes of one character count once.
 +    std::vector<float> bonus;
 +    for (const auto & term : *req.terms) {
 +        const auto rest = std::count_if(term.begin(), term.end(), rest_of_char);
 +        bonus.push_back(kTokenBonus * static_cast<float>(static_cast<std::ptrdiff_t>(term.size()) - rest));
 +    }
-+    // Log-probabilities after each of `tokens`, which follow `past` tokens of the cache.
++    // Log-probabilities after each of `tokens`, which follow `past` cached tokens.
 +    auto ask = [&](const std::vector<int32_t> & tokens, int past, std::vector<LogProbs> & lp) {
 +        stream.n_past = past;
 +        std::vector<DecStream> one{ stream };
@@ -450,14 +450,14 @@ index c4386b3..1fb94d6 100644
 +        bool  clear;
 +    };
 +    std::vector<Choice> choices;
-+    int                 limit = n;  // where a term is certain, what stands before it ends
++    int                 limit = n;  // an accepted term limits the candidates before it
 +    for (int i = n - 1; i >= 0; --i) {
 +        if (!begins(i)) {
 +            continue;
 +        }
 +        const size_t before = choices.size();
-+        // The first byte of a character says little, and many terms share it. So terms
-+        // written as bytes are judged by their first character, and each beginning is asked for once.
++        // The first byte of a character is ambiguous and shared by many terms. Terms
++        // encoded as bytes are scored by their first character, once per distinct prefix.
 +        std::map<std::vector<int32_t>, LogProbs> asked;
 +        float                                    own_char = trail[i].own;
 +        for (int j = i + 1; j < n && byte(seq[i]) >= 0 && rest_of_char(seq[j]); ++j) {
@@ -470,7 +470,7 @@ index c4386b3..1fb94d6 100644
 +                continue;
 +            }
 +            if (i + len <= n && std::equal(term.begin(), term.end(), out.begin() + i) && begins(i + len)) {
-+                choices.resize(before);  // it is there already
++                choices.resize(before);  // already present
 +                break;
 +            }
 +            if (byte(term[0]) >= 0) {
@@ -493,7 +493,7 @@ index c4386b3..1fb94d6 100644
 +                    continue;
 +                }
 +            }
-+            // Places where the old transcript may go on.
++            // Positions at which the original transcript may continue.
 +            std::vector<int> ends;
 +            for (int k = i + 1; k <= limit && static_cast<int>(ends.size()) < kWords + len; ++k) {
 +                const std::string & piece = m->text.token(seq[k]);
@@ -510,7 +510,7 @@ index c4386b3..1fb94d6 100644
 +            for (int j = 1; j < len; ++j) {
 +                score += lp[j - 1][term[j]];
 +            }
-+            // Judged by the next token first.
++            // Score the next token first.
 +            float own = 0.0f, top = -1e9f, next = -1e9f;
 +            int   end = -1, next_end = -1, at = i;
 +            for (const int k : ends) {
@@ -528,7 +528,7 @@ index c4386b3..1fb94d6 100644
 +                    next_end = k;
 +                }
 +            }
-+            // And by a few more, which tell a term that swallowed a word from one that fits.
++            // Then score a few more, which detects terms that replaced an additional word.
 +            auto follow = [&](float & gain, int k) {
 +                const int after = std::min(kAfter, n - k);
 +                if (k < 0 || gain < -kGive - bonus[t]) {
@@ -567,7 +567,7 @@ index c4386b3..1fb94d6 100644
 +                    continue;
 +                }
 +            }
-+            // A term does not replace itself and the word beside it.
++            // A term must not replace itself together with an adjacent word.
 +            if (won > 0 && std::search(out.begin() + i, out.begin() + end, term.begin(), term.end()) == out.begin() + end) {
 +                choices.push_back({ won, i, end, static_cast<int>(t), top + kBonus + bonus[t] > kClear });
 +            }
@@ -576,7 +576,7 @@ index c4386b3..1fb94d6 100644
 +            limit = i;
 +        }
 +    }
-+    // The clearest first; what overlaps with it is out.
++    // Accept candidates in descending order of score and discard overlapping ones.
 +    std::stable_sort(choices.begin(), choices.end(), [](const Choice & a, const Choice & b) { return a.won > b.won; });
 +    std::vector<Choice> taken;
 +    for (const Choice & c : choices) {
@@ -603,7 +603,7 @@ index c4386b3..1fb94d6 100644
          return sgemm_split && n_tok < kSgemmMinRows && n_streams > 1;
      };
  
-+    // With a glossary, every step also keeps what check_terms needs from its logits.
++    // With a glossary, every step also retains the logits required by check_terms.
 +    std::vector<std::vector<TermStep>> trail(B);
 +    auto                               keep = [&](int b, ggml_tensor * logits, size_t row, int32_t token) {
 +        if (req.terms == nullptr || req.terms->empty()) {

@@ -1,17 +1,17 @@
 import { CLAUSE_END, SENTENCE_END } from './text'
 
 /**
- * Decides where a continuous stream of recognised tokens is cut into captions.
- * Pure logic with no I/O: feed it tokens and voice activity, it returns cuts.
+ * Divides a continuous stream of recognized tokens into captions. Pure logic without I/O: it receives tokens and voice
+ * activity and returns cuts.
  *
- * Preference order: end of sentence > pause > (when too long) clause > widest gap.
+ * Order of preference: end of sentence, pause, clause (if too long), widest gap.
  */
 export interface Tok {
   text: string
   /** Milliseconds on the session clock. */
   t0: number
   t1: number
-  /** How sure the recogniser was, 0 to 1. */
+  /** Confidence of the recognizer, 0 to 1. */
   p?: number
 }
 
@@ -21,7 +21,7 @@ export interface Cut {
   t1: number
   /** Start of the last spoken (non-punctuation) token. */
   lastT0: number
-  /** Start of the next token when it is already known; bounds the audio slice. */
+  /** Start of the next token if already known; limits the audio section. */
   nextT0: number | null
   /** Probability of the least certain word. */
   sure: number
@@ -66,7 +66,7 @@ export class Segmenter {
   }
 
   /**
-   * @param decodedMs how far the recogniser has listened
+   * @param decodedMs position up to which audio has been decoded
    * @param silenceMs length of the silence that ends at decodedMs
    */
   next(decodedMs: number, silenceMs: number): Cut | null {
@@ -89,13 +89,13 @@ export class Segmenter {
     return null
   }
 
-  /** Silence known to follow the last word. */
+  /** Known duration of silence after the last word. */
   quietMs(decodedMs: number, silenceMs: number): number {
     const last = this.toks[this.toks.length - 1]
     return last ? Math.min(silenceMs, decodedMs - last.t1) : 0
   }
 
-  /** Cut after token i, a boundary found by other means. */
+  /** Cuts after token i, a boundary determined externally. */
   cutAfter(i: number): Cut | null {
     return i >= 0 && i < this.toks.length - 1 ? this.cut(i, 'probe') : null
   }
@@ -104,7 +104,7 @@ export class Segmenter {
     return this.toks.length ? this.cut(this.toks.length - 1, 'flush') : null
   }
 
-  /** Whether a word starts at token i, so cutting before it does not split a word. */
+  /** Whether a word starts at token i, so that a cut before it does not split a word. */
   private startsWord(i: number): boolean {
     const t = this.toks[i]?.text ?? ' '
     return /^\s/.test(t) || CJK.test(t[0] ?? '') || CJK.test(this.toks[i - 1]?.text.slice(-1) ?? '')
@@ -148,7 +148,7 @@ export class Segmenter {
   }
 }
 
-/** Position just after the last sentence end that is followed by more text, or -1. */
+/** Position directly after the last sentence end that is followed by more text, or -1. */
 export function lastInnerSentenceEnd(text: string): number {
   let found = -1
   for (const m of text.matchAll(/[.?!。？！؟।]["'”’)]*(?=\s|[\u3040-\u30ff\u3400-\u9fff])/gu)) {
@@ -159,9 +159,8 @@ export function lastInnerSentenceEnd(text: string): number {
 }
 
 /**
- * Find the token after which the stream should be cut so that it matches a
- * sentence end seen in another transcript of the same audio. The words on both
- * sides of the boundary must agree, otherwise the result is -1.
+ * Finds the token after which the stream has to be cut to match a sentence end in another transcript of the same
+ * audio. Returns -1 unless the words on both sides of the boundary agree.
  */
 export function locateBoundary(toks: Tok[], head: string, tail: string): number {
   const words: { w: string; tok: number }[] = []
@@ -182,7 +181,7 @@ export function locateBoundary(toks: Tok[], head: string, tail: string): number 
   let best = -1
   let bestScore = 0
   for (let k = 1; k < words.length; k++) {
-    // Allow the two transcripts to drift apart by a few words.
+    // Allow both transcripts to diverge by a few words.
     const drift = Math.abs(k - h.length)
     if (drift > 3 + h.length * 0.2) continue
     let score = 0

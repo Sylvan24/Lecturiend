@@ -1,12 +1,12 @@
-// Compiles the translator for live captions against the llama.cpp libraries that fetch-runtime.mjs put in place.
-// Without g++ the app still works: it then translates through llama-server, which costs more energy.
+// Compiles the incremental translation backend against the llama.cpp libraries installed by fetch-runtime.mjs.
+// Without g++ the application falls back to llama-server, which consumes more energy.
 import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 
 const BUILD = readFileSync('resources/llama/BUILD', 'utf8')
-// The interface of the libraries, from the same release. Update together with the build in fetch-runtime.mjs.
+// Headers of the same llama.cpp release. Update together with BUILD in fetch-runtime.mjs.
 const FOR = 'b13665'
 const HEADERS = {
   'include/llama.h': '159cbe46419de02dfaafe02d65c22664a25dddfd3653148e7b9886b5ee70e457',

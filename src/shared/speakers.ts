@@ -5,7 +5,7 @@ const WORDS = {
   en: { teacher: 'Teacher', student: 'Student', other: 'Other', speaker: 'Speaker', unclear: 'Unclear', several: 'Several people' }
 } as const
 
-/** What to call a voice: the name if there is one, else role or number. */
+/** Display name of a speaker: the assigned name, otherwise role or number. */
 export function speakerLabel(speakers: Speaker[], id: number | undefined, lang: UiLang): string {
   if (id === undefined) return ''
   const w = WORDS[lang]
@@ -18,7 +18,7 @@ export function speakerLabel(speakers: Speaker[], id: number | undefined, lang: 
 
 export const severalLabel = (lang: UiLang): string => WORDS[lang].several
 
-/** Milliseconds each speaker has talked. */
+/** Speaking time per speaker in milliseconds. */
 export function talkTime(segments: Segment[]): Map<number, number> {
   const m = new Map<number, number>()
   for (const s of segments) if (s.spk) m.set(s.spk, (m.get(s.spk) ?? 0) + Math.max(0, s.t1 - s.t0))
@@ -26,8 +26,8 @@ export function talkTime(segments: Segment[]): Map<number, number> {
 }
 
 /**
- * Whoever does most of the talking for a while is probably the teacher. This is
- * only ever offered as a suggestion; the user decides.
+ * Identifies the probable teacher as the person who speaks most of the time. The result is only a suggestion that the
+ * user has to confirm.
  */
 export function likelyTeacher(speakers: Speaker[], segments: Segment[]): number | null {
   if (speakers.some((s) => s.role === 'teacher')) return null

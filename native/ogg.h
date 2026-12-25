@@ -1,6 +1,7 @@
 /*
- * Ogg files. Windows has an Opus decoder but cannot open the Ogg container, and has no Vorbis decoder.
- * So Opus packets are repacked, unchanged, into a Matroska file in memory, which Windows reads; Vorbis goes to stb_vorbis.
+ * Ogg support. Windows provides an Opus decoder but no Ogg demuxer, and no Vorbis decoder. Opus packets are therefore
+ * remuxed without re-encoding into an in-memory Matroska file that Media Foundation can read. Vorbis is decoded with
+ * stb_vorbis.
  */
 typedef struct {
     unsigned char *p;
@@ -27,7 +28,7 @@ static void put_be(bytes_t *b, unsigned long long v, int size) {
     put(b, d, (size_t)size);
 }
 
-/* A Matroska element: its number, its length in 8 bytes, its content. */
+/* Writes a Matroska element: ID, 8-byte length, content. */
 static void element(bytes_t *b, unsigned id, const void *data, size_t n) {
     put_be(b, id, id > 0xffffff ? 4 : id > 0xffff ? 3 : id > 0xff ? 2 : 1);
     put_be(b, 0x0100000000000000ULL | n, 8);
@@ -46,7 +47,7 @@ static void real(bytes_t *b, unsigned id, double v) {
     number(b, id, u);
 }
 
-/* Samples at 48 kHz in an Opus packet (RFC 6716, 3.1). */
+/* Number of 48 kHz samples in an Opus packet (RFC 6716, section 3.1). */
 static int opus_samples(const unsigned char *p, size_t n) {
     if (!n) return 0;
     int c = p[0] >> 3, frame;
@@ -57,7 +58,7 @@ static int opus_samples(const unsigned char *p, size_t n) {
     return frame * count <= 5760 ? frame * count : 0;
 }
 
-/* One page of the file, or 0 at its end. Damaged stretches are skipped. */
+/* Reads one page of the file; returns 0 at the end. Damaged regions are skipped. */
 typedef struct {
     unsigned char head[27], lace[255], data[255 * 255];
     size_t n;
@@ -96,27 +97,27 @@ again:
     memcpy(&said, g->head + 22, 4);
     memset(g->head + 22, 0, 4);
     if (!got || said != ogg_crc(ogg_crc(ogg_crc(0, g->head, 27), g->lace, segments), g->data, g->n)) {
-        /* Damaged: the next page may begin inside what was taken for this one. */
+        /* Damaged page: the next one may begin inside the range attributed to this one. */
         _fseeki64(f, after, SEEK_SET);
         goto again;
     }
     return 1;
 }
 
-/* Repack an Ogg Opus file. Returns 0 when it is one. */
+/* Remuxes an Ogg Opus file. Returns 0 on success. */
 static int opus_to_matroska(FILE *f, bytes_t *out) {
     static ogg_page g;
     bytes_t packet = {0}, body = {0}, cluster = {0}, head = {0};
     unsigned serial = 0, next = 0;
-    int headers = 0, following = 0, partial = 0; /* partial: the start of the current packet was lost */
-    LONG64 at = 0, origin = -1, cluster_at = 0; /* in samples at 48 kHz */
+    int headers = 0, following = 0, partial = 0; /* partial: the beginning of the current packet was lost */
+    LONG64 at = 0, origin = -1, cluster_at = 0; /* in 48 kHz samples */
     while (read_page(f, &g)) {
         unsigned id, page;
         LONG64 granule;
         memcpy(&granule, g.head + 6, 8);
         memcpy(&id, g.head + 14, 4);
         memcpy(&page, g.head + 18, 4);
-        if (g.head[5] & 2) { /* a stream begins; one after another happens in recordings of radio */
+        if (g.head[5] & 2) { /* start of a logical stream; chained streams occur in radio recordings */
             if (g.n < 19 || memcmp(g.data, "OpusHead", 8)) continue;
             if (following && headers < 2) continue;
             if (!following) put(&head, g.data, g.n);
@@ -159,7 +160,7 @@ static int opus_to_matroska(FILE *f, bytes_t *out) {
             }
             packet.n = 0;
         }
-        /* The page says how far the recording is. After lost pages it is further than the packets add up to. */
+        /* The granule position is authoritative. After lost pages it is ahead of the sum of the packet durations. */
         if (granule > 0 && at > began) {
             if (origin < 0) origin = granule - at;
             else if (granule - origin > at + 4800) at = granule - origin;
@@ -177,7 +178,7 @@ static int opus_to_matroska(FILE *f, bytes_t *out) {
     }
     if (!code) {
         bytes_t e = {0}, info = {0}, audio = {0}, entry = {0}, tracks = {0}, segment = {0};
-        number(&e, 0x4286, 1); /* versions, longest number and length */
+        number(&e, 0x4286, 1); /* EBML version, maximum ID length and maximum size length */
         number(&e, 0x42F7, 1);
         number(&e, 0x42F2, 4);
         number(&e, 0x42F3, 8);

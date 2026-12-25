@@ -9,32 +9,33 @@ import type { EngineEvent, EngineStart } from '../shared/types'
 import type { Translator, Turn } from './translator'
 
 const VAD_BLOCK = 512
-/** The recogniser was trained on pieces of up to half a minute; more context means fewer mistakes. */
+/** Maximum segment length. The recognizer was trained on segments of up to 30 s, and longer context reduces errors. */
 const MAX_PIECE_MS = 28_000
 const MIN_PIECE_MS = 10_000
-/** A pause this long is a safe place to cut once the piece is long enough. */
+/** A pause of this length is a safe cut once the segment is long enough. */
 const PAUSE_MS = 700
-/** Silence this long ends a piece of any length and is not recognised at all. */
+/** Silence of this length ends a segment of any length and is not recognized. */
 const LONG_PAUSE_MS = 3000
-/** Sound kept in front of and behind speech. */
+/** Audio kept before and after speech. */
 const MARGIN_MS = 300
 
-/** Where no pause allows a clean cut, the next piece starts this much earlier, at the longest pause in that range. */
+/** If no pause allows a clean cut, the next segment starts this much earlier, at the longest pause within the range. */
 const OVERLAP_MIN_MS = 2500
 const OVERLAP_MS = 5000
 const OVERLAP_MAX_MS = 8000
-/** Pieces recognised together. The decoder needs hardly longer for four than for one on a graphics card. */
+/** Segments recognized per batch. On a GPU, decoding four segments takes little longer than decoding one. */
 const TOGETHER_GPU = 4
 const TOGETHER_CPU = 2
 
 /**
- * On a graphics card several conversations are translated at once, each a run of consecutive sentences. Every
- * conversation keeps its own earlier sentences as context, so only the first sentence of a run lacks the one before it.
+ * On a GPU, several conversations are translated in parallel, each covering a run of consecutive sentences. Every
+ * conversation keeps its own preceding sentences as context, so only the first sentence of a run lacks its
+ * predecessor.
  */
 const LANES = 4
 const RUN = 12
 
-/** Models that stay loaded from one file to the next, which saves 5 to 12 seconds each time. */
+/** Models that remain loaded between files, which saves 5 to 12 s per file. */
 export interface Kept {
   key: string
   refiner: Refiner
@@ -54,7 +55,7 @@ function drop(k: Kept): void {
 interface Piece {
   from: number
   to: number
-  /** Cut in a real pause, so no word can be on both sides. */
+  /** Cut in an actual pause, so no word can occur on both sides. */
   safe: boolean
 }
 
@@ -69,28 +70,28 @@ interface Pause {
 }
 
 /**
- * Transcribes a complete recording. Nobody waits for the next word, so instead
- * of a streaming model followed by corrections, one accurate model hears it in
- * long pieces, several at a time. Pieces overlap where the speaker made no pause.
+ * Transcribes a complete recording.
  *
- * Translation, speakers, progress and restarts are those of the live engine.
+ * Latency is irrelevant for files, so the streaming model with subsequent refinement is replaced by the accurate model,
+ * which processes long segments in batches. Segments overlap where the speaker did not pause. Translation, speaker
+ * tracking, progress reporting and recovery are shared with the live engine.
  */
 export class BatchEngine extends Engine {
   private witness: StreamRecognizer | null = null
-  /** Set when the end is near; before that, stopping means that something went wrong. */
+  /** Set shortly before completion. Until then, stopping indicates a failure. */
   private keeping = false
-  /** A model that knows the words better than `refiner`, but not when they were said. */
+  /** Model with better text accuracy than `refiner` but without word timestamps. */
   private wording: Refiner | null = null
-  private recognisedMs = 0
+  private recognizedMs = 0
   private lanes: { talk: (Turn & { id: number })[]; busy: boolean }[] = []
-  /** No more sentences will come. */
+  /** No further sentences will be added. */
   private heardAll = false
   private pieces: Piece[] = []
   private hearing: Promise<void> = Promise.resolve()
   private busy = false
-  /** The end of the last piece, heard but not yet a caption because the next piece may know better. */
+  /** End of the last segment, already recognized but not yet emitted because the overlapping segment may correct it. */
   private open: TimedWord[] = []
-  /** Set at the end, if the models can serve another file. */
+  /** Set on completion if the models can serve another file. */
   kept: Kept | null = null
 
   constructor(emit: (e: EngineEvent) => void, private inherited: Kept | null = null) {
@@ -108,7 +109,8 @@ export class BatchEngine extends Engine {
     const jobs: Promise<unknown>[] = [
       Vad.load(cfg.models.vad).then((v) => (this.vad = v)),
       this.loadRefiner(cfg, threads).then(async () => {
-        // The published speech library takes no glossary for this model, so with terms the streaming model listens as well.
+        // The published speech library does not accept a glossary for this model. In that case the streaming model
+        // runs as well and provides the evidence for terms.
         if (cfg.terms.length && !this.refiner!.takesTerms) await StreamRecognizer.load(cfg.models.stream, gpu, cfg.srcLang, threads).then((a) => (this.witness = this.asr = a))
       })
     ]
@@ -136,7 +138,7 @@ export class BatchEngine extends Engine {
     return super.finish()
   }
 
-  /** The words of an unfinished caption are final already. */
+  /** Words of an unfinished caption are already final. */
   protected override resumeCaption(segment: Segment): void {
     this.toTranslate.push({ segment, refineFrom: null, from: 0, settled: true, refined: null, sure: 1, endedAt: performance.now() })
     void this.translateLoop()
@@ -147,7 +149,7 @@ export class BatchEngine extends Engine {
     let pauses: Pause[] = []
     let rest = new Float32Array(0)
     let heard = this.reader.posMs
-    this.recognisedMs = heard
+    this.recognizedMs = heard
     let planned = heard
     while (!this.stopped) {
       const pcm = await this.reader.next(512)
@@ -187,12 +189,12 @@ export class BatchEngine extends Engine {
           continue
         }
         if (start >= 0) this.pieces.push({ from: start, to: this.reader.posMs, safe: true })
-        await this.recognise()
+        await this.recognize()
         await this.hearing
-        this.recognisedMs = this.reader.posMs
+        this.recognizedMs = this.reader.posMs
         break
       }
-      if (start < 0 && !this.pieces.length && !this.busy) this.recognisedMs = Math.max(this.recognisedMs, heard - this.vad.silenceMs)
+      if (start < 0 && !this.pieces.length && !this.busy) this.recognizedMs = Math.max(this.recognizedMs, heard - this.vad.silenceMs)
       this.report()
     }
     if (this.stopped) return
@@ -211,7 +213,7 @@ export class BatchEngine extends Engine {
     return best ? { at: best.at - best.length / 2, safe: best.length >= PAUSE_MS } : { at: heard, safe: false }
   }
 
-  /** Start of a piece that repeats the end of the one before, which was cut at `to`. */
+  /** Start of a segment that repeats the end of the previous one, which was cut at `to`. */
   private overlapFrom(to: number, pauses: Pause[]): number {
     const usable = pauses.filter((p) => p.at <= to - OVERLAP_MIN_MS && p.at - p.length >= to - OVERLAP_MAX_MS)
     const best = usable.reduce<Pause | null>((a, b) => (a && a.length > b.length ? a : b), null)
@@ -220,16 +222,16 @@ export class BatchEngine extends Engine {
 
   private async plan(piece: Piece): Promise<void> {
     this.pieces.push(piece)
-    if (this.pieces.length >= (this.refineOnGpu ? TOGETHER_GPU : TOGETHER_CPU)) await this.recognise()
+    if (this.pieces.length >= (this.refineOnGpu ? TOGETHER_GPU : TOGETHER_CPU)) await this.recognize()
   }
 
-  /** Recognition runs beside the search for the next pieces, one batch at a time. */
-  private async recognise(): Promise<void> {
+  /** Recognition runs concurrently with segmentation, one batch at a time. */
+  private async recognize(): Promise<void> {
     await this.hearing
     if (this.stopped) return
     this.busy = true
     this.hearing = this.hear(this.pieces.splice(0)).finally(() => (this.busy = false))
-    // Whoever waits next gets the error; until then it is not an unhandled one.
+    // The error is rethrown to the next awaiting caller; this handler only prevents an unhandled rejection.
     this.hearing.catch(() => {})
   }
 
@@ -245,16 +247,16 @@ export class BatchEngine extends Engine {
     for (const [i, { from, to, safe, pcm }] of pieces.entries()) {
       const { text, words } = better[i] ? this.reword(heard[i], better[i]) : heard[i]
       const sentences = toSentences(joinWords(this.open, alignWords(text, words, from)))
-      // The next piece hears the last sentence as well, and what comes after it.
+      // The next segment also covers the last sentence and everything after it.
       this.open = safe ? [] : (sentences.pop()?.words ?? [])
       if (this.witness && this.vocabulary.length && sentences.length) await this.checkTerms(pcm, from, sentences)
       for (const s of sentences) this.addCaption(s)
-      this.recognisedMs = this.open.length ? this.open[0].t0 - 120 : to
+      this.recognizedMs = this.open.length ? this.open[0].t0 - 120 : to
     }
     this.report()
   }
 
-  /** The first model remains the witness: for the times, for terms, and against invented text. */
+  /** The first model remains the reference for timestamps and terms and guards against hallucinated text. */
   private reword(heard: Heard, second: string): Heard {
     const better = chooseTranscript(heard.text, second)
     if (better === heard.text) return heard
@@ -263,7 +265,7 @@ export class BatchEngine extends Engine {
   }
 
   override async dispose(): Promise<void> {
-    // Models that were unloaded to make room for the translator are gone; then the next file starts anew.
+    // Models unloaded to free memory for the translator cannot be reused, so the next file starts with a new engine.
     if (this.keeping && !this.stopped && this.refiner && (this.mt ? !this.mt.failed : this.cfg.srcLang === this.cfg.tgtLang)) {
       this.kept = { key: keyOf(this.cfg), refiner: this.refiner, wording: this.wording, witness: this.witness, mt: this.mt }
       this.mt = this.refiner = this.wording = this.witness = null
@@ -276,7 +278,7 @@ export class BatchEngine extends Engine {
   private async checkTerms(pcm: Float32Array, from: number, sentences: Sentence[]): Promise<void> {
     const tokens = await this.witness!.whole(pcm, from)
     for (const s of sentences) {
-      // Token times are a little late, see TOKEN_DELAY_MS.
+      // Token timestamps lag behind the audio, see TOKEN_DELAY_MS.
       const said = tokens.filter((t) => t.t0 >= s.t0 - 100 && t.t0 <= s.t1 + 700).map((t) => t.text).join('')
       s.text = restoreTerms(said, s.text, this.vocabulary)
     }
@@ -303,7 +305,7 @@ export class BatchEngine extends Engine {
     const l = this.lanes[lane]
     if (l.busy) return
     l.busy = this.translating = true
-    // One lane always works; another one joins when there is a full run for it.
+    // One lane is always active. Another one starts only when a full run of sentences is available for it.
     const enough = (): boolean => this.toTranslate.length >= (this.heardAll || lane === 0 ? 1 : RUN)
     while (!this.stopped && enough()) {
       for (const job of this.toTranslate.splice(0, RUN)) await this.translateFinal(job, lane, l.talk)
@@ -314,6 +316,6 @@ export class BatchEngine extends Engine {
   }
 
   protected override get safeMs(): number {
-    return this.recognisedMs
+    return this.recognizedMs
   }
 }

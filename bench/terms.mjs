@@ -1,7 +1,8 @@
 /**
- * How well glossary terms come out, with and without restoring them from the stream.
- *   node bench/terms.mjs terms.json stream.json ref.json refined.json...
- * Inputs come from bench/recognizers.mjs; set VOCAB there for models that take a glossary.
+ * Measures glossary term accuracy with and without restoring terms from the streaming transcript.
+ *
+ * Usage: node bench/terms.mjs terms.json stream.json ref.json refined.json...
+ * Inputs are produced by bench/recognizers.mjs; set VOCAB there for models that accept a glossary.
  */
 import { readFileSync } from 'node:fs'
 import { restoreTerms } from '../src/engine/text.ts'

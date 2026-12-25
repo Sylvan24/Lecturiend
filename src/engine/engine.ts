@@ -11,99 +11,102 @@ import { chooseTranscript, CLAUSE_END, commonPrefix, distance, dropOpenWord, mas
 import { Translator, type Turn } from './translator'
 
 const VAD_BLOCK = 512
-/** Silence after which the recogniser is put to sleep. */
+/** Duration of silence after which the recognizer is suspended. */
 const SLEEP_AFTER_MS = 1500
-/** Audio replayed when speech resumes, so the first syllable is not lost. */
+/** Audio replayed when speech resumes, so that the first syllable is not lost. */
 const PREROLL_MS = 480
-/** A stream older than this is renewed at the next pause, and later at any cut. */
+/** A stream older than the soft limit is renewed at the next pause; beyond the hard limit, at any cut. */
 const RENEW_SOFT_MS = 120_000
 const RENEW_HARD_MS = 300_000
-/** Vocabulary beyond this size starts to hurt more than it helps. */
+/** Beyond this size, additional vocabulary reduces accuracy. */
 const MAX_VOCABULARY = 120
 /**
- * Transducer tokens appear after the sound they stand for. Measured on 35
- * sentence starts: median 410 ms, 5th-95th percentile 119-814 ms.
+ * Transducer tokens are emitted after the corresponding sound. Measured on 35 sentence starts: median 410 ms, 5th to
+ * 95th percentile 119 to 814 ms.
  */
 const TOKEN_DELAY_MS = 400
 const TOKEN_DELAY_MAX_MS = 850
-/** Look for a sentence end inside unfinished speech from this length on, and how often. */
+/** Length of unfinished speech from which it is probed for a sentence end, and the probing interval. */
 const PROBE_FROM_MS = 4500
 const PROBE_EVERY_MS = 4000
 const PROBE_EVERY_ECO_MS = 8000
 /**
- * In lectures every third such look finds a sentence end, in Chinese meetings hardly one in twenty. While fewer than
- * this share of the recent ones did, only one look in four is taken.
+ * About one probe in three finds a sentence end in lectures, but fewer than one in twenty in Chinese meetings. While
+ * the recent success rate is below this value, only one probe in four is executed.
  */
 const PROBE_WORTH = 0.1
 const PROBE_SKIP = 3
-/** Hearing a second of speech may cost a processor this much of a second for such a look. */
+/** Maximum computing time per second of audio at which a processor still runs probes. */
 const PROBE_LOAD_MAX = 0.2
-/** Further behind than this, optional work is dropped until recognition has caught up. */
+/** Backlog beyond which optional work is dropped until recognition has caught up. */
 const SHED_MS = 8000
 /**
- * Live translation rests this many times as long as it worked. On a processor it
- * competes with recognition, so it gets at most half of the time.
+ * Live translation pauses for this multiple of its last computing time. On a processor it competes with recognition
+ * and may use at most half of the time.
  */
 const REST_GPU = 0
 const REST_CPU = 1
 const REST_ECO = 2
 /**
- * Live translation starts when this many new words have been said, or two at a
- * comma or a pause. Translating after every word costs a multiple of the energy
- * and mostly rewrites what is not certain yet.
+ * Number of new words that triggers a live translation; two are sufficient at a comma or a pause. Translating after
+ * every word multiplies the energy consumption and mostly rewrites text that is still uncertain.
  */
 const LIVE_WORDS_GPU = 2
 const LIVE_WORDS_CPU = 3
-/** On battery a processor translates open sentences less often: drafts are the largest part of its work. */
+/** Reduced trigger rate for processors on battery power, where drafts are the largest part of the workload. */
 const LIVE_WORDS_CPU_ECO = 7
 /**
- * From this share of different words between the stream and the quick second pass on, a third model decides, where there
- * is one. In Chinese that is 40 % of the speech and brings most of what hearing everything with it would (RESEARCH.md, 30).
+ * Share of differing words between the stream and the fast second pass above which a third model decides, if
+ * available. In Chinese this applies to 40 % of the speech and achieves most of the gain of running that model on
+ * everything (docs/RESEARCH.md, 30).
  */
 const DOUBT = 0.2
-/** Unless hearing one second takes longer than this on the computer at hand. */
+/** Maximum computing time per second of audio for the third model. */
 const DOUBT_LOAD_MAX = 0.3
-/** After this much silence the open sentence is translated as if it were finished. */
+/** Duration of silence after which the open sentence is translated as if it were complete. */
 const SPECULATE_MS = 200
-/** A draft writes at least this many new characters. */
+/** Minimum number of new characters written by a draft. */
 const LIVE_CHARS_MIN = 6
 /**
- * How much less likely (natural logarithm) the wording on screen may be than the best one and still stay: half as likely.
- * Without this, drafts waver between two equally good wordings. Final text never uses it.
+ * Maximum log-probability deficit at which the displayed wording is retained, equivalent to half the probability of
+ * the best one. It prevents drafts from alternating between equally good wordings and is never applied to final text.
  */
 const LIVE_SLACK = 0.7
-/** A sentence whose least certain word is this probable is usually right. */
+/** A sentence whose least certain word reaches this probability is usually correct. */
 const SURE = 0.91
-/** On a processor that needs REFINE_LOAD_MAX or more, only the least certain 30 % are worth the wait: 6.7 % errors, 9.6 without. */
+/**
+ * Threshold for processors that exceed REFINE_LOAD_MAX: only the least certain 30 % of the audio are refined, with
+ * 6.7 % word errors compared to 9.6 % without refinement.
+ */
 const SURE_SLOW = 0.86
-/** Refinement on a processor may take this share of the speaking time before sentences are left out. */
+/** Maximum share of speaking time that refinement may use on a processor before sentences are skipped. */
 const REFINE_LOAD_MAX = 0.4
-/** On a processor, live translation waits while recognition is behind by more than this. */
+/** Recognition backlog beyond which live translation is suspended on a processor. */
 const CPU_LIVE_LAG_MS = 1000
-/** Context for translation grows to this many sentences, then only the last few are kept. */
+/** The translation context grows to this number of sentences and is then reduced to the most recent ones. */
 const CONTEXT_MAX = 16
 const CONTEXT_KEEP = 4
 const CONTEXT_MAX_CHARS = 5000
-/** With more finished sentences waiting than this, the newest is translated first. */
+/** If more finished sentences than this are waiting, the newest one is translated first. */
 const TRANSLATE_NEWEST_FROM = 4
-/** How often to look for new sound: while someone speaks, while nobody does, and while recording is paused. */
+/** Polling intervals for new audio during speech, during silence, and while recording is paused. */
 const POLL_MS = { speech: 40, quiet: 80, paused: 250 }
 const PAUSED_AFTER_MS = 1000
-/** Speakers of captions this recent are corrected when more is known. */
+/** Age up to which the speakers of captions are corrected retroactively. */
 const RELABEL_MS = 60_000
-/** Blocks of sound in a row that recognition may fail on. */
+/** Number of consecutive audio blocks on which recognition may fail. */
 const FAILURES_MAX = 3
-/** Behind for this long means the computer is too slow. */
+/** Duration of a continuous backlog after which the computer is considered too slow. */
 const SLOW_AFTER_MS = 40_000
 
 interface Live {
   id: number
   src: string
-  /** Text of the last attempt. */
+  /** Text of the previous attempt. */
   translated: string
   hypothesis: string
   stable: string
-  /** Of a draft that was not written to its end: how many characters behind the stable part may be shown. */
+  /** Truncated drafts only: number of characters beyond the stable part that may be displayed. */
   cut: number | null
 }
 const newLive = (id: number): Live => ({ id, src: '', translated: '', hypothesis: '', stable: '', cut: null })
@@ -112,11 +115,11 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 
 interface Pending {
   segment: Segment
-  /** Where in the recording the second recognition pass starts, or null for none. */
+  /** Position in the recording at which the second pass starts, or null if it does not run. */
   refineFrom: number | null
-  /** Where in the recording the sentence starts. */
+  /** Position in the recording at which the sentence starts. */
   from: number
-  /** The third model has been asked, or need not be. */
+  /** The third model has been consulted or is not required. */
   settled: boolean
   refined: string | null
   /** Probability of the least certain word in the streaming text. */
@@ -139,17 +142,16 @@ const coded = <T>(code: ErrorCode, p: Promise<T>): Promise<T> =>
   })
 
 /**
- * The live pipeline:
+ * Live processing pipeline.
  *
  *   recording -> VAD -> streaming ASR -> segmenter -> refiner -> translator
- *       |                    |                                      ^
- *       |                    +--------- live translation -----------+
- *       +-> speakers
+ *      |                    |                                      ^
+ *      |                    +--------- live translation -----------+
+ *      +-> speakers
  *
- * The engine follows a recording that another process writes. Recognition,
- * refinement, translation and speaker tracking are independent loops, so a slow
- * stage delays its own output but never the captions in front of it, and work
- * that is waiting costs disk space, not memory.
+ * The engine follows a recording that is written by another process. Recognition, refinement, translation and speaker
+ * tracking are independent loops: a slow stage delays its own output but never the stages before it, and pending work
+ * occupies disk space rather than memory.
  */
 export class Engine {
   protected cfg!: EngineStart
@@ -180,25 +182,28 @@ export class Engine {
   protected translating = false
   protected liveAbort: AbortController | null = null
   protected live = newLive(0)
-  /** Complete translation of an open sentence, made during the pause after it. */
+  /** Complete translation of an open sentence, produced during the pause after it. */
   protected guess: { id: number; text: string; tgt: Promise<string | null> } | null = null
-  /** Second pass over an open sentence, made during the pause after it: what the stream had written, and the better text. */
+  /**
+   * Second pass over an open sentence, produced during the pause after it: the streaming text it is based on and the
+   * refined text.
+   */
   protected early: { id: number; src: string; text: string | null; settled: boolean } | null = null
-  /** Hears what the other two disagree on. */
+  /** Resolves disagreements between the other two models. */
   protected judge: Refiner | null = null
   protected judgeLoad = 0
-  /** Share of looks for a sentence end that found one, recent ones counting more, and how many were left out since the last. */
+  /** Exponential average of successful probes, and the number of probes skipped since the last one. */
   protected probeYield = 0.35
   protected probesSkipped = 0
   protected liveAgain = 0
-  /** Characters of translation per character of speech, learned from finished captions. */
+  /** Characters of translation per character of source text, learned from finished captions. */
   protected growth = 0
   protected onGpu = false
   protected refineOnGpu = false
   protected conversation: (Turn & { id: number })[] = []
   protected unlabelled: Segment[] = []
   protected labelled: Segment[] = []
-  /** All captions with a speaker, for the comparison at the end. */
+  /** All attributed captions, for the final verification of speakers. */
   protected captions: Segment[] = []
   protected speechAt: number[] = []
   protected tracking = false
@@ -206,7 +211,7 @@ export class Engine {
 
   protected nextId = 1
   protected lastCutEnd = 0
-  /** The recording is complete, so quality matters more than speed. */
+  /** The recording is complete, so quality takes precedence over latency. */
   protected finishing = false
   private ending: Promise<void> | null = null
   protected heardAt = 0
@@ -247,7 +252,8 @@ export class Engine {
       void this.refineLoop()
       if (cfg.models.diar) void this.followSpeakers(cfg.models.diar, gpu, threads)
       this.following = this.follow()
-      // The end of this loop is the end of all captions. Without anyone waiting for it, it would go unnoticed.
+      // The end of this loop is the end of all captions. A rejection must be handled here, because the promise is not
+      // awaited anywhere else.
       this.following.catch((e: Error) => !this.finishing && this.emit({ type: 'state', state: 'error', code: 'engine-crash', detail: e.message }))
     } catch (e) {
       const err = e as EngineError
@@ -256,7 +262,7 @@ export class Engine {
     }
   }
 
-  /** An earlier engine recognised this caption but did not finish it. */
+  /** Captions recognized but not finished by an earlier engine. */
   protected resumeCaption(segment: Segment): void {
     this.toRefine.push({ segment, refineFrom: segment.t0, from: segment.t0, settled: false, refined: null, sure: 0, endedAt: performance.now() })
   }
@@ -264,7 +270,7 @@ export class Engine {
   protected async loadTranslator(cfg: EngineStart, threads: number, lanes = 1): Promise<void> {
     if (!cfg.models.mt || cfg.srcLang === cfg.tgtLang) return
     const mtGpu = await findGpu(cfg.devices.mt)
-    // Chinese needs fewer characters than English. The lecture itself corrects this.
+    // Initial estimate: Chinese requires fewer characters than English. The value adapts during the lecture.
     this.growth = cfg.tgtLang === 'zh' ? 0.42 : 3.6
     this.mt = new Translator({
       helperPath: cfg.helperPath,
@@ -311,7 +317,7 @@ export class Engine {
     if (this.refiner) this.refiner.vocabulary = vocab
   }
 
-  /** What the models had to do so far, for benchmarks. */
+  /** Accumulated model workload, for benchmarks. */
   get work(): Record<string, Record<string, number>> {
     return { refine: { ...this.refiner?.work }, judge: { ...this.judge?.work }, translate: { ...this.mt?.work, reused: this.reused } }
   }
@@ -320,12 +326,15 @@ export class Engine {
     if (this.cfg) this.cfg.eco = eco
   }
 
-  /** Complete the open sentence as soon as everything recorded so far has been read. */
+  /** Completes the open sentence once all audio recorded so far has been read. */
   settle(): void {
     this.settling = true
   }
 
-  /** Process the rest of the recording, then release all resources. Asked twice when a recording is stopped: once it is closed and once its process has ended. */
+  /**
+   * Processes the remaining recording and releases all resources. Idempotent: it is called both when the recording is
+   * closed and when the recorder process exits.
+   */
   finish(): Promise<void> {
     return (this.ending ??= this.end())
   }
@@ -334,7 +343,7 @@ export class Engine {
     this.finishing = true
     await this.starting
     await this.following
-    // The models could not be loaded, so nothing is complete.
+    // The models could not be loaded, so the transcript must not be reported as complete.
     if (this.stopped) throw new Error('stopped')
     await this.dispose()
     this.emit({ type: 'state', state: 'idle' })
@@ -364,14 +373,15 @@ export class Engine {
         await this.process(f)
         failures = 0
       } catch (e) {
-        // A single failure costs a moment. More of them mean that the model or the graphics card is gone, and to go on
-        // would skip the lecture without a word. A new engine hears it again from the last caption.
+        // A single failure is tolerable. Repeated failures indicate a lost model or graphics device, and continuing
+        // would silently skip parts of the lecture. The error ends the engine, and its successor resumes after the
+        // last caption.
         if (++failures >= FAILURES_MAX) throw e
         if (failures === 1) this.emit({ type: 'notice', code: 'engine-crash', detail: (e as Error).message })
         if (this.asr.active) await this.asr.end().catch(() => {})
       }
       this.report()
-      // Nobody is waiting for live text any more: let the second pass keep up.
+      // Live text is no longer needed, so the second pass is allowed to catch up.
       while (this.finishing && this.refining && !this.stopped) await sleep(5)
     }
     if (this.stopped) return
@@ -389,9 +399,9 @@ export class Engine {
     this.report()
   }
 
-  /** Everything before this point has become captions, so a new engine can continue here. */
+  /** All audio before this position has been converted to captions; a new engine can resume here. */
   protected get safeMs(): number {
-    // Text that is not a caption yet would be lost in a crash, so continue before it.
+    // Text that is not part of a caption yet would be lost in a crash, so resume before it.
     const open = this.segmenter.pending.length > 0 || this.asr.active
     return open ? this.cfg.startOffsetMs + this.lastCutEnd : this.reader.posMs
   }
@@ -404,7 +414,7 @@ export class Engine {
     if (this.tracking) await new Promise<void>((r) => (this.speakersFlushed = r))
   }
 
-  /** Recognition is over and its memory free again: now translate everything. */
+  /** Recognition is complete and its memory has been released; translate all pending captions. */
   protected async startTranslating(): Promise<void> {
     while (this.refining && !this.stopped) await sleep(20)
     this.asr?.dispose()
@@ -412,7 +422,7 @@ export class Engine {
     this.judge?.dispose()
     this.refiner = this.judge = null
     this.cfg.translateLater = false
-    // Says why nothing else is heard from here for a while.
+    // Reports the loading state, which also extends the watchdog timeout of the main process.
     this.emit({ type: 'state', state: 'loading' })
     await this.mt?.start().catch((e: Error) => {
       this.emit({ type: 'state', state: 'error', code: 'translator-start', detail: e.message })
@@ -421,7 +431,7 @@ export class Engine {
     void this.translateLoop()
   }
 
-  /** Speaker tracking works on what recognition has already read. */
+  /** Speaker tracking processes audio that recognition has already read. */
   protected async followSpeakers(modelPath: string, gpu: BackendInfo | null, threads: number): Promise<void> {
     const startMs = Math.max(0, Math.min(this.cfg.startOffsetMs, ...this.unlabelled.map((s) => s.t0)))
     this.tracking = true
@@ -442,12 +452,13 @@ export class Engine {
       let heard = startMs
       while (!this.stopped) {
         const room = Math.min(1000, this.reader.posMs - heard)
-        // Whole seconds in a file: the blocks the model hears must not depend on how fast the computer was, or every run finds other speakers.
+        // Files use whole seconds: block boundaries must not depend on the speed of the computer, otherwise every run
+        // would detect different speakers.
         if (room < (this.cfg.batch && !this.speakersFlushed ? 1000 : 160)) {
           if (this.speakersFlushed) {
             await d.flush()
             this.label(d.throughMs + 1000)
-            // Also after a lecture; a pause ends here as well, and then more is to come.
+            // Also runs after a pause within a session, when more audio may follow.
             if (this.finishing) await this.recheck(d)
             this.speakersFlushed()
             this.speakersFlushed = null
@@ -471,7 +482,7 @@ export class Engine {
     }
   }
 
-  /** Name the speaker of every caption that speaker tracking has passed. */
+  /** Assigns speakers to all captions that speaker tracking has passed. */
   protected label(throughMs: number): void {
     if (!this.diarizer) return
     const ready = this.unlabelled.filter((s) => s.t1 <= throughMs)
@@ -481,19 +492,20 @@ export class Engine {
     const turns = this.diarizer.turns
     for (const s of this.labelled) {
       const { spk, mixed } = speakerOf(turns, s.t0, s.t1)
-      // A later look may know who it was, but never forgets.
+      // A later pass may identify a speaker but never removes an existing attribution.
       if ((s.spk === spk && s.mixed === mixed) || (s.spk && !spk)) continue
       Object.assign(s, { spk, mixed })
       this.emit({ type: 'segment', segment: { ...s } })
     }
   }
 
-  /** Everything has been heard: compare every caption with all voices of the recording once more. */
+  /** Compares every caption with all voices of the recording once more after all audio has been processed. */
   protected async recheck(d: Diarizer): Promise<void> {
     const { captions } = this
     for (const c of captions) if (c.spk) c.spk = d.current(c.spk)
     const moved = await recheckSpeakers(captions, async (t0, t1) => {
-      // A day of sound takes minutes here, and an engine that says nothing for long is taken for a stuck one.
+      // This step takes minutes for very long recordings. Progress must be reported, because the watchdog replaces a
+      // silent engine.
       this.report()
       return this.stopped ? null : d.voiceprint(await this.reader.slice(t0, t1))
     })
@@ -533,7 +545,7 @@ export class Engine {
     const whole = joined.length - (joined.length % VAD_BLOCK)
     if (whole) await this.vad.feed(joined.subarray(0, whole))
     this.vadRest = joined.slice(whole)
-    // Only the speaker model reads this list and shortens it.
+    // The speaker model is the only consumer of this queue and trims it.
     if (this.vad.near && this.cfg.models.diar) this.speechAt.push(this.reader.posMs)
     if (this.vad.speech !== this.speaking) {
       this.speaking = this.vad.speech
@@ -556,7 +568,7 @@ export class Engine {
   }
 
   protected async feedAsr(force: boolean): Promise<void> {
-    // While behind, decode bigger blocks: fewer calls catch up faster.
+    // Decode larger blocks while behind: fewer calls catch up faster.
     const block = this.lagMs > 1000 ? 640 : 80
     if (!this.asrRest.length || !this.asr.active || (!force && this.asrRestMs < block)) return
     const n = this.asrRest.reduce((a, b) => a + b.length, 0)
@@ -588,14 +600,15 @@ export class Engine {
     if (this.paused && this.live.src !== this.live.translated) void this.translateLoop()
   }
 
-  /** A full stop or a moment of silence: the open text may well be a whole sentence. */
+  /** A full stop or a short silence indicates that the open text may be a complete sentence. */
   protected get paused(): boolean {
     return SENTENCE_END.test(this.segmenter.text) || this.segmenter.quietMs(this.asr.decodedMs, this.vad.silenceMs) >= SPECULATE_MS
   }
 
   /**
-   * A processor needs a second or more for the second pass and the translation, and the pause that ends a
-   * sentence is only recognised after 0.4 to 0.6 s. So start in the pause; if the speaker goes on, the result is dropped.
+   * On a processor, the second pass and the translation take one second or more, while the pause that ends a sentence
+   * is only confirmed after 0.4 to 0.6 s. Work therefore starts speculatively during the pause; the result is
+   * discarded if the speaker continues.
    */
   protected get earlyDue(): boolean {
     const { text } = this.segmenter
@@ -613,8 +626,9 @@ export class Engine {
   }
 
   /**
-   * Whether the processor is fast enough to look for sentence ends as well. Also on battery: it is a small part
-   * of the work, and without it sentences get long and their translation takes twice as long to arrive.
+   * Whether the processor is fast enough to probe for sentence ends. This also applies on battery power: probes are a
+   * small part of the workload, and without them sentences become long and their translations take twice as long to
+   * arrive.
    */
   protected get canProbe(): boolean {
     return this.lagMs < CPU_LIVE_LAG_MS && this.refineLoad > 0 && this.refineLoad < PROBE_LOAD_MAX
@@ -627,7 +641,7 @@ export class Engine {
     )
   }
 
-  /** The third model's words, unless they are worse than none. */
+  /** Text of the third model, unless it is rejected as implausible. */
   protected async ask(audio: Float32Array, second: string): Promise<string> {
     const began = performance.now()
     const third = await this.judge!.run(audio)
@@ -644,7 +658,7 @@ export class Engine {
     try {
       const audio = this.history.slice(from, Math.min(this.nowMs, last.t1 + 200))
       const second = await this.refiner!.run(audio)
-      // Only the words as they stand are worth more time; if the speaker went on, all this is for nothing.
+      // Only the current wording is worth further computing time; if the speaker continued, the result is discarded.
       const third = this.segmenter.text === early.src && this.doubtful(early.src, second) ? await this.ask(audio, second) : second
       early.settled = true
       early.text = chooseTranscript(early.src, third)
@@ -666,9 +680,9 @@ export class Engine {
   }
 
   /**
-   * The streaming model rarely writes full stops when a lecturer does not pause.
-   * The refiner does, so let it read the unfinished text, and cut where it sees
-   * a sentence end. Its text for that sentence is reused as the final text.
+   * The streaming model rarely emits full stops when a speaker does not pause, whereas the refiner does. The refiner
+   * therefore reads the unfinished text, the stream is cut where it detects a sentence end, and its text for that
+   * sentence is reused as the final text.
    */
   protected async probe(): Promise<void> {
     this.lastProbe = this.nowMs
@@ -690,7 +704,7 @@ export class Engine {
     this.showLive()
   }
 
-  /** Sleep in silence and renew long streams so memory and latency stay flat. */
+  /** Suspends the recognizer in silence and renews long streams, which keeps memory usage and latency constant. */
   protected async maintainStream(): Promise<void> {
     if (!this.asr.active) return
     const empty = this.segmenter.pending.length === 0
@@ -712,12 +726,12 @@ export class Engine {
     const from = Math.max(this.lastCutEnd, cut.t0 - TOKEN_DELAY_MAX_MS)
     let to: number
     if (cut.nextT0 !== null) {
-      // The gap between both words lies before the (late) start of the next token.
+      // The gap between both words lies before the (delayed) start of the next token.
       const hi = cut.nextT0 - 80
       to = this.history.quietest(Math.max(from, Math.min(cut.lastT0 - 100, hi - 450)), hi, cut.nextT0 - TOKEN_DELAY_MS)
     } else to = Math.min(this.nowMs, cut.t1 + 200)
     this.lastCutEnd = to
-    // Until the final translation is ready, keep showing the live one.
+    // Keep displaying the live translation until the final one is ready.
     const draft = this.live.id === this.nextId ? this.live.hypothesis : ''
     const segment: Segment = {
       id: this.nextId++,
@@ -747,10 +761,9 @@ export class Engine {
   }
 
   /**
-   * Hearing a sentence again always pays in accuracy. Without the computing
-   * time or the power for all of them, leave out those the stream was sure of:
-   * skipping 28 % of the audio this way costs 0.5 points of word error rate,
-   * skipping at random 1.4.
+   * Refining a sentence always improves accuracy. If computing time or power is limited, sentences with high
+   * streaming confidence are skipped: omitting 28 % of the audio this way costs 0.5 percentage points of word error
+   * rate, compared to 1.4 for random omission.
    */
   protected worthRefining(job: Pending): boolean {
     if (this.finishing) return true
@@ -765,7 +778,8 @@ export class Engine {
     this.refining = true
     for (;;) {
       const job = this.toRefine.shift()
-      // Whatever happens, the sentence goes on as the stream heard it, and the loop is not left with `refining` set.
+      // Invariant: the sentence always proceeds with the streaming text if refinement fails, and `refining` is always
+      // reset.
       if (job) await this.refine(job).catch((e: Error) => this.emit({ type: 'notice', code: 'refine-failed', detail: e.message }))
       if (!job) {
         if (this.probeDue) await this.probe().catch(() => {})
@@ -781,9 +795,9 @@ export class Engine {
     this.checkIdle()
   }
 
-  /** Hears one sentence again, unless there is no time for it. */
+  /** Refines one sentence unless the available time is insufficient. */
   protected async refine(job: Pending): Promise<void> {
-    // Skip refinement when the machine cannot keep up; the draft text is usable.
+    // Skip refinement when the computer cannot keep up; the streaming text remains usable.
     const { early } = this
     if (early?.text && early.id === job.segment.id && early.src === job.segment.src) {
       job.refined = early.text
@@ -822,7 +836,7 @@ export class Engine {
       const newest = !this.finishing && this.toTranslate.length > TRANSLATE_NEWEST_FROM
       const job = newest ? this.toTranslate.pop() : this.toTranslate.shift()
       if (job) await this.translateFinal(job)
-      // A sentence may have arrived during the await, when nobody else was allowed to start this loop.
+      // A sentence may have been queued during the await, while this loop still counted as running.
       else if (!(await this.translateLive()) && !this.toTranslate.length) break
     }
     this.translating = false
@@ -830,13 +844,12 @@ export class Engine {
   }
 
   /**
-   * Sentences translated before a caption, for context. The list grows at its
-   * end and is only cut now and then: as long as its start stays the same, the
-   * translator does not have to read it again.
+   * Preceding sentences used as translation context. The list grows at its end and is trimmed only occasionally: as
+   * long as its beginning is unchanged, the translator can reuse its KV cache.
    */
   protected context(id: number, c = this.conversation): Turn[] {
     const last = c[c.length - 1]
-    // A caption that was put off belongs further back.
+    // A deferred caption is inserted at its original position.
     if (last && last.id >= id) return c.filter((t) => t.id < id).slice(-CONTEXT_KEEP)
     return c
   }
@@ -848,7 +861,7 @@ export class Engine {
     if (c.length > CONTEXT_MAX || size > CONTEXT_MAX_CHARS) c.splice(0, c.length - CONTEXT_KEEP)
   }
 
-  /** Whether this caption was translated word for word while it was still open. */
+  /** Whether this caption was already translated in full while it was still open. */
   protected guessed(s: Segment): boolean {
     return this.guess?.id === s.id && this.guess.text === stripFillers(s.src)
   }
@@ -869,14 +882,14 @@ export class Engine {
             background: '',
             history: this.context(segment.id, conversation),
             terms: matchTerms(text, this.cfg.terms),
-            // What is on screen until then. Much of it is right and only has to be checked.
+            // Text displayed so far. Most of it is usually correct and only needs to be verified.
             draft: segment.tgt,
             lane
           }))
         if (text.length >= 20 && segment.tgt) this.growth += (segment.tgt.length / text.length - this.growth) * 0.15
         this.remember(segment.id, text, segment.tgt, conversation)
       } catch (e) {
-        // Said once when it stopped for good.
+        // Reported once when the translator has stopped permanently.
         if (!this.mt.failed) this.emit({ type: 'notice', code: 'translator-restart', detail: (e as Error).message })
       }
     }
@@ -918,9 +931,8 @@ export class Engine {
   }
 
   /**
-   * Translate the unfinished sentence. Whatever two consecutive attempts agree
-   * on is locked and forced as the start of the next one, so text on screen
-   * grows instead of being rewritten.
+   * Translates the unfinished sentence. The common prefix of two consecutive attempts is locked and forced as the
+   * start of the next one, so that displayed text grows instead of being rewritten.
    */
   protected async translateLive(): Promise<boolean> {
     const live = this.live
@@ -929,13 +941,14 @@ export class Engine {
     const { paused } = this
     if (!paused && performance.now() < this.liveAgain) return false
     const early = this.early?.id === live.id && this.early.src === live.src ? this.early : null
-    // The better text is on its way; translating the other one now would only be in its way.
+    // Refined text is about to arrive; translating the streaming text now would only delay it.
     if (paused && (this.earlyDue || (early && !early.text))) return false
     const text = stripFillers(paused ? (early?.text ?? live.src) : dropOpenWord(live.src))
     const grown = units(text).length - units(live.translated).length
     if (units(text).length < 3 || text === live.translated) return false
     if (!paused && grown < (CLAUSE_END.test(text) ? 2 : this.onGpu ? LIVE_WORDS_GPU : this.cfg.eco ? LIVE_WORDS_CPU_ECO : LIVE_WORDS_CPU)) return false
-    // Half of what is not settled yet would be hidden (maskTail), so a draft ends there. In a pause the sentence is probably complete.
+    // Half of the unstable part would be hidden (maskTail), so a draft ends there. During a pause the sentence is
+    // probably complete and is translated in full.
     const from = live.stable.length
     const half = Math.max(0, Math.floor((this.growth * text.length - from) / 2))
     const chars = paused ? 0 : Math.max(LIVE_CHARS_MIN, half)
@@ -950,9 +963,9 @@ export class Engine {
         prefix: live.stable,
         draft: live.hypothesis.slice(live.stable.length),
         chars,
-        // A pause may make this the final text.
+        // After a pause this may become the final text.
         slack: paused ? 0 : LIVE_SLACK,
-        // Saves a little more, but text comes almost a second later.
+        // Reduces energy consumption slightly further, but delays the text by almost one second.
         frugal: !paused && !!this.cfg.eco,
         signal: ac.signal
       })
@@ -968,7 +981,7 @@ export class Engine {
       this.emitLive()
       return true
     } catch {
-      // Aborted by a finished sentence, or the translator is restarting.
+      // Cancelled by a finished sentence, or the translator is restarting.
       return this.toTranslate.length > 0
     } finally {
       const rest = Math.max(this.onGpu ? REST_GPU : REST_CPU, this.cfg.eco ? REST_ECO : 0)
@@ -997,7 +1010,7 @@ export class Engine {
         queue
       }
     })
-    // A backlog is normal after loading or a restart; it only means trouble when it stays.
+    // A temporary backlog is normal after loading or a restart; only a persistent one is reported.
     if (lag < 3000 && queue < 4) this.keptUpAt = now
     if (!this.warnedSlow && !this.finishing && now - this.keptUpAt > SLOW_AFTER_MS) {
       this.warnedSlow = true

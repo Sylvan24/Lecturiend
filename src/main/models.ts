@@ -8,7 +8,7 @@ import { writeAll } from '../engine/audio'
 
 export const modelPath = (dir: string, id: string): string => join(dir, model(id).file)
 
-/** A file only gets its final name after its checksum matched, so size is a safe quick check. */
+/** A file receives its final name only after checksum verification, so comparing the size is a sufficient quick check. */
 export function isInstalled(dir: string, m: ModelSpec): boolean {
   const p = join(dir, m.file)
   return existsSync(p) && statSync(p).size === m.bytes
@@ -39,8 +39,8 @@ async function hashFile(path: string, h: Hash): Promise<void> {
 }
 
 /**
- * Compares models with their checksums and removes those that are damaged, for example by a failing disk, so that they are
- * downloaded again. Returns how many there were.
+ * Verifies the checksums of all models and removes damaged ones, so that they can be downloaded again. Returns the
+ * number of removed files.
  */
 export async function damagedModels(paths: string[]): Promise<number> {
   let n = 0
@@ -50,7 +50,7 @@ export async function damagedModels(paths: string[]): Promise<number> {
     const h = createHash('sha256')
     await hashFile(p, h)
     if (h.digest('hex') === spec.sha256) continue
-    // An engine that is just ending may still hold it.
+    // A terminating engine may still hold the file.
     await rm(p, { force: true, maxRetries: 8, retryDelay: 500 })
     n++
   }
@@ -70,7 +70,7 @@ export class Downloader {
     this.abort?.abort()
   }
 
-  /** Downloads every missing model, resuming partial files and switching mirrors on failure. */
+  /** Downloads all missing models, resumes partial files and switches between mirrors on failure. */
   async run(
     dir: string,
     specs: ModelSpec[],
@@ -168,7 +168,7 @@ export class Downloader {
     report: (received: number, speed: number, phase: DownloadProgress['phase']) => void
   ): Promise<void> {
     const from = existsSync(part) ? statSync(part).size : 0
-    // Give up on a connection that stops sending instead of hanging forever.
+    // Abort stalled connections instead of waiting indefinitely.
     const stall = new AbortController()
     let timer = setTimeout(() => stall.abort(new Error('stalled')), 30_000)
     const fh = await open(part, from ? 'r+' : 'w')
@@ -177,11 +177,11 @@ export class Downloader {
         headers: from ? { range: `bytes=${from}-` } : {},
         signal: AbortSignal.any([signal, stall.signal])
       })
-      // "Range not satisfiable": what is here does not fit the file there. Start again.
+      // HTTP 416: the partial file does not match the remote one. Start again.
       if (r.status === 416) await fh.truncate(0)
       if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`)
       const resumed = r.status === 206 && (r.headers.get('content-range') ?? `bytes ${from}-`).startsWith(`bytes ${from}-`)
-      // A server that does not know ranges sends all of it.
+      // A server without range support sends the complete file.
       if (from && !resumed) await fh.truncate(0)
       let pos = resumed ? from : 0
       let mark = performance.now()

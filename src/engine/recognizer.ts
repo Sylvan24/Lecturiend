@@ -17,16 +17,16 @@ export async function findGpu(uuid: string | null): Promise<BackendInfo | null> 
 }
 
 /**
- * With the model on the GPU only small steps run on the CPU. The library default
- * wakes many threads for them: 7.0 s of CPU time per 30 s of audio, against
- * 2.75 s with two threads, which is also slightly faster.
+ * CPU threads for models on the GPU, where only small operations run on the CPU. The library default uses many
+ * threads for them: 7.0 s of CPU time per 30 s of audio, compared to 2.75 s with two threads, which is also slightly
+ * faster.
  */
 const GPU_HOST_THREADS = 2
 
 export const cpuDevice = async (): Promise<BackendInfo | undefined> =>
   (await getAvailableBackendsAsync()).find((d) => d.deviceType === 'cpu')
 
-/** Cache-aware streaming recogniser. Output only ever grows; words are never taken back. */
+/** Cache-aware streaming recognizer. Output is append-only; emitted words are never revised. */
 export class StreamRecognizer {
   private stream: Stream | null = null
   private seen = 0
@@ -44,11 +44,11 @@ export class StreamRecognizer {
   static async load(path: string, gpu: BackendInfo | null, lang: string, threads: number): Promise<StreamRecognizer> {
     const model = await TranscribeModel.load(path, { device: gpu ?? (await cpuDevice()) })
     const session = model.createSession({ nThreads: gpu ? GPU_HOST_THREADS : threads })
-    // 3 frames of look-ahead (320 ms steps) on GPU; 6 (560 ms) costs less CPU.
+    // Look-ahead of 3 frames (320 ms steps) on a GPU; 6 frames (560 ms) reduce the load on a processor.
     return new StreamRecognizer(model, session, language(lang).stream, gpu ? 3 : 6)
   }
 
-  /** Hear a complete piece of audio at once, outside any stream. */
+  /** Recognizes a complete section of audio outside the stream. */
   async whole(pcm: Float32Array, offsetMs: number): Promise<Tok[]> {
     const r = await this.session.run(pcm, {
       language: this.lang,
@@ -58,7 +58,7 @@ export class StreamRecognizer {
     return r.tokens.map((t) => ({ text: t.text, t0: offsetMs + t.t0Ms, t1: offsetMs + t.t1Ms, p: t.p }))
   }
 
-  /** Smallest amount of audio that makes the encoder advance. */
+  /** Smallest amount of audio that advances the encoder. */
   get stepMs(): number {
     return (this.right + 1) * 80
   }
@@ -71,7 +71,7 @@ export class StreamRecognizer {
     return this.fedMs
   }
 
-  /** Session time up to which speech has been turned into tokens. */
+  /** Session time up to which speech has been converted to tokens. */
   get decodedMs(): number {
     return this.baseMs + Math.max(0, this.fedMs - this.stepMs)
   }
@@ -95,7 +95,7 @@ export class StreamRecognizer {
     return u.resultChanged ? this.take() : []
   }
 
-  /** Flush the look-ahead and close the stream. */
+  /** Flushes the look-ahead and closes the stream. */
   async end(): Promise<Tok[]> {
     if (!this.stream) return []
     await this.stream.finalize()
@@ -119,12 +119,12 @@ export class StreamRecognizer {
   }
 }
 
-/** Offline recogniser that decodes each finished sentence again with full context. */
+/** Offline recognizer that decodes each finished sentence again with full context. */
 export class Refiner {
   vocabulary: string[] = []
-  /** Runs, computing time and audio heard, for benchmarks. */
+  /** Number of runs, computing time and amount of audio, for benchmarks. */
   readonly work = { calls: 0, ms: 0, audioMs: 0 }
-  /** Whether the model itself can be given terms. */
+  /** Whether the model accepts glossary terms directly. */
   readonly takesTerms: boolean
 
   private constructor(
@@ -133,7 +133,8 @@ export class Refiner {
     private readonly nThreads: number,
     private readonly lang: string | null
   ) {
-    // Qwen takes terms as a prompt and then writes them where nobody said them. Cohere, which also knows word times, checks them.
+    // Qwen accepts terms as a prompt but then also writes them where they were not spoken. Cohere, which provides
+    // word timestamps as well, verifies them against the audio.
     this.takesTerms = model.supports('vocabulary') && this.timesWords
   }
 
@@ -141,11 +142,11 @@ export class Refiner {
     const model = await TranscribeModel.load(path, { device: gpu ?? (await cpuDevice()) })
     const nThreads = gpu ? GPU_HOST_THREADS : threads
     const r = new Refiner(model, model.createSession({ nThreads }), nThreads, language(lang).asr)
-    await r.run(new Float32Array(16000)) // compile GPU pipelines before the first sentence
+    await r.run(new Float32Array(16000)) // compiles the GPU pipelines before the first sentence
     return r
   }
 
-  /** Forget what the last recording left behind. The weights stay in memory. */
+  /** Clears all state of the previous recording. The weights remain loaded. */
   renew(): void {
     this.session.dispose()
     this.session = this.model.createSession({ nThreads: this.nThreads })
@@ -164,7 +165,7 @@ export class Refiner {
     return widePunctuation(r.text.trim())
   }
 
-  /** Text with the time of every word, for several pieces at once; only for models that know word times. */
+  /** Text with word timestamps for a batch of segments; only for models that provide them. */
   async runTimed(pcm: Float32Array[]): Promise<{ text: string; words: { text: string; t0Ms: number; t1Ms: number }[] }[]> {
     const items = await this.session.runBatch(pcm, {
       language: this.lang ?? undefined,
@@ -177,7 +178,7 @@ export class Refiner {
     })
   }
 
-  /** Text of several pieces at once; empty where the model failed, for example by repeating itself until its text was full. */
+  /** Text for a batch of segments; empty where the model failed, for example due to endless repetition. */
   async runMany(pcm: Float32Array[]): Promise<string[]> {
     const items = await this.session.runBatch(pcm, { language: this.lang ?? undefined, timestamps: 'none' })
     return items.map((x) => (x.ok ? widePunctuation(x.result.text.trim()) : ''))
@@ -193,20 +194,19 @@ export class Refiner {
 }
 
 /**
- * Voice activity detection hears an amplified copy. At its own level it slept through whole
- * sentences of people far from the microphone: 15 % of the words in one meeting, 4 % with this.
+ * Gain applied to the input of voice activity detection only. Without it, speech far from the microphone was missed:
+ * 15 % of the words in one meeting, compared to 4 % with the gain.
  */
 const VAD_GAIN = 8
 
-/** Voice activity tracker built on Silero VAD with start/stop hysteresis. */
+/** Voice activity detection based on Silero VAD with start and stop hysteresis. */
 export class Vad {
-  /** Somebody speaks clearly; its end marks pauses between sentences. */
+  /** Clear speech; its end marks pauses between sentences. */
   speech = false
   silenceMs = 0
   /**
-   * Somebody may be speaking, perhaps far away. This wakes the recogniser: with
-   * the stricter test above it slept through 6 % of the words in meetings
-   * recorded from a distance, with this one through 3 %.
+   * Possible speech, including distant speakers. It activates the recognizer: with the strict threshold above, 6 % of
+   * the words were missed in meetings recorded from a distance, compared to 3 % with this one.
    */
   near = false
   private speechMs = 0
@@ -227,7 +227,7 @@ export class Vad {
     for (const p of await this.scan(pcm)) this.update(p)
   }
 
-  /** Probability of speech for every block of 32 ms. Many blocks at once cost far fewer calls. */
+  /** Speech probability for every 32 ms block. Processing many blocks at once requires far fewer calls. */
   async scan(pcm: Float32Array): Promise<ArrayLike<number> & Iterable<number>> {
     return (await this.session.streamFeed(pcm.map((v) => Math.max(-1, Math.min(1, v * VAD_GAIN))))).probs
   }

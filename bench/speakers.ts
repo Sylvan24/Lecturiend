@@ -1,4 +1,8 @@
-/** Runs the speaker tracker over a WAV: speakers.mjs <wav> <out.json> <cpu|gpu> <threads> <seconds> <hopMs> <sampleMs> <contextMs> */
+/**
+ * Runs the speaker tracker over a WAV file.
+ *
+ * Usage: speakers.mjs <wav> <out.json> <cpu|gpu> <threads> <seconds> <hopMs> <sampleMs> <contextMs>
+ */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { getAvailableBackendsAsync, initialize, TranscribeModel } from 'transcribe-cpp'
 import { DEFAULT_TRACKER, SpeakerTracker, type Turn } from '../src/engine/speakers'

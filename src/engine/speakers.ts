@@ -1,11 +1,10 @@
 /**
- * Speaker tracking for machines that cannot afford a low-latency diarizer.
+ * Sample-prompted speaker tracking for computers that cannot run a low-latency diarizer.
  *
- * The diarization model numbers speakers in order of first appearance and is
- * cheap only on long blocks. So every block is preceded by a short sample of
- * each speaker met so far. Whoever talks during sample k is speaker k, which
- * keeps identities stable over hours, across restarts and between lectures,
- * and the block length sets the trade between delay and computing time.
+ * The diarization model numbers speakers in order of first appearance and is efficient only on long blocks. Every block is
+ * therefore preceded by a short voice sample of each known speaker. Whoever is active during sample k is speaker k, which
+ * keeps identities stable over hours, across restarts and between sessions. The block length determines the trade-off
+ * between latency and computing time.
  */
 import { OTHER_VOICE, SAME_VOICE, similarity } from './voiceprint'
 
@@ -20,42 +19,45 @@ export interface SpeakerSample {
   pcm: Float32Array
   /** Quality of the sample: milliseconds of undisturbed speech. */
   score: number
-  /** From an earlier lecture: the name is only used after a second check. */
+  /** Enrolled in an earlier session: the name is applied only after independent verification. */
   enrolled?: boolean
   print?: Float32Array
 }
 
 export interface TrackerOptions {
-  /** Longest sample kept per speaker. */
+  /** Maximum sample length per speaker. */
   sampleMs: number
-  /** Undisturbed speech needed before a new speaker is accepted. */
+  /** Undisturbed speech required before a new speaker is accepted. */
   newSpeakerMs: number
   maxSpeakers: number
-  /** Compare known voices again in every block. Worth it for long blocks; in short ones it costs more than the model. */
+  /**
+   * Compares known voices again in every block. Worthwhile for long blocks; in short ones the comparison costs more
+   * than the diarization model itself.
+   */
   check: boolean
 }
 
 export interface TrackerHooks {
-  /** A better sample of a voice. */
+  /** A better sample of a voice is available. */
   onSample?(s: SpeakerSample): void
-  /** Two numbers turned out to be one person. */
+  /** Two numbers were identified as the same person. */
   onMerge?(from: number, into: number): void
-  /** Voice comparison by a second, independent model. */
+  /** Voice comparison with an independent second model. */
   embed?: ((pcm: Float32Array) => Float32Array) | null
 }
 
 export const DEFAULT_TRACKER: TrackerOptions = { sampleMs: 8000, newSpeakerMs: 2000, maxSpeakers: 8, check: false }
 
 const GAP_MS = 400
-/** Samples from this length on are compared with each other. */
+/** Minimum length of samples that are compared with each other. */
 const UNITE_MS = 3000
-/** Undisturbed speech needed to doubt what the diarizer says about a known voice. */
+/** Undisturbed speech required to overrule the diarizer for a known voice. */
 const CHECK_MS = 3000
-/** Shorter samples say nothing about a voice. */
+/** Shorter samples do not characterize a voice. */
 const MIN_VOICE_MS = 1000
 const ms = (n: number): number => n * 16
 
-/** Parts of a speaker's turns during which nobody else talks. */
+/** Sections of a speaker's turns without overlapping speech. */
 export function soloParts(turns: Turn[], id: number): { t0Ms: number; t1Ms: number }[] {
   let parts = turns.filter((t) => t.speakerId === id).map((t) => ({ t0Ms: t.t0Ms, t1Ms: t.t1Ms }))
   for (const o of turns) {
@@ -73,7 +75,7 @@ export function soloParts(turns: Turn[], id: number): { t0Ms: number; t1Ms: numb
 
 const overlap = (a0: number, a1: number, b0: number, b1: number): number => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0))
 
-/** Match the model's numbering to known speakers, strongest evidence first. */
+/** Matches the numbering of the model with known speakers, strongest evidence first. */
 export function matchSpeakers(turns: Turn[], spans: { id: number; a: number; b: number }[]): Map<number, number> {
   const votes: { local: number; id: number; share: number }[] = []
   for (const s of spans) {
@@ -103,23 +105,23 @@ export class SpeakerTracker {
     private readonly opt: TrackerOptions = DEFAULT_TRACKER
   ) {}
 
-  /** The number a speaker has now, after merges. */
+  /** Resolves a speaker number after merges. */
   current(id: number): number {
     let n = id
     for (let m = this.merged.get(n); m !== undefined; m = this.merged.get(n)) n = m
     return n
   }
 
-  /** Start with known voices, for example after a restart. */
+  /** Initializes known voices, for example after a restart. */
   seed(samples: SpeakerSample[]): void {
     this.samples.push(...samples)
     this.nextId = Math.max(this.nextId, ...samples.map((s) => s.id + 1))
   }
 
   /**
-   * @param pcm   audio that ends with the new part
+   * @param pcm audio that ends with the new section
    * @param startMs session time of pcm[0]
-   * @param freshMs session time from which results are wanted
+   * @param freshMs session time from which results are requested
    * @returns turns in session time; id 0 is a voice that could not be identified
    */
   async track(pcm: Float32Array, startMs: number, freshMs: number): Promise<Turn[]> {
@@ -150,7 +152,7 @@ export class SpeakerTracker {
         names.delete(local)
         if (total < this.opt.newSpeakerMs) continue
         const voice = cutSample(pcm, solo, this.opt.sampleMs)
-        // Only scraps between other people's words: not enough to judge.
+        // Only fragments between the words of other speakers, which are insufficient for a decision.
         if (voice.length < ms(MIN_VOICE_MS)) continue
         id = (await this.identify(voice, known)) ?? undefined
         if (id === undefined) {
@@ -169,8 +171,8 @@ export class SpeakerTracker {
   }
 
   /**
-   * The diarizer hears a newcomer as a known person when that person is silent for the rest of the block.
-   * Enough undisturbed speech lets the second model object.
+   * The diarizer mistakes a new speaker for a known one if that person is silent for the rest of the block. With
+   * sufficient undisturbed speech, the second model can overrule it.
    */
   private mistaken(known: SpeakerSample, pcm: Float32Array, solo: { t0Ms: number; t1Ms: number }[], total: number): boolean {
     const { embed } = this.hooks
@@ -181,13 +183,13 @@ export class SpeakerTracker {
   }
 
   /**
-   * Who is this voice, if it is anyone we know? `claimed` is the enrolled person
-   * the diarizer took it for. A remembered name needs two models that agree.
+   * Identifies a voice among the known ones. `claimed` is the enrolled person proposed by the diarizer. An enrolled
+   * name requires agreement of both models.
    */
   private async identify(voice: Float32Array, claimed: SpeakerSample | undefined): Promise<number | null> {
     const { embed } = this.hooks
     if (!embed) {
-      const id = await this.recognise(voice)
+      const id = await this.recognize(voice)
       const known = this.samples.find((s) => s.id === id)
       if (known?.enrolled && known !== claimed) return null
       if (known) known.enrolled = false
@@ -202,17 +204,16 @@ export class SpeakerTracker {
       best.s.enrolled = false
       return best.s.id
     }
-    const id = await this.recognise(voice)
+    const id = await this.recognize(voice)
     const match = scored.find((x) => x.s.id === id)
     return match && !match.s.enrolled && match.like > OTHER_VOICE ? id : null
   }
 
   /**
-   * Second opinion on a voice that looks new. The model heard it after the
-   * samples and called it new; now it hears it first and the samples after it.
-   * Without this step one person was often split into several.
+   * Verifies a voice that appears to be new. The model first heard it after the samples; here the order is reversed.
+   * Without this step, one person was often split into several.
    */
-  private async recognise(voice: Float32Array): Promise<number | null> {
+  private async recognize(voice: Float32Array): Promise<number | null> {
     if (!this.samples.length) return null
     const gap = ms(GAP_MS)
     const all = new Float32Array(voice.length + this.samples.reduce((n, s) => n + gap + s.pcm.length, 0))
@@ -235,7 +236,7 @@ export class SpeakerTracker {
     return best.share >= 0.5 ? best.id : null
   }
 
-  /** A first sample can be too short to recognise somebody. Look again whenever it improves. */
+  /** An initial sample may be too short to identify a person, so the comparison is repeated whenever the sample improves. */
   private unite(s: SpeakerSample): boolean {
     const { embed } = this.hooks
     if (!embed || s.score < UNITE_MS) return false
@@ -253,7 +254,7 @@ export class SpeakerTracker {
     return true
   }
 
-  /** Keep the longest undisturbed speech of every speaker as their sample. */
+  /** Keeps the longest undisturbed speech of every speaker as the sample. */
   private learn(id: number, pcm: Float32Array, solo: { t0Ms: number; t1Ms: number }[]): void {
     const known = this.samples.find((s) => s.id === id)
     if (known && known.score >= this.opt.sampleMs) return
@@ -267,7 +268,7 @@ export class SpeakerTracker {
   }
 }
 
-/** Joins the longest pieces, up to the wanted length. */
+/** Joins the longest sections up to the requested length. */
 export function cutSample(pcm: Float32Array, solo: { t0Ms: number; t1Ms: number }[], wantedMs: number): Float32Array {
   const out = new Float32Array(ms(wantedMs))
   let at = 0

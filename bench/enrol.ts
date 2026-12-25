@@ -1,7 +1,9 @@
 /**
- * Recognition of enrolled voices in another recording.
- * enrol.mjs <samples.json> <wav> <out.json> <gpu|cpu> <seconds>
- * samples.json: [{id, wav, spans: [[t0, t1], ...]}] in seconds. The mode sets the step length; both run on the GPU here to save time.
+ * Measures recognition of enrolled voices in another recording.
+ *
+ * Usage: enrol.mjs <samples.json> <wav> <out.json> <gpu|cpu> <seconds>
+ * samples.json: [{id, wav, spans: [[t0, t1], ...]}], in seconds.
+ * The mode selects the step length only; both modes run on the GPU.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { getAvailableBackendsAsync, initialize, TranscribeModel } from 'transcribe-cpp'
@@ -38,7 +40,7 @@ for (let e = hop; e - hop < pcm.length / 16; e += hop) {
   const from = Math.max(0, e - hop - context)
   turns.push(...(await tracker.track(await slice(from, e), from, e - hop)))
 }
-// Earlier captions are corrected after a merge, as in the app.
+// Earlier captions are corrected after a merge, as in the application.
 for (const t of turns) while (merged.has(t.speakerId)) t.speakerId = merged.get(t.speakerId)!
 writeFileSync(out, JSON.stringify(turns))
 process.exit(0)

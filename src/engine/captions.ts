@@ -1,8 +1,8 @@
 import { CLAUSE_END, SENTENCE_END } from './text'
 
-/** A word with its place in the recording. */
+/** A word with its position in the recording. */
 export interface TimedWord {
-  /** Exactly as in the transcript, including the space before it. */
+  /** Exact transcript text, including the preceding space. */
   text: string
   t0: number
   t1: number
@@ -12,20 +12,20 @@ export interface Sentence {
   text: string
   t0: number
   t1: number
-  /** Ends with a full stop, question or exclamation mark. */
+  /** Ends with a full stop, question mark or exclamation mark. */
   closed: boolean
   words: TimedWord[]
 }
 
 const ABBREVIATION = /(?:^|\s)(?:mr|mrs|ms|dr|prof|st|vs|etc|e\.g|i\.e|eq|fig|no|vol|al|approx|dept|sec|ch|[a-z])\.$/i
-/** Longer sentences are divided so that a caption can be read in one go. */
+/** Longer sentences are divided so that each caption can be read at a glance. */
 const MAX_MS = 12_000
 const MIN_PART_MS = 3000
-/** "Okay." alone flashes by; it joins the next sentence when that follows at once. */
+/** Very short sentences such as "Okay." are merged with an immediately following sentence. */
 const SHORT_MS = 1400
 const JOIN_GAP_MS = 600
 
-/** Put the spaces and punctuation of the transcript back between the recognised words. */
+/** Restores the spaces and punctuation of the transcript between the recognized words. */
 export function alignWords(text: string, words: { text: string; t0Ms: number; t1Ms: number }[], offsetMs: number): TimedWord[] {
   const out: TimedWord[] = []
   let at = 0
@@ -34,7 +34,7 @@ export function alignWords(text: string, words: { text: string; t0Ms: number; t1
     if (!bare) continue
     const i = text.indexOf(bare, at)
     if (i < 0) continue
-    // Whatever stands between two words belongs to the later one, except closing punctuation.
+    // Text between two words belongs to the later one, except for closing punctuation.
     const between = text.slice(at, i)
     const closing = /^[^\p{L}\p{N}\s"'“‘(]+/u.exec(between)?.[0] ?? ''
     if (closing && out.length) out[out.length - 1].text += closing
@@ -46,8 +46,8 @@ export function alignWords(text: string, words: { text: string; t0Ms: number; t1
 }
 
 /**
- * Give the words of one model the times another model heard. Equal words are matched; those in between
- * share the time between their neighbours.
+ * Transfers word timestamps from one model to the words of another. Equal words are aligned; words in between share
+ * the time between their neighbors.
  */
 export function retime(text: string, words: { text: string; t0Ms: number; t1Ms: number }[]): { text: string; t0Ms: number; t1Ms: number }[] {
   const split = (s: string): string[] => s.match(/[\u3400-\u9fff]|[^\s\u3400-\u9fff\p{P}](?:[^\s\u3400-\u9fff]*[^\s\u3400-\u9fff\p{P}])?/gu) ?? []
@@ -58,7 +58,7 @@ export function retime(text: string, words: { text: string; t0Ms: number; t1Ms: 
   })
   const said = split(text)
   if (!heard.length) return []
-  // Edit distance, then back along the cheapest path.
+  // Edit distance, followed by backtracking along the cheapest path.
   const n = heard.length
   const cost = [Array.from({ length: n + 1 }, (_, j) => j)]
   said.forEach((s, i) => {
@@ -89,13 +89,13 @@ export function retime(text: string, words: { text: string; t0Ms: number; t1Ms: 
 
 const bareWord = (w: TimedWord): string => w.text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
 const middle = (w: TimedWord): number => (w.t0 + w.t1) / 2
-/** Two hearings of one word may differ this much in time. */
+/** Maximum time difference between two recognitions of the same word. */
 const SAME_WORD_MS = 300
 
 /**
- * Two overlapping pieces of a recording were heard independently: `a` is what is left of the first one, `b` the second.
- * Words at the edge of a piece are the least reliable, so change from one to the other near the middle of
- * the overlap, at a word both have heard.
+ * Joins two independently recognized, overlapping segments: `a` is the remainder of the first one, `b` the second.
+ * Words at the edge of a segment are the least reliable, so the transition is placed near the middle of the overlap, at a
+ * word that occurs in both.
  */
 export function joinWords(a: TimedWord[], b: TimedWord[]): TimedWord[] {
   if (!a.length || !b.length) return a.length ? a : b
@@ -112,7 +112,7 @@ export function joinWords(a: TimedWord[], b: TimedWord[]): TimedWord[] {
   }
   const head = best ? a.slice(0, best[0] + 1) : a.filter((w) => middle(w) < seam)
   const tail = best ? b.slice(best[1] + 1) : b.filter((w) => middle(w) >= seam)
-  // The first word of a piece has no space before it.
+  // The first word of a segment has no preceding space.
   if (head.length && tail.length && /[a-z\d.,!?;:]$/i.test(head[head.length - 1].text) && /^[a-z\d]/i.test(tail[0].text)) {
     tail[0] = { ...tail[0], text: ' ' + tail[0].text }
   }
@@ -121,18 +121,18 @@ export function joinWords(a: TimedWord[], b: TimedWord[]): TimedWord[] {
 
 const joined = (w: TimedWord[]): string => w.map((x) => x.text).join('').replace(/\s+/g, ' ').trim()
 
-/** Divide a long sentence at commas, or else where the speaker paused longest. */
+/** Divides a long sentence at commas or, failing that, at the longest pauses. */
 function divide(words: TimedWord[]): TimedWord[][] {
   const t0 = words[0].t0
   const t1 = words[words.length - 1].t1
   if (t1 - t0 <= MAX_MS || words.length < 4) return [words]
-  const centre = (t0 + t1) / 2
+  const center = (t0 + t1) / 2
   let best = -1
   let score = -Infinity
   for (let i = 0; i < words.length - 1; i++) {
     if (words[i].t1 - t0 < MIN_PART_MS || t1 - words[i + 1].t0 < MIN_PART_MS) continue
     const gap = words[i + 1].t0 - words[i].t1
-    const s = (CLAUSE_END.test(words[i].text) ? 2 : 0) + Math.min(gap, 800) / 400 - Math.abs(words[i].t1 - centre) / 4000
+    const s = (CLAUSE_END.test(words[i].text) ? 2 : 0) + Math.min(gap, 800) / 400 - Math.abs(words[i].t1 - center) / 4000
     if (s > score) {
       score = s
       best = i
@@ -142,7 +142,7 @@ function divide(words: TimedWord[]): TimedWord[][] {
   return [...divide(words.slice(0, best + 1)), ...divide(words.slice(best + 1))]
 }
 
-/** Captions from recognised words. Every word ends up in exactly one of them. */
+/** Builds captions from recognized words. Every word ends up in exactly one caption. */
 export function toSentences(words: TimedWord[]): Sentence[] {
   const groups: TimedWord[][] = []
   let open: TimedWord[] = []

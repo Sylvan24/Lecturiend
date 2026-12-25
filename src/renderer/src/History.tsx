@@ -156,7 +156,10 @@ const Line = memo(function Line({ s, named, current, mode, query, speakers, hasA
   )
 })
 
-/** Captions of one block. Blocks far from what is visible are empty: a day of lectures has thousands of captions, and each costs memory in the page. */
+/**
+ * Virtualized block of captions. Blocks outside the visible area are rendered empty, because a long lecture contains
+ * thousands of captions that would each occupy memory in the page.
+ */
 const BLOCK = 40
 
 const Block = memo(function Block({ items, before, now, open, ...rest }: LineProps & { items: Segment[]; before: Segment | undefined; now: number; open: boolean }) {
@@ -167,7 +170,7 @@ const Block = memo(function Block({ items, before, now, open, ...rest }: LinePro
     const el = ref.current!
     const o = new IntersectionObserver((all) => {
       const { isIntersecting, boundingClientRect } = all.at(-1)!
-      // Never take away the text someone is editing.
+      // Never replace text that is being edited.
       if (!isIntersecting && el.contains(document.activeElement)) return
       if (!isIntersecting && boundingClientRect.height) height.current = boundingClientRect.height
       setNear(isIntersecting)
@@ -182,7 +185,7 @@ const Block = memo(function Block({ items, before, now, open, ...rest }: LinePro
   )
 })
 
-/** Keeps the position to itself, so that playing does not draw the transcript four times a second. */
+/** Keeps the playback position in local state, so that playback does not re-render the transcript four times per second. */
 function Player({ id, durationMs, audio, onTick, onJump, onPlaying }: { id: string; durationMs: number; audio: RefObject<HTMLAudioElement | null>; onTick(ms: number): void; onJump(): void; onPlaying(on: boolean): void }) {
   const t = useT()
   const [pos, setPos] = useState(0)
@@ -228,13 +231,13 @@ function Transcript({ info: opened, query, openSettings, back }: { info: Session
   const [menu, setMenu] = useState(false)
   const [failed, setFailed] = useState(false)
   const [exported, setExported] = useState<string | null>(null)
-  /** A correction that could not be saved. The words are shown, so that they are not gone. */
+  /** User edit that could not be saved. It is displayed so that the text is not lost. */
   const [lost, setLost] = useState<string | null>(null)
   const [gaps, setGaps] = useState<Gap[]>([])
   const audio = useRef<HTMLAudioElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const cursor = useRef<HTMLElement>(null)
-  /** The user chose a new place, so the captions go there even if the last one was out of sight. */
+  /** The user selected a new position; scroll there even if the previous caption was out of view. */
   const jumped = useRef(false)
 
   const load = (): void => {
@@ -288,7 +291,7 @@ function Transcript({ info: opened, query, openSettings, back }: { info: Session
   const reveal = (id: number): void => {
     const line = lineOf(id)
     if (line) return line.scrollIntoView({ block: 'center', behavior: 'smooth' })
-    // Its block is empty: go there first, which fills it.
+    // The block is not rendered yet; scrolling to it triggers rendering.
     const i = shown.findIndex((x) => x.id === id)
     const block = list.current?.children[Math.floor(i / BLOCK)]
     if (i < 0 || !block) return
@@ -300,7 +303,7 @@ function Transcript({ info: opened, query, openSettings, back }: { info: Session
     if (cursor.current) cursor.current.style.left = `${(ms / Math.max(1, info.durationMs)) * 100}%`
     const s = segs.findLast((x) => x.t0 <= ms + 50)
     if (!s || s.id === now) return
-    // Someone who has scrolled away to read or is editing stays where they are.
+    // Do not scroll while the user is reading elsewhere or editing.
     if ((jumped.current || now < 0 || inSight(now)) && !(document.activeElement instanceof HTMLTextAreaElement)) reveal(s.id)
     jumped.current = false
     setNow(s.id)

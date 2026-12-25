@@ -17,7 +17,7 @@ split = float(sys.argv[4]) if len(sys.argv) > 4 else 900
 rows = []
 for s, q, r in zip(S, Q, R):
     ref = norm(r["en"]); tok = [(t, p) for t, p, *_ in s["tok"]]
-    # Words: a token that starts with a space opens a new one. Punctuation carries its own doubt and is left out.
+    # A token that starts with a space opens a new word. Punctuation has its own confidence and is ignored.
     words = []
     for t, p in tok:
         if not any(c.isalnum() for c in t): continue

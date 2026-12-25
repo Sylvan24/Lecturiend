@@ -4,7 +4,10 @@ import { resolve } from 'node:path'
 
 const at = (p: string): string => resolve(import.meta.dirname, p)
 
-/** While developing, Vite puts scripts into the page and talks to it over a socket. The finished app needs neither. */
+/**
+ * The development server injects inline scripts and uses a WebSocket. The production content security policy allows
+ * neither.
+ */
 const strictPolicy = {
   name: 'strict-policy',
   apply: 'build' as const,

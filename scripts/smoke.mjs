@@ -1,4 +1,5 @@
-// Starts the packaged app and checks what only breaks after packaging: native libraries, helper, database.
+// Launches the packaged application and checks aspects that only packaging can break: native libraries, helper and
+// database.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -23,7 +24,7 @@ try {
   const hw = await w.evaluate(() => window.api.hardware())
   check('native speech library loads', hw.native, `${hw.cpu}, ${hw.gpus.map((g) => g.name).join(', ') || 'no GPU'}`)
   const devices = await w.evaluate(() => window.api.devices().catch((e) => String(e)))
-  // Build servers have no sound card; the helper must still start.
+  // Build servers have no audio device, but the helper must still start.
   check('audio helper runs', Array.isArray(devices) || !!process.env.CI, Array.isArray(devices) ? `${devices.length} devices` : devices)
   check('built-in glossaries', (await w.evaluate(() => window.api.glossaries())).length >= 6)
   check('models are listed as missing', (await w.evaluate(() => window.api.modelStatus())).every((m) => !m.installed))

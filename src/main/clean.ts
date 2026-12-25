@@ -6,7 +6,7 @@ const flag = (v: unknown, other: boolean): boolean => (typeof v === 'boolean' ? 
 const text = (v: unknown, other: string): string => (typeof v === 'string' && v.length < 2000 ? v : other)
 const between = (v: unknown, lo: number, hi: number, other: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : other)
 
-/** Settings from a file or from the page. Whatever makes no sense keeps the value of `base`. */
+/** Validates settings from disk or from a renderer. Invalid values are replaced by those of `base`. */
 export function cleanSettings(raw: unknown, base: Settings): Settings {
   const s = (typeof raw === 'object' && raw !== null ? raw : {}) as Partial<Settings>
   const o = (typeof s.overlay === 'object' && s.overlay !== null ? s.overlay : {}) as Partial<Settings['overlay']>

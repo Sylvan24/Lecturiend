@@ -1,6 +1,6 @@
 import type { Segment } from '../shared/types'
 
-/** One subtitle: when it shows, and its lines. */
+/** A subtitle cue with its display time and lines. */
 export interface Cue {
   t0: number
   t1: number
@@ -8,17 +8,17 @@ export interface Cue {
   /** First cue of its caption. */
   first: boolean
   lines: string[]
-  /** Texts on screen at once; viewers read one of them. */
+  /** Number of texts displayed simultaneously; viewers read one of them. */
   languages: number
 }
 
-/** 42 letters or 21 Chinese characters: what fits a line on any screen. */
+/** Maximum line width: 42 Latin or 21 Chinese characters, which fits any screen. */
 const LINE = 42
 const LINES = 2
-/** Letters a viewer reads in a second; a Chinese character counts as two. */
+/** Reading speed in Latin characters per second; a Chinese character counts as two. */
 const READ_PER_S = 18
 const MIN_CUE_MS = 1000
-/** How long a cue may stay after the words were spoken, if nothing follows. */
+/** Maximum time a cue remains visible after the speech has ended, if no other cue follows. */
 const LINGER_MS = 1500
 
 const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/
@@ -31,7 +31,7 @@ const width = (s: string): number => {
   return n
 }
 
-/** Places where text may be divided, with a preference: after a sentence, a clause, or just between words. */
+/** Possible break positions with a preference: after a sentence, after a clause, or between words. */
 function breaks(text: string): { at: number; cost: number }[] {
   const out: { at: number; cost: number }[] = []
   for (let i = 1; i < text.length; i++) {
@@ -46,7 +46,7 @@ function breaks(text: string): { at: number; cost: number }[] {
   return out
 }
 
-/** Divide text into n parts of similar width. The parts joined together are the text. */
+/** Divides text into n parts of similar width. Their concatenation equals the original text. */
 export function divide(text: string, n: number): string[] {
   if (n < 2) return [text]
   const total = width(text)
@@ -58,7 +58,7 @@ export function divide(text: string, n: number): string[] {
     let least = Infinity
     for (const { at, cost } of all) {
       if (at <= (cuts.at(-1) ?? 0)) continue
-      // Being a third of a part off weighs as much as breaking inside a clause.
+      // A deviation of one third of a part is weighted like a break inside a clause.
       const c = cost + (Math.abs(width(text.slice(0, at)) - goal) / (total / n)) * 27
       if (c < least) {
         least = c
@@ -70,7 +70,7 @@ export function divide(text: string, n: number): string[] {
   return [0, ...cuts].map((c, i) => text.slice(c, cuts[i] ?? text.length))
 }
 
-/** Lines of at most LINE where the words allow it. */
+/** Breaks text into lines of at most LINE characters where possible. */
 export function wrap(text: string): string[] {
   const t = text.trim()
   for (let n = Math.ceil(width(t) / LINE); ; n++) {
@@ -79,12 +79,12 @@ export function wrap(text: string): string[] {
   }
 }
 
-/** Subtitles that can be read in the time they are shown. Nothing is left out or shortened. */
+/** Builds subtitles that can be read within their display time. Text is never omitted or shortened. */
 export function toCues(segments: Segment[], texts: (s: Segment) => string[]): Cue[] {
   const cues = segments.flatMap((s): Cue[] => {
     const shown = texts(s)
     const length = Math.max(s.t1 - s.t0, 300)
-    // Room is lost at line ends, so count on lines that are not quite full.
+    // Line breaks waste some space, so the calculation assumes lines that are not completely filled.
     const wanted = Math.max(...shown.map((t) => Math.ceil(width(t) / (LINE * LINES * 0.92))))
     const n = Math.max(1, Math.min(wanted, Math.floor(length / MIN_CUE_MS)))
     const parts = shown.map((t) => divide(t, n))

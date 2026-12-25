@@ -40,7 +40,7 @@ export function Notice({ openSettings }: { openSettings(): void }) {
   const lang = useStore((s) => s.settings.uiLang)
   const notice = useStore((s) => s.notice)
   if (!notice) return null
-  // For files the detail is their name; elsewhere it is technical.
+  // For file errors the detail is the file name; otherwise it is a technical message.
   const name = /^(import|redo|job)/.test(notice.code) ? notice.detail : undefined
   return (
     <div className="notice" role="alert">
@@ -53,7 +53,7 @@ export function Notice({ openSettings }: { openSettings(): void }) {
   )
 }
 
-/** An error in one page must not leave an empty window while a lecture runs. */
+/** Error boundary: a failure in one page must not leave an empty window during a lecture. */
 export class Guard extends Component<{ children: ReactNode; text: string; action: string }, { failed: boolean }> {
   state = { failed: false }
   static getDerivedStateFromError(): { failed: boolean } {

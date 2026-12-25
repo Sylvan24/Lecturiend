@@ -4,8 +4,8 @@ const HEADER = 44
 const BYTES_PER_MS = 32
 
 /**
- * Reads a recording while it is still being written. Whatever the engine has not
- * processed yet waits on disk, not in memory, and is still there after a crash.
+ * Reads a recording while it is being written. Unprocessed audio remains on disk rather than in memory and survives a
+ * crash.
  */
 export class RecordingReader {
   private pos: number

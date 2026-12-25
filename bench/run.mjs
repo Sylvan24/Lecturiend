@@ -1,4 +1,4 @@
-// Bundles run.ts on the fly so the benchmark always exercises the current engine source.
+// Bundles run.ts on every invocation so that the benchmark always exercises the current engine source.
 import { build } from 'vite'
 import { spawnSync } from 'node:child_process'
 await build({

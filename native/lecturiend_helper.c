@@ -1,19 +1,17 @@
 /*
- * lecturiend-helper: small native companion process for Lecturiend.
+ * lecturiend-helper: native companion process of Lecturiend.
  *
- *   list                     Print capture / loopback devices as JSON.
- *   gpus                     Print graphics cards with the memory all programs use on them.
- *   capture <mic|loopback> [deviceId]
- *                            Stream 16 kHz mono s16le PCM to stdout.
- *                            Status lines (JSON) go to stderr.
- *                            Exits when stdin closes, so it can never outlive the app.
- *   decode <in> <out.wav>    Turn the first sound track of any media file Windows can
- *                            play into a 16 kHz mono WAV. Progress goes to stderr.
- *   supervise <exe> [args…]  Run a child inside a kill-on-close job object and
- *                            terminate it when stdin closes.
+ * list                             Prints capture and loopback devices as JSON.
+ * gpus                             Prints graphics adapters with system-wide memory usage as JSON.
+ * capture <mic|loopback> [id]      Streams 16 kHz mono s16le PCM to stdout and JSON status lines to stderr.
+ *                                  Exits when stdin closes, so it cannot outlive the application.
+ * decode <in> <out.wav>            Converts the first audio track of any media file supported by Windows to a 16 kHz
+ *                                  mono WAV file. Progress is reported on stderr.
+ * supervise <exe> [args...]        Runs a child process inside a kill-on-close job object and terminates it when stdin
+ *                                  closes.
  *
- * Exit codes: 0 normal, 2 usage, 3 device error, 4 device lost, 5 cannot open file,
- *             6 no sound track or codec missing, 7 cannot write, 8 cancelled.
+ * Exit codes: 0 success, 2 usage, 3 device error, 4 device lost, 5 cannot open file, 6 no audio track or codec missing,
+ * 7 write error, 8 cancelled.
  */
 #define WIN32_LEAN_AND_MEAN
 #define UNICODE
@@ -82,7 +80,7 @@ static void print_json_string(const char *s) {
     putchar('"');
 }
 
-/* WASAPI ids are wide strings; expose them as UTF-8. */
+/* WASAPI device IDs are wide strings and are exposed as UTF-8. */
 static void id_to_utf8(const ma_device_id *id, char *out, int cap) {
     if (WideCharToMultiByte(CP_UTF8, 0, (LPCWCH)id->wasapi, -1, out, cap, NULL, NULL) == 0) out[0] = 0;
 }
@@ -174,7 +172,7 @@ static int capture(const wchar_t *kind, const wchar_t *device_id) {
     cfg.sampleRate = SAMPLE_RATE;
     cfg.periodSizeInMilliseconds = 20;
     cfg.resampling.algorithm = ma_resample_algorithm_linear;
-    cfg.resampling.linear.lpfOrder = 8; /* strong anti-aliasing before 16 kHz */
+    cfg.resampling.linear.lpfOrder = 8; /* strong anti-aliasing before downsampling to 16 kHz */
     cfg.dataCallback = on_data;
     cfg.notificationCallback = on_notify;
 
@@ -196,8 +194,8 @@ static int capture(const wchar_t *kind, const wchar_t *device_id) {
                 dev.capture.internalSampleRate, dev.capture.internalChannels);
 
     /*
-     * WASAPI loopback delivers nothing while the endpoint is idle. Downstream
-     * needs a continuous clock, so fill gaps with silence from the wall clock.
+     * WASAPI loopback delivers no data while the endpoint is idle. Downstream components need a continuous clock, so
+     * gaps are filled with silence according to the wall clock.
      */
     LARGE_INTEGER freq, start, now;
     QueryPerformanceFrequency(&freq);
@@ -217,14 +215,17 @@ static int capture(const wchar_t *kind, const wchar_t *device_id) {
         if (loopback && !g_stop) {
             QueryPerformanceCounter(&now);
             LONG64 expected = (LONG64)((double)(now.QuadPart - start.QuadPart) / (double)freq.QuadPart * SAMPLE_RATE);
-            /* Silence stands for a moment without sound, not for hours of sleep or a stopped process: those are reported. */
+            /*
+             * Only short interruptions are filled with silence. Longer ones, such as system sleep or a suspended
+             * process, are reported as gaps.
+             */
             if (expected - written > (LONG64)SAMPLE_RATE * 10) {
                 status_line("{\"event\":\"gap\",\"ms\":%lld}", (long long)((expected - written) / (SAMPLE_RATE / 1000)));
                 start = now;
                 written = 0;
                 expected = 0;
             }
-            /* 200 ms of slack keeps normal scheduling jitter from inserting gaps. */
+            /* A tolerance of 200 ms prevents scheduling jitter from inserting gaps. */
             while (expected - written > SAMPLE_RATE / 5 && !g_stop) {
                 LONG64 gap = expected - written - SAMPLE_RATE / 10;
                 size_t n = gap > 1600 ? 1600 : (size_t)gap;
@@ -246,7 +247,7 @@ static int capture(const wchar_t *kind, const wchar_t *device_id) {
     return 0;
 }
 
-/* Quote one argument following the CommandLineToArgvW rules. */
+/* Quotes a single argument according to the CommandLineToArgvW rules. */
 static void append_arg(wchar_t *cmd, size_t cap, const wchar_t *arg) {
     size_t n = wcslen(cmd);
     if (n && n + 1 < cap) cmd[n++] = L' ';
@@ -286,7 +287,7 @@ static int supervise(int argc, wchar_t **argv) {
         status_line("{\"event\":\"error\",\"stage\":\"spawn\",\"code\":%lu}", GetLastError());
         return 3;
     }
-    /* Outside the job it could outlive the app. */
+    /* A child outside the job object could outlive the application. */
     if (!job || !AssignProcessToJobObject(job, pi.hProcess)) {
         TerminateProcess(pi.hProcess, 3);
         return 3;
@@ -302,7 +303,10 @@ static int supervise(int argc, wchar_t **argv) {
     return (int)code;
 }
 
-/* Vulkan only knows what the asking process may use, so it calls a card free that a game has filled. */
+/*
+ * Vulkan reports only the budget of the calling process and therefore ignores memory held by other programs. The
+ * performance counters used here are system-wide.
+ */
 static LONGLONG dedicated_usage(LUID id) {
     wchar_t path[128];
     swprintf(path, 128, L"\\GPU Adapter Memory(luid_0x%08lX_0x%08lX_phys_0)\\Dedicated Usage",
@@ -353,8 +357,8 @@ static void wav_header(FILE *f, LONG64 frames) {
 }
 
 /*
- * Works block by block, so the length of the file does not matter for memory.
- * Gaps between time stamps become silence: captions must fit the video.
+ * Processes the file block by block, so memory usage does not depend on its length. Gaps between timestamps are
+ * filled with silence to keep captions aligned with the video.
  */
 static int decode_vorbis(FILE *in, const wchar_t *out) {
     int error = 0;
@@ -401,10 +405,10 @@ static int decode_vorbis(FILE *in, const wchar_t *out) {
     return code;
 }
 
-/* Missing from the headers of MinGW-w64, but not from its library. */
+/* Missing from the MinGW-w64 headers, but exported by its import library. */
 STDAPI MFCreateMFByteStreamOnStream(IStream *stream, IMFByteStream **out);
 
-/* A reader for an Ogg Opus file; NULL when it is not one. */
+/* Returns a reader for an Ogg Opus file, or NULL if the file has another format. */
 static IMFSourceReader *open_opus(FILE *f) {
     IMFSourceReader *reader = NULL;
     bytes_t mkv = {0};
@@ -491,7 +495,7 @@ static int decode(const wchar_t *in, const wchar_t *out) {
         LONGLONG ts = 0;
         IMFSample *sample = NULL;
         hr = IMFSourceReader_ReadSample(reader, audio, 0, NULL, &flags, &ts, &sample);
-        /* A damaged file still gives everything up to the damage. */
+        /* A damaged file still yields all audio up to the damaged position. */
         if (FAILED(hr) || (flags & MF_SOURCE_READERF_ERROR)) {
             status_line("{\"event\":\"damaged\",\"ms\":%lld}", (long long)(written / 16));
             break;
@@ -499,7 +503,7 @@ static int decode(const wchar_t *in, const wchar_t *out) {
         if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
         if (!sample) continue;
         LONG64 gap = ts / 10000 * 16 - written;
-        /* A time behind the end of the file is wrong, and would be written out as hours of silence. */
+        /* A timestamp beyond the end of the file is invalid and would otherwise be written as hours of silence. */
         if (total && ts / 10000 > total + 10000) gap = 0;
         if (gap > SAMPLE_RATE / 10) {
             memset(pcm, 0, sizeof pcm);

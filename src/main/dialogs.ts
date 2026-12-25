@@ -1,7 +1,7 @@
 import { dialog } from 'electron'
 import { getSettings } from './settings'
 
-/** Questions asked while there is no page that could ask them: at the start, and when the window closes. */
+/** Native dialogs for situations without a page: application start and window close. */
 const words = {
   zh: {
     folder: ['找不到数据文件夹', '录音和字幕保存在：\n{x}\n\n如果它在移动硬盘上，请先接上硬盘，再点“重试”。这里的数据没有被改动。'],
@@ -33,7 +33,7 @@ type Words = (typeof words)['zh']
 type Text = { [K in keyof Words]: Words[K] extends string ? never : K }[keyof Words]
 type Button = { [K in keyof Words]: Words[K] extends string ? K : never }[keyof Words]
 
-/** Shows a question; the last button is what Escape means. */
+/** Shows a question. The last button corresponds to Escape. */
 export async function ask(what: Text | [Text, Text], buttons: Button[], x = ''): Promise<Button> {
   const w = words[getSettings().uiLang]
   const [first, second] = Array.isArray(what) ? what : [what]

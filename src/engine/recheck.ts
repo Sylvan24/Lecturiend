@@ -1,6 +1,6 @@
 import { SAME_VOICE, similarity } from './voiceprint'
 
-/** One caption as the voice model needs it. */
+/** A caption as required by the voice model. */
 export interface Spoken {
   t0: number
   t1: number
@@ -8,25 +8,27 @@ export interface Spoken {
   mixed?: boolean
 }
 
-/** Shorter captions say too little about a voice. */
+/** Shorter captions do not characterize a voice reliably. */
 const MIN_MS = 2000
-/** A first look at every caption, a longer one only where it finds something. */
+/** Audio used for the initial comparison, and for the detailed one that follows a mismatch. */
 const FIRST_MS = 3000
 const SECOND_MS = 8000
-/** The other person must sound this much more like it, and like it at all. */
+/** Minimum similarity advantage of another speaker, and minimum absolute similarity. */
 const MARGIN = 0.15
 const ALIKE = 0.4
 const ROUNDS = 3
-/** The speaker model hears a file in blocks of this length (`diarizer.ts`). */
+/** Block length of the speaker model for files, see `diarizer.ts`. */
 const BLOCK_MS = 60_000
 const SAMPLES = 2
 
 /**
- * Speakers are found while a file is read, so somebody who first says little can pass for another person until later.
- * When everything has been heard, each voice is averaged over all its captions, and every caption is compared with these averages.
+ * Verifies speaker attributions after the whole recording has been processed.
  *
- * @param voice the voiceprint of a part of the recording, or null
- * @returns the captions, by index, that belong to somebody else
+ * Speakers are detected while a file is read, so a person who initially says little may be mistaken for another one. Each
+ * voice is averaged over all of its captions, and every caption is compared with these averages.
+ *
+ * @param voice returns the voiceprint of a section of the recording, or null
+ * @returns the captions, by index, that belong to a different speaker
  */
 export async function recheckSpeakers(captions: Spoken[], voice: (t0: number, t1: number) => Promise<Float32Array | null>): Promise<Map<number, number>> {
   const who = captions.map((c) => c.spk ?? 0)
@@ -45,8 +47,8 @@ export async function recheckSpeakers(captions: Spoken[], voice: (t0: number, t1
       if (v) prints.set(i, v)
     }
   }
-  // Nearly always everybody is right, so two captions of each person in each block of the speaker model speak for the others.
-  // Once a single one sounds more like somebody else, everything that person is said to have said is heard.
+  // Almost all attributions are correct, so two captions per speaker and block are sampled. A detailed comparison of
+  // all captions of a speaker runs only if one of the samples matches another voice better.
   const groups = new Map<string, number[]>()
   for (const i of usable) {
     const key = `${Math.floor(captions[i].t0 / BLOCK_MS)} ${who[i]}`
@@ -96,7 +98,10 @@ function average(prints: Map<number, Float32Array>, who: number[], captions: Spo
   return sums
 }
 
-/** Somebody who sounds clearly more like this than `own`, or 0. Who nobody could name so far needs a sure match. */
+/**
+ * Returns the speaker whose voice matches clearly better than `own`, or 0. Unattributed captions require a stronger
+ * match.
+ */
 function closest(v: Float32Array, own: number, means: Map<number, Float32Array>, margin = MARGIN): number {
   const ranked = [...means].map(([id, m]) => ({ id, like: similarity(v, m) })).sort((a, b) => b.like - a.like)
   const [best, next] = ranked

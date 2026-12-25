@@ -3,21 +3,24 @@ import { cpuDevice } from './recognizer'
 import { DEFAULT_TRACKER, SpeakerTracker, type SpeakerSample, type Turn } from './speakers'
 import { Voiceprint } from './voiceprint'
 
-/** New audio per step, and earlier audio repeated with it. A long step costs less and answers later. */
+/**
+ * New audio per step and the preceding audio repeated with it. Longer steps reduce the computing cost but increase
+ * the delay.
+ */
 const CPU = { hopMs: 10_000, contextMs: 3000 }
 const GPU = { hopMs: 5000, contextMs: 8000 }
-/** Nobody waits for the speakers of a file, and in a long block the model finds more of them. */
+/** Step length for files, where delay is irrelevant. The model also detects more speakers in long blocks. */
 const FILE = { hopMs: 60_000, contextMs: 3000 }
-/** Older turns are settled and no longer needed. In a file, captions may come much later than the speakers. */
+/** Retention time of turns in live sessions. For files, captions may be created much later than the turns. */
 const KEEP_MS = 120_000
 
 export interface DiarizerOptions {
   modelPath: string
-  /** Model that compares voices; optional. */
+  /** Optional model for voice comparison. */
   voicePath: string | null
   gpu: BackendInfo | null
   threads: number
-  /** A complete recording: long steps. */
+  /** Complete recording: use long steps. */
   file: boolean
   startMs: number
   /** Voices known from before a restart, or enrolled by the user. */
@@ -29,12 +32,12 @@ export interface DiarizerOptions {
 }
 
 /**
- * Who spoke when, in session time. The model's own live mode is not used: it
- * needs 1.8 CPU cores where this needs a few percent of one, and it put the
- * names of absent people on strangers. See docs/RESEARCH.md.
+ * Determines who spoke when, in session time. The native streaming mode of the model is not used: it requires 1.8 CPU
+ * cores instead of a few percent of one, and it assigned the identities of absent speakers to new ones. See
+ * docs/RESEARCH.md.
  */
 export class Diarizer {
-  /** Everything before this time has been attributed. */
+  /** All audio before this time has been attributed. */
   throughMs: number
   private known: Turn[] = []
   private endMs: number
@@ -64,22 +67,22 @@ export class Diarizer {
     return new Diarizer(model, tracker, opt, print)
   }
 
-  /** Turns in session time. Speaker 0 is a voice that cannot be identified. */
+  /** Turns in session time. Speaker 0 is a voice that could not be identified. */
   get turns(): Turn[] {
     return this.known.map((t) => ({ ...t, speakerId: this.tracker.current(t.speakerId) }))
   }
 
-  /** The number a speaker has now, after merges. */
+  /** Resolves a speaker number after merges. */
   current(id: number): number {
     return this.tracker.current(id)
   }
 
-  /** Null without a voice model, or when there is too little to hear. */
+  /** Null without a voice model or if the audio is too short. */
   voiceprint(pcm: Float32Array): Float32Array | null {
     return this.print && pcm.length >= 8000 ? this.print.embed(pcm) : null
   }
 
-  /** The recording has grown by `ms`. Returns true when new turns are available. */
+  /** Notifies the diarizer of `ms` of new audio. Returns true if new turns are available. */
   async advance(ms: number, speech: boolean): Promise<boolean> {
     this.endMs += ms
     this.speech ||= speech
@@ -88,7 +91,7 @@ export class Diarizer {
     return true
   }
 
-  /** Attribute everything heard so far, for example at a pause. */
+  /** Attributes all audio received so far, for example at a pause. */
   async flush(): Promise<void> {
     const fresh = this.throughMs
     const end = this.endMs
@@ -106,7 +109,7 @@ export class Diarizer {
   }
 }
 
-/** Speaker of a caption. 0 means someone spoke but it is not clear who. */
+/** Speaker of a caption; 0 if speech was detected but could not be attributed. */
 export function speakerOf(turns: Turn[], t0: number, t1: number): { spk: number; mixed: boolean } {
   const time = new Map<number, number>()
   for (const t of turns) {

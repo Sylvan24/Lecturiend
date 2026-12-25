@@ -1,4 +1,4 @@
-// Downloads the pinned llama.cpp build into resources/llama and keeps only what the app needs.
+// Downloads the pinned llama.cpp release into resources/llama and keeps only the required files.
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, copyFileSync } from 'node:fs'
@@ -28,7 +28,7 @@ if (!ok()) {
 const tmp = join(cache, 'llama-extract')
 rmSync(tmp, { recursive: true, force: true })
 mkdirSync(tmp, { recursive: true })
-// bsdtar ships with Windows and reads zip files.
+// bsdtar is part of Windows and supports ZIP archives.
 execFileSync(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe'), ['-xf', zip, '-C', tmp])
 rmSync(out, { recursive: true, force: true })
 mkdirSync(out, { recursive: true })

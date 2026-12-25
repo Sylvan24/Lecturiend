@@ -1,4 +1,4 @@
-﻿; Recordings and transcripts belong to the user, so they stay when the program goes. This says so, and where they are.
+﻿; User data is never removed by the uninstaller. This message informs the user about its location.
 !macro customUnInstall
   ${ifNot} ${isUpdated}
   ${andIfNot} ${Silent}

@@ -19,7 +19,7 @@ for x in d["events"]:
     e, at = x["e"], x["at"]
     if e["type"] == "segment":
         s = e["segment"]; draft.setdefault(s["id"], (at, s))
-        # Speaker labels arrive later and do not change when the text was final.
+        # Speaker labels arrive later and do not affect the time at which the text became final.
         final[s["id"]] = (final[s["id"]][0] if final.get(s["id"], (0, {}))[1].get("done") else at, s)
     elif e["type"] == "live" and e["caption"]:
         c = e["caption"]; t = c["tgtStable"] + c["tgtTentative"]
@@ -48,7 +48,7 @@ print(f"MT    BLEU {sacrebleu.corpus_bleu([H], [[Z]], tokenize='13a' if ZH else 
 def pct(v):
     v = sorted(v); return f"p50 {v[len(v)//2]:.0f}  p95 {v[int(len(v)*.95)]:.0f}" if v else "-"
 if speed == 1:
-    # Word latency: true end of each reference sentence -> its last word on screen.
+    # Word latency: true end of each reference sentence to the display of its last word.
     import difflib
     hist, done_words = [], {}
     for x in d["events"]:
@@ -70,7 +70,7 @@ if speed == 1:
     print("speech -> first live transl ms", pct([live[i] - final[i][1]["t0"] for i in final if i in live]))
     print("sentence end -> final       ms", pct([final[i][0] - final[i][1]["t1"] for i in final]))
 print("cut -> final                ms", pct([final[i][0] - draft[i][0] for i in final]))
-# How far the translation on screen trails the words on screen, averaged over the text: the area between both growth curves.
+# Average delay of the displayed translation behind the displayed source text: the area between both growth curves.
 area, passes = [], 0
 for i in final:
     n, m = len(final[i][1]["src"]), len(final[i][1]["tgt"])

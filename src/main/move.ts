@@ -6,9 +6,9 @@ const DATABASE = ['lecturiend.db', 'lecturiend.db-wal', 'lecturiend.db-shm', 'le
 const SPARE_BYTES = 200e6
 
 export interface Move {
-  /** The app works with the new folder: remove what was copied from the old one. */
+  /** Completes the move: removes the copied originals. */
   commit(): Promise<void>
-  /** Something went wrong afterwards: everything goes back. */
+  /** Reverts the move after a subsequent failure. */
   undo(): Promise<void>
 }
 
@@ -17,7 +17,7 @@ const within = (outer: string, inner: string): boolean => {
   return r === '' || (!r.startsWith('..') && !isAbsolute(r))
 }
 
-/** Every single file, so that a failure can be undone exactly. */
+/** All files individually, so that a failure can be reverted exactly. */
 function listFiles(from: string, to: string): [string, string][] {
   const all: [string, string][] = []
   const add = (rel: string): void => {
@@ -33,12 +33,14 @@ function listFiles(from: string, to: string): [string, string][] {
 }
 
 /**
- * Moves the data to another folder. Either all of it arrives or everything stays where it was: on the same disk files are
- * renamed, and renamed back after an error; between disks they are copied, and the originals stay until `commit`.
+ * Moves the data folder. The operation either succeeds completely or leaves everything in place.
+ *
+ * On the same volume files are renamed, and renamed back after an error. Between volumes they are copied, and the
+ * originals are kept until `commit`.
  */
 export async function moveData(from: string, to: string): Promise<Move> {
   if (within(from, to) || within(to, from)) throw new Error('target-inside')
-  // The new folder may already hold models. Those stay, and so do the same ones in the old folder.
+  // The target folder may already contain models. These are kept, and so are the identical ones in the old folder.
   const files = listFiles(from, to).filter(([, b]) => !(dirname(b) === join(to, 'models') && existsSync(b)))
   if (files.some(([, b]) => existsSync(b)) || (existsSync(join(to, 'recordings')) && readdirSync(join(to, 'recordings')).length)) throw new Error('target-not-empty')
   await mkdir(join(to, 'recordings'), { recursive: true })
@@ -78,7 +80,7 @@ export async function moveData(from: string, to: string): Promise<Move> {
   return {
     undo,
     commit: async () => {
-      // What cannot be removed is a copy too many, not a loss.
+      // A file that cannot be removed is a redundant copy, not a loss.
       for (const [a] of files) await rm(a, { force: true }).catch(() => {})
     }
   }

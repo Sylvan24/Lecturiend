@@ -3,9 +3,8 @@ import { flushSync } from 'react-dom'
 import { level, useStore } from './store'
 
 /**
- * One clock for everything that moves with the voice. The graphics card also runs
- * the models, so these share 15 frames a second instead of following the display,
- * which may refresh 240 times.
+ * Shared animation clock for all voice-driven motion, limited to 15 frames per second. The GPU also runs the models,
+ * so animations must not follow the refresh rate of the display, which may be 240 Hz.
  */
 export function useVoice(on: boolean, draw: (v: number, now: number) => void): void {
   const fn = useRef(draw)
@@ -27,14 +26,14 @@ let timer: ReturnType<typeof setInterval> | undefined
 let voice = 0
 function tick(): void {
   if (document.hidden) return
-  // Speech sits between about -50 and -15 dBFS.
+  // Speech levels range from about -50 to -15 dBFS.
   const goal = Math.min(1, Math.max(0, (20 * Math.log10(level.rms + 1e-6) + 55) / 40))
   voice += (goal - voice) * (goal > voice ? 0.6 : 0.22)
   const now = performance.now()
   voices.forEach((f) => f.current(voice, now))
 }
 
-/** Soft light behind the captions that swells with the speaker's voice. */
+/** Ambient light behind the captions that follows the input level. */
 export function VoiceLight() {
   const on = useStore((s) => s.engine === 'running')
   const ref = useRef<HTMLDivElement>(null)
@@ -48,13 +47,13 @@ export function VoiceLight() {
 
 const cjk = /[\u3000-\u30ff\u3400-\u9fff\uac00-\ud7af\uff00-\uffef]/
 
-/** Live text: every word (or Chinese character) that is new surfaces once; the rest stays still. */
+/** Live text in which only new words (or Chinese characters) are animated. */
 export function Ink({ text }: { text: string }) {
   const parts = cjk.test(text) ? (text.match(/[\w'’.-]+\s*|[^\w]/gu) ?? []) : (text.match(/\S+\s*/g) ?? [])
   return <>{parts.map((p, i) => <span className="ink" key={`${i}${p.trim()}`}>{p}</span>)}</>
 }
 
-/** Cross-fades between two states of the page. `kind` picks the motion in the stylesheet. */
+/** Cross-fades between two states of the page. `kind` selects the animation in the stylesheet. */
 export function morph(kind: 'tab' | 'forward' | 'back', update: () => void): void {
   if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return update()
   document.documentElement.dataset.morph = kind

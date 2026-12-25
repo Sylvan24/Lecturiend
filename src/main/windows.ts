@@ -9,7 +9,7 @@ import { getSettings, saveSettings } from './settings'
 
 let main: BrowserWindow | null = null
 let overlay: BrowserWindow | null = null
-/** The main window may close without asking. */
+/** Allows the main window to close without confirmation. */
 let sure = false
 
 export const closeForGood = (): void => void (sure = true)
@@ -21,7 +21,7 @@ export function push<K extends keyof PushEvents>(channel: K, data: PushEvents[K]
   for (const w of [main, overlay]) if (w && !w.isDestroyed() && !w.webContents.isDestroyed()) w.webContents.send(channel, data)
 }
 
-/** Whether a request comes from a page of this app, and from the page itself, not from something inside it. */
+/** Verifies that a request originates from the top-level frame of a page of this application. */
 export function trusted(e: Electron.IpcMainInvokeEvent): boolean {
   const f = e.senderFrame
   if (!f || f.parent) return false
@@ -38,17 +38,18 @@ function load(w: BrowserWindow, page: string): void {
     return { action: 'deny' }
   })
   w.webContents.on('will-navigate', (e) => e.preventDefault())
-  // The engine and the transcript live in other processes, so a crashed page can simply be loaded again.
+  // The engine and the transcript live in other processes, so a crashed page can simply be reloaded.
   let crashes: number[] = []
   w.webContents.on('render-process-gone', (_e, d) => {
     if (d.reason === 'clean-exit' || w.isDestroyed()) return
     log('window', `${page}: ${d.reason} ${d.exitCode}`)
     crashes = [...crashes.filter((t) => t > Date.now() - 60_000), Date.now()]
-    // Soon the first time. A page that keeps failing gets a pause, but is never given up: without it the user sees nothing.
+    // Reload immediately after the first failure, then with increasing delays. Reloading never stops, because the
+    // user has no other access to the session.
     setTimeout(() => !w.isDestroyed() && w.webContents.reload(), crashes.length > 3 ? 15_000 : 300)
   })
-  w.webContents.on('unresponsive', () => log('window', `${page}: does not answer`))
-  // A dropped page or a window inside the window: neither exists here.
+  w.webContents.on('unresponsive', () => log('window', `${page}: not responding`))
+  // Navigation and embedded web views are not used and therefore blocked.
   w.webContents.on('will-attach-webview', (e) => e.preventDefault())
   const dev = process.env.ELECTRON_RENDERER_URL
   if (dev && !app.isPackaged) void w.loadURL(`${dev}/${page}`)
@@ -56,7 +57,7 @@ function load(w: BrowserWindow, page: string): void {
 }
 
 const dark = (): boolean => nativeTheme.shouldUseDarkColors
-/** Mica needs Windows 11 22H2. Older systems get a solid window. */
+/** Mica requires Windows 11 22H2. Older systems receive an opaque window. */
 const mica = Number(os.release().split('.')[2]) >= 22621
 const solid = (): string => (dark() ? '#202020' : '#f3f3f3')
 export const look = (): Look => ({ accent: `#${systemPreferences.getAccentColor().slice(0, 6)}`, mica, calm: powerMonitor.isOnBatteryPower() })
@@ -105,7 +106,7 @@ export function createMain(mayClose: () => Promise<boolean>): BrowserWindow {
       })
       .finally(() => (asking = false))
   })
-  // Windows is shutting down: no questions.
+  // Windows is shutting down; do not ask for confirmation.
   main.on('query-session-end', () => void (sure = true))
   main.on('closed', () => {
     main = null
@@ -120,7 +121,7 @@ function onScreen(b: Electron.Rectangle): boolean {
   return b.x < a.x + a.width - 80 && b.x + b.width > a.x + 80 && b.y < a.y + a.height - 40 && b.y > a.y - 20
 }
 
-/** Keep the overlay on a visible display even after a monitor was unplugged. */
+/** Keeps the overlay on a visible display, even after a monitor has been disconnected. */
 function overlayBounds(): Electron.Rectangle {
   const saved = getSettings().overlay.bounds
   if (saved && onScreen(saved)) return saved
@@ -130,7 +131,7 @@ function overlayBounds(): Electron.Rectangle {
 }
 
 export function toggleOverlay(show = !overlayVisible()): boolean {
-  // Closed, not hidden: a hidden page would go on drawing every caption.
+  // Destroy the window instead of hiding it: a hidden page would continue to render every caption.
   if (!show) {
     overlay?.destroy()
     return false
@@ -160,7 +161,7 @@ export function toggleOverlay(show = !overlayVisible()): boolean {
         if (overlay && !overlay.isDestroyed()) push('settings', saveSettings({ overlay: { ...getSettings().overlay, bounds: overlay.getBounds() } }))
       }, 400)
     }
-    // A screen was unplugged or changed its size: the captions must not stay where nobody sees them.
+    // A display was disconnected or resized; move the overlay back into the visible area.
     const settle = (): void => {
       if (!overlay || overlay.isDestroyed()) return
       const now = overlay.getBounds()

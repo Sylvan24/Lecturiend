@@ -2,7 +2,7 @@ import type { EngineCommand, EngineEvent } from '../shared/types'
 import { BatchEngine, type Kept } from './batch'
 import { Engine } from './engine'
 
-/** Entry point of the engine utility process. One process serves one session, or several files one after the other. */
+/** Entry point of the engine utility process. One process serves a single live session or several files in sequence. */
 const port = process.parentPort
 const send = (e: EngineEvent): void => port.postMessage(e)
 let engine: Engine
@@ -34,7 +34,8 @@ port.on('message', ({ data }: { data: EngineCommand }) => {
           if (kept) send({ type: 'kept' })
           else setTimeout(() => process.exit(0), 50)
         })
-        // Code 0 would mean that the transcript is complete. This way another engine goes on where the captions end.
+        // Exit code 0 signals a complete transcript. A non-zero code makes the main process start a successor that
+        // resumes after the last caption.
         .catch((e) => {
           console.error(e)
           setTimeout(() => process.exit(1), 50)

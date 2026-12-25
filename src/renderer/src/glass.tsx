@@ -1,14 +1,14 @@
 import { useEffect, useId, useRef, useState, type HTMLAttributes, type ReactNode } from 'react'
 import { useStore } from './store'
 
-/** Width of the curved rim that bends light, and how far it bends it, in px. */
+/** Width of the refracting rim and maximum displacement, in px. */
 const RIM = 18
 const BEND = 34
 
 /**
- * Displacement map of a rounded slab of glass. The middle is flat, so text behind
- * it stays put; the rim is a quarter circle in section and refracts by Snell's law.
- * Red carries the x offset, green the y offset, 128 is "no change".
+ * Displacement map of a rounded glass slab. The center is flat, so that text behind it is not distorted; the rim has
+ * a quarter-circle cross-section and refracts according to Snell's law. The red channel stores the x offset and the
+ * green channel the y offset; 128 means no displacement.
  */
 function lens(w: number, h: number, radius: number): string {
   const c = document.createElement('canvas')
@@ -20,7 +20,7 @@ function lens(w: number, h: number, radius: number): string {
   const rim = Math.min(RIM, r)
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      // Signed distance to the rounded rectangle; its gradient is the direction to the edge.
+      // Signed distance to the rounded rectangle; its gradient points towards the edge.
       const px = x + 0.5 - w / 2
       const py = y + 0.5 - h / 2
       const qx = Math.abs(px) - (w / 2 - r)
@@ -37,7 +37,7 @@ function lens(w: number, h: number, radius: number): string {
       let bend = 0
       if (inside > 0 && inside < rim) {
         const t = 1 - inside / rim
-        bend = Math.min(1, Math.tan(Math.asin(t) - Math.asin(t / 1.5)) / 1.12) // 1.12: the value at the very edge
+        bend = Math.min(1, Math.tan(Math.asin(t) - Math.asin(t / 1.5)) / 1.12) // 1.12: value at the outer edge
       }
       const i = (y * w + x) * 4
       img.data[i] = 128 - nx * bend * 127
@@ -50,9 +50,9 @@ function lens(w: number, h: number, radius: number): string {
   return c.toDataURL()
 }
 
-/** A panel that floats over the captions: refracting glass, or a plain tint when glass is off. */
+/** Floating panel with refraction, or a plain tint if the glass effect is disabled. */
 export function Panel({ children, className = '', ...rest }: HTMLAttributes<HTMLDivElement> & { children: ReactNode }) {
-  // Without a graphics card the CPU tier also has to share the integrated one with Windows.
+  // The CPU tier disables the effect, because the integrated graphics are shared with Windows.
   const glass = useStore((s) => s.settings.glass && s.tier !== 'cpu')
   const id = `glass${useId().replace(/\W/g, '')}`
   const ref = useRef<HTMLDivElement>(null)

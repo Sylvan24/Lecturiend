@@ -20,7 +20,7 @@ const xml = (s: string): string =>
   s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 const csv = (s: string): string => {
-  // A leading = + - @ would run as a formula when opened in Excel.
+  // Prevents formula injection: Excel evaluates cells that start with =, +, - or @.
   const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s
   return `"${safe.replace(/"/g, '""')}"`
 }
@@ -28,15 +28,15 @@ const csv = (s: string): string => {
 function docx(info: SessionInfo, segs: Segment[], mode: Mode, who: (s: Segment) => string): Uint8Array {
   const run = (t: string, props = ''): string => `<w:r><w:rPr>${props}</w:rPr><w:t xml:space="preserve">${xml(t)}</w:t></w:r>`
   const para = (inner: string, after = 60): string => `<w:p><w:pPr><w:spacing w:after="${after}"/></w:pPr>${inner}</w:p>`
-  const grey = '<w:color w:val="6B7A76"/><w:sz w:val="17"/>'
+  const gray = '<w:color w:val="6B7A76"/><w:sz w:val="17"/>'
   const body = [
     para(run(info.title, '<w:b/><w:sz w:val="34"/>'), 80),
-    para(run(new Date(info.startedAt).toLocaleString(), grey), 280),
+    para(run(new Date(info.startedAt).toLocaleString(), gray), 280),
     ...segs.flatMap((s) => {
       const l = lines(s, mode)
       return l.map((t, i) =>
         para(
-          (i === 0 ? run(clock(s.t0) + '  ', grey) + (who(s) ? run(who(s) + '  ', '<w:b/><w:sz w:val="20"/>') : '') : '') + run(t, i === 0 && mode === 'both' ? '<w:color w:val="4A5A56"/><w:sz w:val="20"/>' : '<w:sz w:val="23"/>'),
+          (i === 0 ? run(clock(s.t0) + '  ', gray) + (who(s) ? run(who(s) + '  ', '<w:b/><w:sz w:val="20"/>') : '') : '') + run(t, i === 0 && mode === 'both' ? '<w:color w:val="4A5A56"/><w:sz w:val="20"/>' : '<w:sz w:val="23"/>'),
           i === l.length - 1 ? 200 : 40
         )
       )
@@ -67,7 +67,7 @@ export function render(
   format: ExportFormat, info: SessionInfo, all: Segment[], mode: Mode, speakers: Speaker[] = [], lang: UiLang = 'zh'
 ): string | Uint8Array {
   const segs = all.filter((s) => s.src.trim() || s.tgt.trim())
-  // One nameless voice tells the reader nothing.
+  // A single unnamed speaker carries no information for the reader.
   const shown = speakers.length > 1 || speakers.some((s) => s.name || s.role)
   const who = (s: Segment): string => (shown ? speakerLabel(speakers, s.spk, lang) : '')
   const colon = lang === 'zh' ? '：' : ': '
@@ -85,7 +85,7 @@ export function render(
     case 'md':
       return `# ${info.title}\n\n` + segs.map((s) => `**${[clock(s.t0), who(s)].filter(Boolean).join(' ')}** ${lines(s, mode).join('  \n')}\n`).join('\n')
     case 'csv':
-      // The byte-order mark makes Excel read Chinese correctly.
+      // Excel requires the byte-order mark to detect UTF-8.
       return (
         `\ufeffstart,end,${shown ? 'speaker,' : ''}source,translation\r\n` +
         segs.map((s) => [clock(s.t0, '.'), clock(s.t1, '.'), ...(shown ? [csv(who(s))] : []), csv(s.src), csv(s.tgt)].join(',')).join('\r\n')

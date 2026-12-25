@@ -11,16 +11,16 @@ export interface TranslatorOptions {
   helperPath: string
   serverPath: string
   modelPath: string
-  /** ggml device name such as "Vulkan0", or null for CPU. */
+  /** ggml device name such as "Vulkan0", or null for the processor. */
   device: string | null
   threads: number
-  /** Conversations that can be translated at the same time. */
+  /** Number of conversations that can be translated in parallel. */
   lanes?: number
   srcLang: string
   tgtLang: string
-  /** Give the instruction only once per conversation: fewer tokens to read, slightly less accurate. */
+  /** Sends the instruction only once per conversation: fewer prompt tokens, slightly lower accuracy. */
   terse?: boolean
-  /** How long an answer may take; for tests. */
+  /** Response timeout; configurable for tests. */
   answerMs?: number
   onRestart(detail: string): void
   onFatal(detail: string): void
@@ -35,25 +35,25 @@ export interface Turn {
 export interface TranslateRequest {
   text: string
   background: string
-  /** Sentences translated before this one. */
+  /** Preceding sentences and their translations. */
   history?: Turn[]
   terms: GlossaryTerm[]
-  /** Which conversation this belongs to, so the server finds it in its cache. */
+  /** Conversation this request belongs to, so that the server finds its cache slot. */
   lane?: number
-  /** Text the output must start with; used to keep live captions steady. */
+  /** Forced beginning of the output; keeps live captions stable. */
   prefix?: string
-  /** What an earlier translation said after `prefix`. The model checks it instead of writing it anew. */
+  /** Continuation of an earlier translation after `prefix`. The model verifies it instead of generating it again. */
   draft?: string
-  /** Stop after this many characters behind `prefix`; the rest would not be shown. */
+  /** Maximum number of characters after `prefix`; anything beyond would not be displayed. */
   chars?: number
-  /** Keep the draft's wording where it is almost as likely as the best one: 0.7 means at least half as likely. */
+  /** Retains the wording of the draft if it is almost as likely as the best one: 0.7 means at least half as likely. */
   slack?: number
-  /** May take longer if that saves energy. */
+  /** Allows a longer response time in exchange for lower energy consumption. */
   frugal?: boolean
   signal?: AbortSignal
 }
 
-/** Text before a question, between question and answer, and between answer and next question. */
+/** Text before a question, between question and answer, and between an answer and the next question. */
 export interface Template {
   head: string
   ask: string
@@ -72,12 +72,12 @@ interface Ask {
   signal?: AbortSignal
 }
 
-/** A program that holds the model. */
+/** A process that hosts the translation model. */
 interface Backend {
   start(onExit: (code: number | null) => void): Promise<Template>
   complete(a: Ask): Promise<string>
   stop(): void
-  /** End it at once; it does not answer. */
+  /** Terminates a backend that no longer responds. */
   kill(): void
 }
 
@@ -91,13 +91,16 @@ const freePort = (): Promise<number> =>
     })
   })
 
-/** The slowest computers need half a minute for a long sentence. One that takes this long will never be ready. Less than the main process waits for a sign of life. */
+/**
+ * Response timeout. The slowest computers need 30 s for a long sentence. Must be shorter than the watchdog timeout of
+ * the main process.
+ */
 const ANSWER_MS = 75_000
 const SILENT = 'translator does not answer'
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
-/** Build the instruction in the format Hy-MT3 was trained on. */
+/** Builds the instruction in the format used to train Hy-MT3. */
 export function buildPrompt(r: Pick<TranslateRequest, 'text' | 'background' | 'terms'>, tgtLang: string): string {
   const parts: string[] = []
   if (tgtLang === 'zh') {
@@ -127,7 +130,7 @@ export function buildPrompt(r: Pick<TranslateRequest, 'text' | 'background' | 't
 
 const LEAK = /【(?:背景信息|待翻译文本)】|\[(?:Background Information|Source Text)\]/
 
-/** The chat format of the models this app offers, recognised by a mark in the template inside the model file. */
+/** Chat formats of the supported models, detected by a marker in the template of the model file. */
 export function templateOf(jinja: string): Template | null {
   if (jinja.includes('<｜hy_User｜>')) {
     return { head: '<｜hy_begin▁of▁sentence｜><｜hy_User｜>', ask: '<｜hy_Assistant｜>', next: '<｜hy_place▁holder▁no▁2｜><｜hy_User｜>' }
@@ -138,7 +141,7 @@ export function templateOf(jinja: string): Template | null {
 
 const lastLines = (log: string): string => log.trim().split('\n').slice(-3).join('\n')
 
-/** Counts what the translator did, for benchmarks. */
+/** Workload counters of the translator, for benchmarks. */
 export interface TranslatorWork {
   calls: number
   ms: number
@@ -149,7 +152,10 @@ export interface TranslatorWork {
   written: number
 }
 
-/** Our own program (native/lecturiend_translate.cpp): checks an earlier translation instead of writing everything again. */
+/**
+ * Incremental translation backend (native/lecturiend_translate.cpp), which verifies an earlier translation instead of
+ * generating it again.
+ */
 class NativeBackend implements Backend {
   private child: ChildProcess | null = null
   private buf = Buffer.alloc(0)
@@ -164,7 +170,7 @@ class NativeBackend implements Backend {
 
   start(onExit: (code: number | null) => void): Promise<Template> {
     const { modelPath, device, threads } = this.opt
-    // It ends by itself when its input closes, so it cannot outlive the engine.
+    // The process exits when its input closes, so it cannot outlive the engine.
     const child = spawn(this.exe, [modelPath, device ?? 'cpu', '4096', String(threads)], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     this.child = child
     let log = ''
@@ -222,7 +228,7 @@ class NativeBackend implements Backend {
     const id = ++this.id
     return new Promise((resolve, reject) => {
       if (a.signal?.aborted) return reject(new Error('aborted'))
-      // Nobody would ever answer.
+      // Reject immediately; no response would ever arrive.
       if (!this.child || this.child.exitCode !== null || this.child.signalCode !== null) return reject(new Error('translator exited'))
       this.waiting.set(id, { resolve: (s) => resolve(a.prefix + s), reject })
       const prompt = Buffer.from(a.prompt + a.prefix)
@@ -243,7 +249,10 @@ class NativeBackend implements Backend {
   }
 }
 
-/** llama-server as a supervised child process, over loopback: several conversations at once, and the fallback. */
+/**
+ * llama-server as a supervised child process on the loopback interface. It serves parallel conversations and acts as
+ * the fallback backend.
+ */
 class ServerBackend implements Backend {
   private child: ChildProcess | null = null
   private base = ''
@@ -262,10 +271,10 @@ class ServerBackend implements Backend {
       'supervise', this.opt.serverPath,
       '-m', this.opt.modelPath,
       '--host', '127.0.0.1', '--port', String(port), '--api-key', this.key,
-      // A conversation holds at most 5000 characters, about 2500 tokens with instructions.
+      // A conversation is limited to 5000 characters, about 2500 tokens including instructions.
       '-c', String(lanes > 1 ? 3072 * lanes : 4096), '-np', String(lanes), '-t', String(threads),
       '--no-ui',
-      // By default old prompts pile up in main memory, about 90 MB a minute and up to 8 GB.
+      // The default prompt cache in main memory grows by about 90 MB per minute, up to 8 GB.
       '--cache-ram', '0',
       ...(device ? ['-dev', device, '-ngl', '99'] : ['-dev', 'none', '-ngl', '0'])
     ]
@@ -294,7 +303,7 @@ class ServerBackend implements Backend {
     return this.fetchTemplate()
   }
 
-  /** Learn the chat template once so output can be continued from a prefix. */
+  /** Extracts the chat template once, so that output can be continued from a prefix. */
   private async fetchTemplate(): Promise<Template> {
     const mark = '\u241ELECTURIEND\u241E'
     const messages = ['user', 'assistant', 'user'].map((role) => ({ role, content: mark }))
@@ -321,7 +330,7 @@ class ServerBackend implements Backend {
     this.work.read += r.timings?.prompt_n ?? 0
     this.work.steps += r.timings?.predicted_n ?? 0
     this.work.written += r.timings?.predicted_n ?? 0
-    // It cannot count characters while it writes.
+    // The server cannot limit characters during generation.
     return a.prefix + (a.chars ? r.content.slice(0, a.chars) : r.content)
   }
 
@@ -336,18 +345,18 @@ class ServerBackend implements Backend {
   }
 }
 
-/** Translates one sentence after the other, in the light of those before. */
+/** Translates sentences in sequence, using the preceding ones as context. */
 export class Translator {
   private backend: Backend | null = null
   private closed = false
-  /** It ended too often and will not come back. */
+  /** The backend failed repeatedly and will not be restarted. */
   failed = false
   private restarts = 0
   private ready: Promise<void> = Promise.resolve()
   private template: Template | null = null
   private native: string | null
 
-  /** Requests sent and the time spent on them, for benchmarks. */
+  /** Number of requests and time spent on them, for benchmarks. */
   readonly work: TranslatorWork = { calls: 0, ms: 0, read: 0, steps: 0, checked: 0, accepted: 0, written: 0 }
 
   constructor(private readonly opt: TranslatorOptions) {
@@ -360,7 +369,10 @@ export class Translator {
     return this.ready
   }
 
-  /** An answer, or the end of a program that gives none. Its successor is then asked, as after any other failure. */
+  /**
+   * Waits for a response or terminates an unresponsive backend. The request is then repeated on its successor, as
+   * after any other failure.
+   */
   private async answer(b: Backend, a: Ask): Promise<string> {
     let timer: NodeJS.Timeout | undefined
     const late = new Promise<never>((_, reject) => {
@@ -389,7 +401,7 @@ export class Translator {
     try {
       this.template = await b.start((code) => {
         if (!running || this.closed || this.backend !== b) return
-        // Should our own program fail, the general server takes over.
+        // Fall back to llama-server if the incremental backend fails.
         this.native = null
         if (++this.restarts > 3) {
           this.failed = true
@@ -404,7 +416,7 @@ export class Translator {
         })
       })
       running = true
-      // The first request compiles GPU pipelines; do it before the user speaks.
+      // The first request compiles the GPU pipelines, which should happen before the user speaks.
       await this.answer(b, { prompt: this.conversation({ text: 'Hello.', background: '', terms: [] }, [], ''), prefix: '', max: 8, draft: '', chars: 0, slack: 0, frugal: false, lane: 0 })
     } catch (e) {
       if (!this.native || this.closed) throw e
@@ -416,9 +428,8 @@ export class Translator {
   }
 
   /**
-   * Earlier sentences are given as a conversation that already took place. The
-   * model still has it in its cache, so only the new sentence has to be read,
-   * and it sees how it translated names and terms before.
+   * Preceding sentences are presented as a conversation that already took place. The model still has them in its KV
+   * cache, so only the new sentence is processed, and names and terms remain consistent.
    */
   private conversation(r: Pick<TranslateRequest, 'text' | 'background' | 'terms'>, history: Turn[], background: string): string {
     const { head, ask, next } = this.template!
@@ -445,14 +456,14 @@ export class Translator {
     const history = r.history ?? []
     const out = await run(history, r.background).catch(async (e: Error) => {
       if (r.signal?.aborted || this.closed) throw e
-      // The program ended in the middle of this sentence, or could not take it. Ask its successor, without the past.
-      // One that was just stopped needs a moment until its end is known and the next one is on its way.
+      // The backend exited during this sentence or could not accept it. The request is repeated on its successor
+      // without context. After a forced termination, the exit event and the new process may take a moment.
       const { ready } = this
       for (let i = 0; e.message === SILENT && this.ready === ready && !this.failed && i < 60; i++) await sleep(50)
       await this.ready
       return run([], '')
     })
-    // Context occasionally leaks into the output of small models; retry without it.
+    // Small models occasionally copy context into the output; retry without it.
     const suspicious = !out || LEAK.test(out) || isLooping(out) || out.length > r.text.length * 3 + 40
     if (suspicious && (r.background || history.length) && !r.signal?.aborted) return run([], '')
     this.restarts = 0

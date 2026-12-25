@@ -1,22 +1,25 @@
 import { units } from '../engine/text'
 import type { Segment } from '../shared/types'
 
-/** What the user changed in a caption; a bit mask in the database. */
+/** User edits of a caption, stored as a bit mask in the database. */
 export const EDITED_SRC = 1
 export const EDITED_TGT = 2
 export const EDITED_SPK = 4
 const EDITED_TEXT = EDITED_SRC | EDITED_TGT
 
-/** Two cuts this close together may be the same one. */
+/** Maximum distance between two cuts that may be identical. */
 const NEAR_MS = 150
-/** With this much common silence the words around a cut need not be compared. */
+/** Duration of common silence above which the words around a cut need not be compared. */
 const SILENCE_MS = 300
 
 export interface Merged {
   segments: Segment[]
-  /** New speaker numbers, and the numbers they have in the merged transcript. */
+  /** New speaker numbers mapped to those of the merged transcript. */
   speakers: Map<number, number>
-  /** Captions taken from the new transcript, kept because the user had changed them or their surroundings, kept because the new text lacks words. */
+  /**
+   * Number of captions taken from the new transcript, kept because of user edits in or around them, and kept because
+   * the new text is incomplete.
+   */
   taken: number
   protected: number
   fallback: number
@@ -25,7 +28,7 @@ export interface Merged {
 const words = (s: Segment | undefined): string[] => (s ? units(s.src.toLowerCase()) : [])
 const span = (a: Segment, b: Segment): number => Math.max(0, Math.min(a.t1, b.t1) - Math.max(a.t0, b.t0))
 
-/** The silence before caption i, as an interval; open at both ends of the recording. */
+/** Silence before caption i as an interval; unbounded at both ends of the recording. */
 function gap(all: Segment[], i: number): [number, number] {
   const a = i > 0 ? all[i - 1].t1 : -Infinity
   const b = i < all.length ? all[i].t0 : Infinity
@@ -39,7 +42,8 @@ function isSeam(old: Segment[], i: number, fresh: Segment[], j: number): boolean
   const common = Math.min(a1, b1) - Math.max(a0, b0)
   if (common < -NEAR_MS) return false
   if (common >= SILENCE_MS) return true
-  // Otherwise a word could stand on the left in one and on the right in the other, and be lost or doubled.
+  // Otherwise a word could be on the left side in one transcript and on the right side in the other, and be lost or
+  // duplicated.
   const before = [words(old[i - 1]).at(-1), words(fresh[j - 1]).at(-1)]
   const after = [words(old[i])[0], words(fresh[j])[0]]
   return (before[0] !== undefined && before[0] === before[1]) || (after[0] !== undefined && after[0] === after[1])
@@ -62,7 +66,7 @@ function seams(old: Segment[], fresh: Segment[]): [number, number][] {
   return out
 }
 
-/** Which old speaker each new one is. `fixed` are the old ones the user named or merged; none of those may disappear. */
+/** Maps new speakers to old ones. `fixed` contains speakers named or merged by the user, which must be preserved. */
 function matchSpeakers(old: Segment[], fresh: Segment[], fixed: Set<number>): { map: Map<number, number>; lost: Set<number> } {
   const common = new Map<string, number>()
   let i = 0
@@ -84,7 +88,7 @@ function matchSpeakers(old: Segment[], fresh: Segment[], fixed: Set<number>): { 
   let next = Math.max(0, ...old.map((s) => s.spk ?? 0), ...fixed) + 1
   for (const n of ids) {
     if (map.has(n)) continue
-    // Two new voices inside one person the user has named or put together: still that person.
+    // Two new voices within a speaker that the user named or merged remain that speaker.
     const [, o] = pairs.find(([x]) => x === n) ?? []
     map.set(n, o && fixed.has(o) ? o : next++)
   }
@@ -92,10 +96,11 @@ function matchSpeakers(old: Segment[], fresh: Segment[], fixed: Set<number>): { 
 }
 
 /**
- * Puts a new transcript of the same recording in the place of an old one, without touching what the user corrected.
+ * Replaces a transcript with a new one of the same recording while preserving user edits.
  *
- * Both are divided where they are cut between the same two words. Each part then comes wholly from one of them, so no
- * word is lost or doubled where they meet, and no translation has to be made again. A part with a correction stays old.
+ * Both transcripts are divided at positions where they are cut between the same two words. Each section is then taken
+ * entirely from one of them, so no word is lost or duplicated at a boundary and no translation has to be repeated. A
+ * section that contains a user edit is always taken from the old transcript.
  */
 export function mergeTranscripts(old: Segment[], fresh: Segment[], fixed: Set<number> = new Set()): Merged {
   const byTime = (a: Segment, b: Segment): number => a.t0 - b.t0 || a.id - b.id

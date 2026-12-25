@@ -1,22 +1,30 @@
-// Translator for live captions, on top of llama.cpp (MIT), whose published libraries it uses unchanged.
+// lecturiend-translate: incremental translation backend for live captions, built on the unmodified libraries of llama.cpp
+// (MIT).
 //
-// A live caption is translated again and again while its sentence grows, and once more when the sentence is final.
-// Most of each translation was already written the time before. A general server writes it anew, one word piece at a
-// time. Here the caller hands in the earlier translation, and the model checks many of its pieces in a single step.
-// What it would have written itself is kept. Where it disagrees it writes on alone until its text meets the earlier
-// one again, and checking goes on from there. The result is what greedy decoding gives; nothing is kept on trust.
+// A live caption is translated repeatedly while its sentence grows, and once more when the sentence is final. Most of each
+// translation is identical to the previous one, but a general-purpose server generates it again token by token. Here the
+// caller supplies the previous translation as a draft, and the model verifies many of its tokens in a single step. Tokens
+// the model would have generated itself are accepted. At the first mismatch the model generates freely until its output
+// meets the draft again, and verification resumes from there. The result equals greedy decoding; no part of the draft is
+// accepted without verification.
 //
-//   lecturiend-translate <model.gguf> <device or cpu> <context> <threads>
+// Usage: lecturiend-translate <model.gguf> <device|cpu> <context> <threads>
 //
-// Says "OK <bytes>\n<chat template>" when the model is loaded.
-// Requests on standard input:  Q <id> <max pieces> <max characters or 0> <flags> <slack> <prompt bytes> <draft bytes>\n<prompt><draft>
-//   flags: 1 = use the efficiency cores, if there are any
-//   slack: an earlier piece also stands if it is at most this much less likely than the best one (thousandths of a
-//          natural logarithm). Zero for final text. Above zero, live text stops wavering between equally good wordings.
-//   X <id>\n  gives up a request
-// Answers on standard output:  R <id> <status> <read> <steps> <checked> <accepted> <written> <microseconds> <bytes>\n<text>
-//   status: 0 finished, 1 length reached, 2 given up, 3 error
-// The end of standard input ends the program, so it never outlives the app.
+// Prints "OK <bytes>\n<chat template>" once the model is loaded.
+//
+// Requests (stdin):
+//   Q <id> <max tokens> <max characters|0> <flags> <slack> <prompt bytes> <draft bytes>\n<prompt><draft>
+//     flags  1 = run on the efficiency cores, if present
+//     slack  a draft token is also accepted if its log-probability is at most this many thousandths below the best token.
+//            Zero for final text. A positive value keeps live text from alternating between equally good wordings.
+//   X <id>\n
+//     cancels a request
+//
+// Responses (stdout):
+//   R <id> <status> <read> <steps> <checked> <accepted> <written> <microseconds> <bytes>\n<text>
+//     status  0 finished, 1 length limit reached, 2 cancelled, 3 error
+//
+// The process exits when stdin closes, so it cannot outlive the application.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -38,12 +46,12 @@
 
 namespace {
 
-constexpr float kRepeat = 1.05f;     // the same penalty as before, over the same number of pieces
+constexpr float kRepeat = 1.05f;     // same penalty and window as the llama-server backend
 constexpr int   kRepeatLast = 64;
-constexpr int   kCheckMax = 24;      // most pieces checked in one step
+constexpr int   kCheckMax = 24;      // maximum number of draft tokens verified per step
 constexpr int   kCheckFirst = 8;
 constexpr int   kCheckMin = 3;
-constexpr int   kReach = 12;         // how far ahead the earlier text is searched for a common piece
+constexpr int   kReach = 12;         // search distance for realignment with the draft
 
 using Tokens = std::vector<llama_token>;
 
@@ -103,7 +111,7 @@ Tokens tokenize(const llama_vocab * v, const std::string & s, bool special) {
     return t;
 }
 
-// Cores by kind. On processors without efficiency cores the second list is empty.
+// Processor cores by efficiency class. The second list is empty on processors without efficiency cores.
 void core_kinds(std::vector<int> & fast, std::vector<int> & frugal) {
     DWORD len = 0;
     GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &len);
@@ -117,7 +125,7 @@ void core_kinds(std::vector<int> & fast, std::vector<int> & frugal) {
             const int kind = i->Processor.EfficiencyClass;
             if (pass == 0) { best = std::max(best, kind); continue; }
             if (i->Processor.GroupMask[0].Group != 0) continue;
-            // One thread per core is enough: two on one core share its arithmetic units.
+            // One thread per physical core: hyper-threads share the arithmetic units.
             const KAFFINITY m = i->Processor.GroupMask[0].Mask;
             for (int c = 0; c < 64; c++) if (m >> c & 1) { (kind == best ? fast : frugal).push_back(c); break; }
         }
@@ -175,9 +183,9 @@ class Translator {
         write_all(head + text_);
     }
 
-    // A graphics driver compiles its programs when a size of batch comes up for the first time on a computer, up to 2.5 s
-    // each. That should not happen in the middle of a lecture, so go through the sizes while nothing else is to do.
-    // Returns false when all are done.
+    // A graphics driver compiles its pipelines when a batch size is used for the first time on a computer, which
+    // takes up to 2.5 s. To keep this out of a lecture, all sizes are processed while the backend is idle. Returns
+    // false when no size is left.
     bool warm_next() {
         static const int sizes[][2] = { { 1, 1 }, { 2, 2 }, { 3, 3 }, { 5, 5 }, { 9, 9 }, { 17, 17 }, { 25, 25 },
                                         { 3, 1 }, { 5, 1 }, { 9, 1 }, { 17, 1 }, { 33, 1 }, { 65, 1 }, { 129, 1 }, { 257, 1 } };
@@ -192,7 +200,7 @@ class Translator {
     }
 
   private:
-    // Work can move between two sets of cores from one request to the next.
+    // Consecutive requests may run on different sets of cores.
     void make_pools(int threads) {
         auto * reg = ggml_backend_reg_by_name("CPU");
         if (!reg) return;
@@ -210,8 +218,8 @@ class Translator {
         };
         frugal_threads_ = std::min<int>((int) frugal.size(), std::max(threads, 4));
         frugal_ = pool(frugal, frugal_threads_);
-        // Both sets share one group of worker threads, which stay where they were last sent. So this one names its cores
-        // too: all of them, since some laptops have only two fast ones.
+        // Both thread pools share one group of OpenMP workers, which keep their last affinity. This pool therefore
+        // sets an explicit mask as well. It contains all cores, because some laptops have only two performance cores.
         DWORD_PTR own = 0, system = 0;
         GetProcessAffinityMask(GetCurrentProcess(), &own, &system);
         std::vector<int> all;
@@ -229,10 +237,10 @@ class Translator {
         attached_ = pool;
     }
 
-    // The most likely piece, after making the latest ones less likely.
+    // Selects the most likely token after applying the repetition penalty.
     llama_token pick(float * logits, const Tokens & said) const {
         const size_t from = said.size() > kRepeatLast ? said.size() - kRepeatLast : 0;
-        // Each distinct piece once, as the usual sampler does.
+        // Each distinct token is penalized once, as in the reference sampler.
         llama_token seen[kRepeatLast];
         int n = 0;
         for (size_t i = from; i < said.size(); i++) {
@@ -254,7 +262,7 @@ class Translator {
         return true;
     }
 
-    // Reads `in`; the last `outputs` pieces get a prediction.
+    // Decodes `in`; logits are computed for the last `outputs` tokens.
     int feed(const llama_token * in, int n, int outputs) {
         llama_batch_ext_clear(batch_);
         for (int i = 0; i < n; i++) {
@@ -294,7 +302,7 @@ class Translator {
         if (same < kv_.size() && !forget_from((int) same)) same = 0;
         read_ = (int) (said.size() - same);
 
-        // All but the last few hundred pieces of a long prompt need no prediction.
+        // Only the last batch of a long prompt needs logits.
         Tokens next(said.begin() + same, said.end());
         while (next.size() > 400) {
             const int rc = feed(next.data(), 256, 0);
@@ -302,7 +310,7 @@ class Translator {
             next.erase(next.begin(), next.begin() + 256);
         }
 
-        size_t at = 0;               // place in the earlier text
+        size_t at = 0;               // position in the draft
         bool   together = !old.empty();
         int    length = kCheckFirst;
         for (;;) {
@@ -327,7 +335,8 @@ class Translator {
                 if (full(r)) break;
             }
             accepted_ += std::min(agreed, check);
-            // Without its past the model would go on with something else. It never happened with these models.
+            // Without its preceding context the model would continue unrelated text, so the request fails and the
+            // process is replaced.
             if (agreed < check && !forget_from((int) kv_.size() - (check - agreed))) return 3;
             if (llama_vocab_is_eog(vocab_, t)) return 0;
             if (full(r)) return 1;
@@ -338,11 +347,11 @@ class Translator {
         }
     }
 
-    // After the model wrote `t`: does the earlier text go on from here, perhaps a little further on?
+    // After the model generated `t`, checks whether the draft continues from here or from a nearby position.
     bool meet(const Tokens & old, size_t & at, const Tokens & said, llama_token t) const {
         for (size_t i = at; i < old.size() && i < at + kReach; i++) {
             if (old[i] != t) continue;
-            // One common piece may be chance; the further away, the more is asked for.
+            // A single common token may be a coincidence, so the required match length grows with the distance.
             if (i > at + 3 && !(i > 0 && said.size() > 1 && old[i - 1] == said[said.size() - 2])) continue;
             at = i + 1;
             return at < old.size();
@@ -358,7 +367,7 @@ class Translator {
     bool                gpu_ = false;
     size_t              warmed_ = 0;
     ggml_threadpool_t   frugal_ = nullptr, free_ = nullptr, attached_ = nullptr;
-    Tokens              kv_;     // what the model has read, piece by piece
+    Tokens              kv_;     // tokens in the KV cache
     std::string         text_;
     int                 read_ = 0, steps_ = 0, checked_ = 0, accepted_ = 0, written_ = 0, characters_ = 0;
 };
@@ -383,8 +392,8 @@ int main(int argc, char ** argv) {
         arg.push_back(s);
     }
     llama_log_set([](ggml_log_level l, const char * t, void *) { if (l == GGML_LOG_LEVEL_ERROR && !g_give_up) fputs(t, stderr); }, nullptr);
-    // After a step the worker threads wait actively for the next one. The library asks for 200 ms of that. Requests are
-    // short here and pauses long, so nearly all of it would be wasted.
+    // After each step the OpenMP workers spin while waiting for the next one, 200 ms by default. Requests are short
+    // and pauses are long here, so most of that time would be wasted energy.
     if (!getenv("KMP_BLOCKTIME")) _putenv_s("KMP_BLOCKTIME", "1");
     ggml_backend_load_all();
     llama_backend_init();

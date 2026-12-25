@@ -16,9 +16,12 @@ function freeBytes(path: string): number {
   }
 }
 
-/** Folders this app would have chosen before, on any drive. Found again when the settings are lost: the one used last. */
+/**
+ * Default data folders on all drives, used to locate existing data if the settings are lost. Returns the most
+ * recently used one.
+ */
 function knownDataDir(): string | null {
-  // A test with a profile of its own must never get hold of real recordings.
+  // A test profile must never access real recordings.
   if (process.env.LECTURIEND_USER_DATA) return null
   const own = join(app.getPath('userData'), 'data')
   const all = [own, ...Array.from({ length: 26 }, (_, i) => join(String.fromCharCode(65 + i) + ':\\', 'LecturiendData'))]
@@ -28,8 +31,8 @@ function knownDataDir(): string | null {
 }
 
 /**
- * Models take several gigabytes, so by default they go to the drive the app was
- * installed on when that is not the system drive, else to the roomiest other drive.
+ * Models require several gigabytes. The default location is the installation drive unless it is the system drive,
+ * otherwise the drive with the most free space.
  */
 export function suggestDataDir(): string {
   const system = (process.env.SystemDrive ?? 'C:').toUpperCase()
@@ -86,8 +89,10 @@ function read(path: string): Partial<Settings> | null {
 }
 
 /**
- * The settings say where recordings and transcripts are, so losing them would look like losing those. The last good file
- * is kept beside it, a damaged one is put aside, and without either the usual places are searched.
+ * Loads the settings with recovery.
+ *
+ * The settings contain the location of all recordings and transcripts, so losing them would appear as data loss. The last
+ * valid file is kept as a backup, a damaged one is set aside, and if neither is usable, the default folders are searched.
  */
 export function getSettings(): Settings {
   if (current) return current
@@ -101,7 +106,7 @@ export function getSettings(): Settings {
     }
   } else {
     if (existsSync(file())) {
-      log('settings', 'damaged, using the copy')
+      log('settings', 'settings file damaged, restored from backup')
       try {
         renameSync(file(), join(dirname(file()), `settings.damaged-${Date.now()}.json`))
       } catch (e) {
@@ -122,7 +127,7 @@ function write(s: Settings): void {
   renameSync(tmp, file())
 }
 
-/** Takes effect at once, even if the disk is full and the file cannot be written; the next change tries again. */
+/** Applies changes immediately, even if the file cannot be written; the next change retries. */
 export function saveSettings(patch: Partial<Settings>): Settings {
   const s = getSettings()
   current = cleanSettings({ ...s, ...patch, overlay: { ...s.overlay, ...patch.overlay } }, s)
@@ -134,7 +139,7 @@ export function saveSettings(patch: Partial<Settings>): Settings {
   return current
 }
 
-/** Where the data is must not be wrong after a restart, so here a failure to write counts. */
+/** Persists the data folder. A wrong location after a restart is not acceptable, so write errors are propagated. */
 export function saveDataDir(dataDir: string): void {
   const next = { ...getSettings(), dataDir }
   write(next)

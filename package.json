@@ -2,13 +2,15 @@
   "name": "lecturiend",
   "productName": "Lecturiend",
   "version": "0.2.0-rc.1",
-  "description": "Free, fully offline real-time lecture transcription and translation",
+  "description": "Offline real-time speech recognition, simultaneous translation and audio/video transcription for Windows",
   "license": "MIT",
   "author": "Sylvan24",
   "repository": {
     "type": "git",
     "url": "https://github.com/Sylvan24/Lecturiend.git"
   },
+  "homepage": "https://github.com/Sylvan24/Lecturiend#readme",
+  "bugs": "https://github.com/Sylvan24/Lecturiend/issues",
   "private": true,
   "type": "module",
   "main": "out/main/index.js",

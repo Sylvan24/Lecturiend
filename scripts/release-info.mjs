@@ -1,4 +1,4 @@
-// Describes a finished build: what is inside (CycloneDX), and the checksums of the files to hand out.
+// Generates the software bill of materials (CycloneDX) and the SHA-256 checksums of the release files.
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -28,7 +28,7 @@ const transcribe = /COMMIT = '(\w+)'/.exec(read('scripts/build-recognizer.mjs'))
 const miniaudio = /miniaudio - v([\d.]+)/.exec(read('native/third_party/miniaudio.h'))?.[1]
 const vorbis = /stb_vorbis[^\n]*v([\d.]+)|Ogg Vorbis audio decoder - v([\d.]+)/.exec(read('native/third_party/stb_vorbis.c'))
 const native = [
-  { type: 'framework', name: 'electron', version: lock['node_modules/electron'].version, purl: `pkg:npm/electron@${lock['node_modules/electron'].version}`, licenses: license('MIT'), description: 'Contains Chromium and Node.js; their licences are in LICENSES.chromium.html beside the program.' },
+  { type: 'framework', name: 'electron', version: lock['node_modules/electron'].version, purl: `pkg:npm/electron@${lock['node_modules/electron'].version}`, licenses: license('MIT'), description: 'Contains Chromium and Node.js; their licenses are in LICENSES.chromium.html beside the program.' },
   { type: 'library', name: 'llama.cpp', version: llama, purl: `pkg:github/ggml-org/llama.cpp@${llama}`, licenses: license('MIT') },
   ...[['boringssl', 'Apache-2.0'], ['cpp-httplib', 'MIT'], ['nlohmann-json', 'MIT'], ['wuffs', 'Apache-2.0 OR MIT'], ['xxhash', 'BSD-2-Clause'], ['rotate-bits', 'MIT']]
     .map(([name, id]) => ({ type: 'library', name, version: `as in llama.cpp ${llama}`, licenses: license(id) })),
@@ -38,7 +38,7 @@ const native = [
   { type: 'library', name: 'stb_vorbis', version: vorbis?.[1] ?? vorbis?.[2] ?? 'see source', licenses: licensed('Public domain or MIT') },
   { type: 'library', name: 'GCC runtime libraries', version: 'as installed with the compiler', licenses: license('GPL-3.0-only WITH GCC-exception-3.1') },
   { type: 'library', name: 'LLVM OpenMP runtime', version: `as in llama.cpp ${llama}`, licenses: license('Apache-2.0 WITH LLVM-exception') },
-  { type: 'library', name: 'Microsoft Visual C++ Runtime', version: '14', licenses: licensed('Microsoft Visual Studio licence terms, redistributable') }
+  { type: 'library', name: 'Microsoft Visual C++ Runtime', version: '14', licenses: licensed('Microsoft Visual Studio license terms, redistributable') }
 ]
 const field = (block, name) => new RegExp(`${name}: '([^']+)'`).exec(block)?.[1]
 const models = read('src/shared/catalog.ts').split(/\n  \{\n/).slice(1).filter((b) => field(b, 'sha256')).map((b) => ({

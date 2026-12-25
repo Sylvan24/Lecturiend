@@ -1,4 +1,4 @@
-/** What an error says, without the file it is about: its name may be the title of a lecture. */
+/** Returns the message of an error without the affected path, because a file name may contain the title of a lecture. */
 export function textOf(what: unknown): string {
   if (!(what instanceof Error)) return String(what)
   const { path, dest } = what as { path?: unknown; dest?: unknown }
@@ -7,7 +7,7 @@ export function textOf(what: unknown): string {
   return text
 }
 
-/** Makes a technical message fit for a log: short, on few lines, without the name of the user in paths. */
+/** Prepares a technical message for the log: limited length, few lines, no user name in paths. */
 export function clean(text: string, home: string): string {
   const slashes = [home, home.replaceAll('\\', '/'), home.replaceAll('\\', '\\\\')]
   let out = text

@@ -1,9 +1,8 @@
 import type { GlossaryTerm } from './types'
 
 /**
- * Starter glossaries (English -> Simplified Chinese). They hold terms that a
- * general model tends to mishear, or that have one fixed translation in
- * textbooks but another in everyday language ("recall", "ring", "stress").
+ * Built-in glossaries (English to Simplified Chinese). They contain terms that a general model tends to misrecognize,
+ * or whose textbook translation differs from everyday language ("recall", "ring", "stress").
  */
 const parse = (s: string): GlossaryTerm[] =>
   s

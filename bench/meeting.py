@@ -39,7 +39,7 @@ print(f"character error rate {100 * cer.wer:.1f} % (left out {100 * cer.deletion
 
 names = sorted({r[2] for r in ref})
 ids = sorted({s.get("spk") or 0 for s in segs} | {0})
-at = np.zeros(n + 1, int)  # caption speaker at every 10 ms, 0 = none
+at = np.zeros(n + 1, int)  # caption speaker for every 10 ms, 0 = none
 for s in segs:
     at[int(s["t0"] / 10):int(s["t1"] / 10)] = s.get("spk") or 0
 votes = np.zeros((len(names), len(ids)), int)
@@ -51,8 +51,8 @@ i, j = linear_sum_assignment(-real)
 right = real[i, j].sum()
 print(f"characters with the right speaker {100 * right / total:.1f} %  wrong {100 * (real.sum() - right) / total:.1f} %  unattributed {100 * votes[:, 0].sum() / total:.1f} %  voices {len(ids) - 1}")
 
-# The same question without guessing when a character was said: characters are matched by the text itself.
-# Characters that are in no caption count as unattributed, so this can also be the lower figure.
+# Text-based variant of the metric that does not depend on character timing: characters are matched by the text
+# itself. Characters that occur in no caption count as unattributed, so this value can also be the lower one.
 said = [(x, r[2]) for r in ref for x in r[3] if x not in filler]
 shown = [(x, s.get("spk") or 0) for s in segs for x in chars(s["src"]) if x not in filler]
 match = np.zeros((len(names), len(ids)), int)

@@ -10,7 +10,7 @@ files:
   - out/renderer/**
   - package.json
   - '!**/*.{map,md,d.ts,d.mts}'
-  # Only the Node build of PDF.js and its character maps are used.
+  # Only the Node.js build of PDF.js and its character maps are required.
   - '!node_modules/pdfjs-dist/{build,web,types,wasm,image_decoders,iccs,standard_fonts}/**'
   - '!node_modules/pdfjs-dist/legacy/{web,image_decoders}/**'
   - '!node_modules/pdfjs-dist/legacy/build/*.min.mjs'
@@ -25,14 +25,14 @@ extraResources:
   - { from: resources/llama, to: llama }
   - { from: resources/vcruntime, to: llama }
   - { from: resources/licenses, to: licenses }
-# App-local Visual C++ runtime, so nothing has to be installed system-wide.
+# App-local deployment of the Visual C++ runtime; no system-wide installation required.
 extraFiles:
   - { from: resources/vcruntime, to: . }
 electronLanguages: [en-US, zh-CN]
-# Nothing is uploaded and the app does not update itself, so no update addresses are written.
+# Releases are uploaded manually, and the application has no automatic updater.
 publish: null
-# The finished program is Lecturiend and nothing else: it cannot be used to run other scripts, and runs only the code it was
-# packed with. The inspector stays, because scripts/smoke.mjs drives the packaged app through it.
+# Hardening: the executable cannot run arbitrary scripts and loads only the integrity-checked archive.
+# Inspector arguments remain enabled, because scripts/smoke.mjs requires them to test the packaged application.
 electronFuses:
   runAsNode: false
   enableNodeOptionsEnvironmentVariable: false
@@ -48,6 +48,6 @@ nsis:
   artifactName: Lecturiend-Setup-${version}.${ext}
   installerLanguages: [zh_CN, en_US]
   deleteAppDataOnUninstall: false
-  # Installs for one user and never updates itself, so it needs no helper for administrator rights.
+  # Per-user installation without automatic updates does not require the elevation helper.
   packElevateHelper: false
   include: build/installer.nsh

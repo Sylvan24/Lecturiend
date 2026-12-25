@@ -7,7 +7,7 @@ export interface ImportResult {
   kind: 'terms' | 'material'
   name: string
   terms: GlossaryTerm[]
-  /** Why the file could not be read. */
+  /** Reason why the file could not be read. */
   problem?: 'encrypted' | 'too-large' | 'old-format'
 }
 
@@ -17,9 +17,9 @@ export interface RuntimeSnapshot {
   sessionId: string | null
   overlayVisible: boolean
   look: Look
-  /** Tier in use after resolving "auto". */
+  /** Active tier after resolving "auto". */
   tier: TierId
-  /** A page can be opened in the middle of a lecture: after a failure, or the floating captions. */
+  /** Session state for pages opened during a lecture, such as after a reload or for the floating captions. */
   engine: EngineState
   elapsedMs: number
   capturing: boolean
@@ -27,11 +27,11 @@ export interface RuntimeSnapshot {
 }
 
 export interface Look {
-  /** Windows accent colour, #rrggbb. */
+  /** Windows accent color, #rrggbb. */
   accent: string
-  /** The window has a Mica backdrop, so the page must leave its background open. */
+  /** The window uses a Mica backdrop, so the page background must be transparent. */
   mica: boolean
-  /** On battery: nothing moves by itself, which saves about 1.7 W while captions run. */
+  /** Battery power: autonomous animations are disabled, which saves about 1.7 W while captions are running. */
   calm: boolean
 }
 
@@ -40,7 +40,7 @@ export interface UpdateResult {
   version?: string
 }
 
-/** Everything the UI may ask of the main process. Names double as IPC channels. */
+/** All operations available to renderers. Method names double as IPC channel names. */
 export interface Api {
   snapshot(): Promise<RuntimeSnapshot>
   setSettings(patch: Partial<Settings>): Promise<Settings>
@@ -55,32 +55,32 @@ export interface Api {
   pauseSession(): Promise<void>
   resumeSession(): Promise<void>
   stopSession(): Promise<void>
-  /** Stop now and complete the transcript later from the recording. */
+  /** Stops now and completes the transcript later from the recording. */
   deferSession(): Promise<void>
-  /** Transcribe the rest of an interrupted session, now or when its turn comes. */
+  /** Transcribes the remainder of an interrupted session, now or when its turn comes. */
   completeSession(id: string): Promise<void>
-  /** Transcribe media files; without paths the user picks them. */
+  /** Transcribes media files; opens the file dialog if no paths are given. */
   importMedia(paths: string[] | null): Promise<void>
   sessions(query: string): Promise<SessionInfo[]>
   segments(id: string): Promise<Segment[]>
   renameSession(id: string, title: string): Promise<void>
   deleteSession(id: string): Promise<void>
-  /** A correction by the user of the caption that was on screen (`seen`); returns it as it is saved now, or null if it is no longer there. */
+  /** Saves a user edit of the displayed caption (`seen`). Returns the saved caption, or null if it no longer exists. */
   editSegment(id: string, segment: number, change: Partial<Pick<Segment, 'src' | 'tgt' | 'spk'>>, seen: Pick<Segment, 't0'>): Promise<Segment | null>
-  /** Where sound is missing from the recording. */
+  /** Gaps in the recording. */
   gaps(id: string): Promise<Gap[]>
-  /** Bring back the transcript from before the app noted corrections. */
+  /** Restores the transcript from before edits were tracked. */
   restoreOriginal(id: string): Promise<void>
-  /** Transcribe a finished recording again with the most accurate method, keeping what the user corrected. */
+  /** Transcribes a finished recording again with the most accurate method while preserving user edits. */
   redoSession(id: string): Promise<void>
-  /** Give up a second transcript that is not running. */
+  /** Discards an inactive second transcription. */
   cancelRedo(id: string): Promise<void>
-  /** Go back to the transcript before the last one, or forward again. */
+  /** Switches between the current and the previous transcript. */
   swapPrevious(id: string): Promise<void>
   speakers(id: string): Promise<Speaker[]>
   saveSpeaker(id: string, s: Pick<Speaker, 'id' | 'name' | 'role'>): Promise<Speaker[]>
   mergeSpeakers(id: string, from: number, into: number): Promise<Speaker[]>
-  /** Keep this voice so later sessions recognise it. */
+  /** Enrolls this voice for recognition in later sessions. */
   enrolSpeaker(id: string, speaker: number): Promise<Person | null>
   people(): Promise<Person[]>
   savePerson(p: Pick<Person, 'id' | 'name' | 'role' | 'enabled'>): Promise<void>
@@ -107,17 +107,17 @@ export const API_METHODS = [
   'translateTerms', 'toggleOverlay', 'openLink', 'revealFile', 'openLogs', 'openLicenses', 'gaps', 'restoreOriginal', 'checkUpdate'
 ] as const satisfies readonly (keyof Api)[]
 
-/** Recordings that are being transcribed. */
+/** Recordings being transcribed. */
 export interface Completion {
-  /** The current one, or empty. */
+  /** The active one, or empty. */
   id: string
-  /** It is transcribed for the second time. */
+  /** Second transcription of an existing session. */
   redo: boolean
   posMs: number
   endMs: number
-  /** The sound is still being copied out of the media file. */
+  /** Audio is still being extracted from the media file. */
   reading: boolean
-  /** Sessions that follow. */
+  /** Sessions waiting in the queue. */
   queue: string[]
 }
 

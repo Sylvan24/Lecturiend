@@ -5,7 +5,7 @@ const CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]/
 export const SENTENCE_END = /[.?!。？！؟।]["'”’)]*$/
 export const CLAUSE_END = /[,;:，；：、،]$/
 
-/** Comparable units: lower-cased words, or single characters for CJK. */
+/** Comparable units: lower-case words, or single characters for CJK text. */
 export function units(s: string): string[] {
   const out: string[] = []
   for (const w of s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) {
@@ -15,7 +15,7 @@ export function units(s: string): string[] {
   return out
 }
 
-/** Edit distance over units, normalised by the longer input. 0 = same, 1 = unrelated. */
+/** Edit distance over units, normalized by the longer input. 0 = identical, 1 = unrelated. */
 export function distance(a: string, b: string): number {
   const x = units(a)
   const y = units(b)
@@ -31,7 +31,7 @@ export function distance(a: string, b: string): number {
   return prev[y.length] / Math.max(x.length, y.length)
 }
 
-/** True when a decoder got stuck repeating itself. */
+/** Detects decoder output that consists of repetitions. */
 export function isLooping(s: string): boolean {
   const u = units(s)
   for (let n = 1; n <= 8; n++) {
@@ -46,9 +46,8 @@ export function isLooping(s: string): boolean {
 }
 
 /**
- * Choose between the streaming text and the refined text. The refiner is more
- * accurate but is a language model, so on odd audio it can invent, repeat or
- * drop content; the streaming text then acts as the witness.
+ * Selects between streaming text and refined text. The refiner is more accurate but is a language model and may
+ * invent, repeat or omit content on unusual audio; the streaming text serves as the reference.
  */
 export function chooseTranscript(stream: string, refined: string): string {
   const r = refined.trim()
@@ -63,7 +62,7 @@ export function chooseTranscript(stream: string, refined: string): string {
 
 const FILLER = /(^|[\s,])(?:uh|um|uhm|erm|ah|eh|hmm|mm)(?=[\s,.?!]|$)[,]?/gi
 
-/** Drop hesitation sounds before translation; the transcript keeps them. */
+/** Removes hesitation sounds before translation; the transcript keeps them. */
 export function stripFillers(s: string): string {
   const out = s.replace(FILLER, '$1').replace(/\s+/g, ' ').replace(/\s+([,.?!])/g, '$1').replace(/^[\s,]+/, '').trim()
   return out
@@ -71,7 +70,7 @@ export function stripFillers(s: string): string {
 
 const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** Glossary entries that occur in the text, longest first, overlaps removed. */
+/** Glossary entries that occur in the text, longest first, without overlaps. */
 export function matchTerms(text: string, terms: GlossaryTerm[], limit = 12): GlossaryTerm[] {
   const hits: GlossaryTerm[] = []
   let rest = text
@@ -96,13 +95,13 @@ export function commonPrefix(a: string, b: string): string {
   return a.slice(0, i)
 }
 
-/** The recogniser emits word pieces, so the last word of live text may be cut short. */
+/** The recognizer emits word pieces, so the last word of live text may be incomplete. */
 export function dropOpenWord(s: string): string {
   if (/[^\p{L}\p{N}]$/u.test(s) || CJK.test(s.slice(-1))) return s
   return s.replace(/\s*\S+$/u, '')
 }
 
-/** Hide the least reliable end of a live translation; it is what changes most. */
+/** Hides the least reliable end of a live translation, which changes most often. */
 export function maskTail(s: string): string {
   if (CJK.test(s)) return s.slice(0, Math.min(Math.floor(s.length / 2), s.length - 3 > 0 ? s.length - 3 : 0))
   const words = s.match(/\s*\S+/gu) ?? []
@@ -110,8 +109,8 @@ export function maskTail(s: string): string {
 }
 
 /**
- * Cutting audio between two run-together words can clip a short first or last
- * word ("the", "all"). The streaming text heard it, so put it back.
+ * Cutting audio between two connected words may remove a short first or last word ("the", "all"). If the streaming
+ * text contains it, it is restored.
  */
 export function repairEdges(stream: string, refined: string): string {
   const s = units(stream)
@@ -134,7 +133,7 @@ export function repairEdges(stream: string, refined: string): string {
 }
 
 const WIDE: Record<string, string> = { ',': '，', '.': '。', '?': '？', '!': '！', ';': '；', ':': '：' }
-/** Some models write Chinese with Latin punctuation. Numbers such as 3.5 stay as they are. */
+/** Some models write Chinese with Latin punctuation. Numbers such as 3.5 are left unchanged. */
 export const widePunctuation = (s: string): string =>
   s.replace(/([\u3040-\u30ff\u3400-\u9fff])([,.?!;:])(?=\s*(?:[\u3040-\u30ff\u3400-\u9fff]|$))\s*/gu, (_, a: string, b: string) => a + WIDE[b])
 
@@ -151,7 +150,7 @@ function similarity(a: string, b: string): number {
   return 1 - prev[b.length] / Math.max(a.length, b.length, 1)
 }
 
-/** Pairs of positions that hold the same unit in both lists, in order. */
+/** Pairs of positions with equal units in both lists, in order. */
 function anchors(a: string[], b: string[]): [number, number][] {
   const w = b.length + 1
   const len = new Uint16Array((a.length + 1) * w)
@@ -175,27 +174,26 @@ interface Piece {
 const pieces = (s: string): Piece[] =>
   [...s.matchAll(/[\u3040-\u30ff\u3400-\u9fff]|(?:(?![\u3040-\u30ff\u3400-\u9fff])[\p{L}\p{N}\-])+/gu)].map((m) => ({ key: letters(m[0]), from: m.index, to: m.index + m[0].length }))
 
-/** How alike a term and what the refiner wrote instead must be when the stream heard the term. */
+/** Minimum similarity between a term and the refined text if the stream contains the term. */
 const TERM_LIKENESS = 0.45
-/** Without the stream: a long word that fell apart into several ("Kenya Rwanda" for "Kinyarwanda"). */
+/** Minimum similarity without support from the stream, for a long word that was split ("Kenya Rwanda" for "Kinyarwanda"). */
 const BROKEN_LIKENESS = 0.75
 const BROKEN_FROM = 8
 
-/** "KinyaBERT" and "NLP" are written like no ordinary word; "Semantic" is only a word with a capital. */
+/** Distinguishes terms with unusual capitalization ("KinyaBERT", "NLP") from ordinary capitalized words ("Semantic"). */
 const distinct = (s: string): boolean => /\p{L}.*\p{Lu}/u.test(s)
 const startsSentence = (s: string, at: number): boolean => /(?:^|[.?!]["'”’)]*)\s*$/.test(s.slice(0, at))
 
 /**
- * The best refiner does not take a glossary, but the streaming recogniser does.
- * Where the stream heard a glossary term and the refiner wrote something of
- * similar spelling at the same place, the term is right. Both conditions are
- * needed: the stream alone also hears terms that were never said, and spelling
- * alone would turn ordinary words into terms.
+ * Restores glossary terms in the output of a refiner without glossary support, based on the streaming recognizer,
+ * which has it. A term is restored only if the stream contains it and the refiner wrote something with similar
+ * spelling at the same position. Both conditions are required: the stream alone also contains terms that were not
+ * spoken, and spelling alone would turn ordinary words into terms.
  */
 export function restoreTerms(stream: string, refined: string, terms: string[]): string {
   const a = pieces(stream)
   let out = refined
-  // Longest first, so that "BERT" does not break up "KinyaBERT".
+  // Longest first, so that "BERT" does not split "KinyaBERT".
   for (const term of [...terms].sort((x, y) => y.length - x.length)) {
     const want = pieces(term)
     const key = letters(term)
@@ -215,7 +213,8 @@ export function restoreTerms(stream: string, refined: string, terms: string[]): 
       for (let p = lo; p < hi; p++) {
         for (let q = p + 1; q <= Math.min(hi, p + want.length + 3); q++) {
           const text = b.slice(p, q).map((x) => x.key).join('')
-          // Chinese terms are misheard as other characters of the same sound, so only their number can agree.
+          // Chinese terms are misrecognized as other characters with the same pronunciation, so only the number of
+          // characters can be compared.
           const score = CJK.test(term) ? (text.length === key.length && hi - lo === key.length ? 1 : 0) : similarity(text, key)
           if (score > (best?.score ?? 0)) best = { from: b[p].from, to: b[q - 1].to, score }
         }
@@ -229,7 +228,7 @@ export function restoreTerms(stream: string, refined: string, terms: string[]): 
 
 const put = (s: string, at: { from: number; to: number }, term: string): string => s.slice(0, at.from) + term + s.slice(at.to)
 
-/** Terms the refiner heard but wrote in another way: "Kinya Bert", "Bert", "BIL-STM CRF". */
+/** Terms that the refiner recognized but wrote differently: "Kinya Bert", "Bert", "BIL-STM CRF". */
 function joinTerm(text: string, term: string, key: string, words: number): string {
   if (CJK.test(term)) return text
   let out = text
@@ -243,7 +242,7 @@ function joinTerm(text: string, term: string, key: string, words: number): strin
       if (now === term || /[.?!,;:]\s/.test(now)) continue
       const spelled = b.slice(p, q).map((x) => x.key).join('')
       const equal = spelled === key && distinct(term) && (q - p !== words || distinct(now) || (/^\p{Lu}/u.test(now) && !startsSentence(out, at.from)))
-      // Every part must belong to the term: "of Kinyarwanda" is not a broken word.
+      // Every part must belong to the term: "of Kinyarwanda" is not a split word.
       const broken =
         q - p > words && key.length >= BROKEN_FROM && spelled !== key && like(p, q) >= BROKEN_LIKENESS &&
         b.slice(p, q).every((x) => x.key.length > 2) && like(p, q) > like(p + 1, q) && like(p, q) > like(p, q - 1)

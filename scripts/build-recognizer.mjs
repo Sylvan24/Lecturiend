@@ -1,6 +1,6 @@
-// Adds glossary support for Cohere Transcribe to transcribe.cpp: builds the pinned source with our patch and
-// puts the library in the place of the published one. Everything else in that package stays as published.
-// Without a compiler the published library stays, and the app corrects terms afterwards instead (restoreTerms).
+// Adds glossary support for Cohere Transcribe to transcribe.cpp: builds the pinned source with native/transcribe.patch and
+// replaces the published library. All other files of the package remain unchanged.
+// Without a compiler the published library is kept, and terms are corrected after recognition instead (restoreTerms).
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -10,7 +10,7 @@ const COMMIT = 'fcdf11ce393741db1bf7a84c9d3b6d74c6684866' // v0.6.0
 const patch = resolve('native/transcribe.patch')
 const pkg = resolve('node_modules/@transcribe-cpp/win32-x64-cpu-vulkan')
 const stamp = join(pkg, 'LECTURIEND')
-// Names of source files stay in the library. They must not tell where on this computer it was built.
+// Source file names are embedded in the library. The prefix map removes the local build path from them.
 const FLAGS = (src) => `-w -ffile-prefix-map=${src.replaceAll('\\', '/')}=transcribe.cpp`
 const id = createHash('sha256').update(COMMIT).update(FLAGS('')).update(readFileSync(patch, 'utf8').replace(/\r\n/g, '\n')).digest('hex')
 

@@ -5,7 +5,7 @@ const CHANNELS = ['engine', 'settings', 'download', 'session', 'speakers', 'comp
 
 contextBridge.exposeInMainWorld('api', {
   ...Object.fromEntries(API_METHODS.map((m) => [m, (...a: unknown[]) => ipcRenderer.invoke(m, ...a)])),
-  /** Where a dropped file is on disk. */
+  /** Path of a dropped file on disk. */
   pathOf: (file: File): string => webUtils.getPathForFile(file),
   on(channel: string, fn: (data: unknown) => void): () => void {
     if (!CHANNELS.includes(channel)) throw new Error('unknown channel')

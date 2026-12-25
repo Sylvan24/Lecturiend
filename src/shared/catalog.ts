@@ -12,7 +12,7 @@ export interface ModelSpec {
   license: string
 }
 
-/** Every file is pinned to a commit and a SHA-256, so a download is reproducible. */
+/** Every file is pinned to a commit and a SHA-256 checksum, which makes downloads reproducible. */
 export const MODELS: ModelSpec[] = [
   {
     id: 'vad',
@@ -48,7 +48,8 @@ export const MODELS: ModelSpec[] = [
     license: 'Apache-2.0'
   },
   {
-    // Same family, a quarter of the size and 3.4 times as fast on a processor, for one point more word errors.
+    // Same model family with a quarter of the size; 3.4 times as fast on a processor at one percentage point more
+    // word errors.
     id: 'refine-n',
     name: 'Cohere Transcribe 2.0 nano',
     role: 'refine',
@@ -60,7 +61,7 @@ export const MODELS: ModelSpec[] = [
     license: 'Apache-2.0'
   },
   {
-    // For Chinese: a quarter to a third fewer wrong characters than the models above when people are far from the microphone.
+    // For Chinese: 25 to 33 % fewer character errors than the models above for far-field speech.
     id: 'refine-l',
     name: 'Qwen3-ASR 1.7B',
     role: 'refine',
@@ -144,9 +145,9 @@ export interface Tier {
   models: { vad: string; stream: string; refine: string; mt: string; diar: string; voice: string }
   gpu: boolean
   liveTranslation: boolean
-  /** Dedicated video memory needed, in MiB, including working buffers. */
+  /** Required dedicated video memory in MiB, including working buffers. */
   minVramMiB: number
-  /** The same without the second recognition pass. */
+  /** Required video memory without the second recognition pass. */
   leanVramMiB: number
 }
 
@@ -192,32 +193,32 @@ export const model = (id: string): ModelSpec => {
 }
 
 /**
- * The second pass for Chinese. In English the Cohere models are better, in Chinese meetings these are
- * (RESEARCH.md, 25). They do not know when a word was said, so files need a Cohere model as well.
+ * Second-pass models for Chinese. The Cohere models are more accurate in English, these in Chinese meetings
+ * (docs/RESEARCH.md, 25). They do not provide word timestamps, so files require a Cohere model as well.
  */
 export const REFINE_ZH: Record<TierId, string> = { quality: 'refine-l', balanced: 'refine-l', light: 'refine-s', cpu: 'refine-s' }
 
-/** Models a session can do without. */
+/** Models that are not strictly required for a session. */
 export const isOptional = (m: ModelSpec): boolean => m.role === 'diar' || m.role === 'voice' || m.role === 'refine'
 
 /**
- * Which second-pass model to use of those on disk. Nobody waits for a file, so there accuracy decides;
- * live, the tier decides. Models of earlier versions are better than none.
+ * Selects a second-pass model from those installed. Files prefer accuracy; live sessions follow the tier. Models of
+ * earlier versions remain usable.
  */
 export function pickRefiner(tier: TierId, batch: boolean, installed: (id: string) => boolean, srcLang = 'en'): string | undefined {
   const order = [batch ? 'refine' : TIERS[tier].models.refine, 'refine', 'refine-n', 'refine-l', 'refine-s']
-  // Live on a processor it would double the wait for the final text, from 1.4 to 3.1 s.
+  // In live sessions on a processor it would increase the delay of final text from 1.4 to 3.1 s.
   if (srcLang === 'zh' && !batch && TIERS[tier].gpu) order.unshift(REFINE_ZH[tier])
-  // With a second model for the words, the first one only has to time them.
+  // If a second model supplies the words, the first one only provides timestamps.
   if (batch && pickWording(tier, installed, srcLang)) order.unshift('refine-n')
   return order.find(installed)
 }
 
-/** Live Chinese on a processor: the slower, better model for the sentences on which the two quick ones disagree. */
+/** Live Chinese on a processor: slower, more accurate model for sentences on which the two fast ones disagree. */
 export const pickJudge = (installed: (id: string) => boolean, srcLang: string): string | undefined =>
   srcLang === 'zh' ? [REFINE_ZH.cpu].find(installed) : undefined
 
-/** For files in Chinese: the model whose words are used, with the times of the one above. */
+/** Files in Chinese: model that supplies the words, aligned to the timestamps of the one above. */
 export function pickWording(tier: TierId, installed: (id: string) => boolean, srcLang: string): string | undefined {
   if (srcLang !== 'zh' || !['refine', 'refine-n'].some(installed)) return undefined
   return (TIERS[tier].gpu ? ['refine-l', 'refine-s'] : ['refine-s']).find(installed)
@@ -227,17 +228,16 @@ export const tierModels = (t: TierId, srcLang = 'en'): ModelSpec[] =>
   [...Object.values(TIERS[t].models), ...(srcLang === 'zh' ? [REFINE_ZH[t]] : [])].map(model)
 
 /**
- * The 7B translator scored no better than the 1.8B one on our lecture test set,
- * took twice as long and 3 GB more. With 12 GB of video memory, that headroom is
- * worth more to whatever else is running, so "automatic" asks for more than the
- * tier strictly needs.
+ * On the lecture test set, the 7B translator was not better than the 1.8B one, took twice as long and required 3 GB
+ * more. Automatic selection therefore requires more memory than the tier itself, which leaves headroom on 12 GB
+ * cards.
  */
 const AUTO_QUALITY_MIB = 15000
 
-/** Pick a tier from the largest dedicated GPU. Integrated GPUs share slow memory, so they use the CPU tier. */
+/** Selects a tier based on the largest dedicated GPU. Integrated GPUs share slow system memory and use the CPU tier. */
 export function recommendTier(dedicatedVramMiB: number): TierId {
   for (const id of ['quality', 'balanced', 'light'] as const) {
-    // A 4 GB card runs the light tier without its second pass, still far faster than the processor.
+    // A 4 GB card runs the light tier without the second pass, which is still much faster than a processor.
     const need = { quality: AUTO_QUALITY_MIB, balanced: TIERS.balanced.minVramMiB, light: TIERS.light.leanVramMiB }[id]
     if (dedicatedVramMiB >= need) return id
   }

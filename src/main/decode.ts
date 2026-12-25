@@ -4,19 +4,25 @@ import { rmSync } from 'node:fs'
 import type { ErrorCode } from '../shared/types'
 import { bin } from './paths'
 
-/** What Windows plays with the codecs it comes with, and Ogg, which the helper reads. Offered in the file dialog; anything else may be dropped in. */
+/**
+ * Formats supported by the codecs of Windows, plus Ogg, which the helper demuxes itself. Used as the filter of the
+ * file dialog; other files may still be dropped.
+ */
 export const MEDIA_EXTENSIONS = ['mp3', 'm4a', 'aac', 'wav', 'flac', 'wma', 'mp4', 'm4v', 'mov', 'mkv', 'webm', 'avi', 'wmv', '3gp', 'mpg', 'mpeg', 'ts', 'ogg', 'oga', 'opus']
 
-/** A network drive that went away, or a codec that hangs: progress is reported five times a second. */
+/** Timeout for a disconnected network drive or a blocked codec. Progress is normally reported five times per second. */
 const STALL_MS = 60_000
 
 export interface Decoding {
-  /** Length of the sound in ms, or why there is none; null after stop(). `damaged`: the file could only be read up to there. */
+  /**
+   * Duration of the audio in ms, or the reason for its absence; null after stop(). `damaged`: the file was readable
+   * only up to this position.
+   */
   result: Promise<{ ms: number; damaged: boolean } | ErrorCode | null>
   stop(): void
 }
 
-/** Copy the sound of a media file into a 16 kHz mono WAV. The file itself is only read. */
+/** Extracts the audio of a media file into a 16 kHz mono WAV file. The source file is opened read-only. */
 export function decodeMedia(from: string, to: string, onProgress: (ms: number, total: number) => void): Decoding {
   const p = spawn(bin('bin', 'lecturiend-helper.exe'), ['decode', from, to], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] })
   let ms = 0
@@ -39,15 +45,15 @@ export function decodeMedia(from: string, to: string, onProgress: (ms: number, t
       // Not a status line.
     }
   })
-  // The helper may be gone already when stop() closes its input.
+  // The helper may have exited before stop() closes its input.
   p.stdin.on('error', () => {})
   const result = new Promise<{ ms: number; damaged: boolean } | ErrorCode | null>((done) => {
     p.on('error', () => done('import-failed'))
-    // "close" comes after the last status line, "exit" may not.
+    // "close" is emitted after the last status line; "exit" may precede it.
     p.on('close', (code) => {
       clearTimeout(timer)
       const ok = !stopped && code === 0 && ms > 0
-      // Half a copy is of no use and takes space.
+      // Remove the incomplete copy, which is of no use.
       if (!ok) rmSync(to, { force: true, maxRetries: 5, retryDelay: 50 })
       done(stopped ? null : ok ? { ms, damaged } : code === 7 ? 'import-disk' : 'import-failed')
     })
