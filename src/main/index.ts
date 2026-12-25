@@ -8,6 +8,7 @@ import { Readable } from 'node:stream'
 import { promisify } from 'node:util'
 import type { Api } from '../shared/api'
 import { model, TIERS } from '../shared/catalog'
+import { TERM_PACKS } from '../shared/packs'
 import type { AudioDevice, GlossaryTerm, Speaker } from '../shared/types'
 import { compareVersions } from '../shared/version'
 import { Translator } from '../engine/translator'
@@ -20,6 +21,7 @@ import { extractChineseTerms, extractTerms, MaterialError, parseGlossary, readMa
 import { Downloader, isInstalled, missingFor, modelPath, modelStatus, removeModel } from './models'
 import { moveData } from './move'
 import { copyFor, folderState, renew, troubleOf } from './open'
+import { fetchPack } from './packs'
 import { bin } from './paths'
 import { resolveTier, SessionRunner } from './session'
 import { ensureDataDirs, getSettings, saveDataDir, saveSettings, suggestDataDir } from './settings'
@@ -383,6 +385,29 @@ const api: Api = {
     store.deleteGlossary(id)
     runner.updateTerms()
   },
+  async termPacks() {
+    const known = new Map(store.packs().map((p) => [p.id, p]))
+    return TERM_PACKS.map((p) => known.get(p.id) ?? { id: p.id, enabled: false, terms: 0 })
+  },
+  async downloadPack(id) {
+    try {
+      const terms = await fetchPack(id, (pack, done) => push('pack', { id: pack, done }))
+      const { zh, en } = TERM_PACKS.find((p) => p.id === id)!
+      store.savePack(id, `${zh} / ${en}`, terms)
+    } catch (e) {
+      log('terms', e)
+      throw e
+    }
+    runner.updateTerms()
+  },
+  async enablePack(id, enabled) {
+    store.enablePack(id, enabled)
+    runner.updateTerms()
+  },
+  async removePack(id) {
+    store.removePack(id)
+    runner.updateTerms()
+  },
   async importTerms() {
     const r = await dialog.showOpenDialog(mainWindow()!, {
       properties: ['openFile'],
@@ -417,7 +442,7 @@ const api: Api = {
     return toggleOverlay(show)
   },
   async openLink(url) {
-    if (/^https:\/\/(huggingface\.co|github\.com)\//.test(url)) await shell.openExternal(url)
+    if (/^https:\/\/(huggingface\.co|github\.com|data\.gov\.tw)\//.test(url)) await shell.openExternal(url)
   },
   async revealFile(path) {
     if (exported.has(path)) shell.showItemInFolder(path)

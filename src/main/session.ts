@@ -314,7 +314,7 @@ export class SessionRunner {
     // Memory held by an idle engine would appear to be missing, so its existing configuration is reused.
     if (this.spare?.key !== key) await this.dropSpare()
     const setup = this.spare
-      ? { ...this.spare.setup, terms: store.activeTerms(), eco: powerMonitor.isOnBatteryPower() }
+      ? { ...this.spare.setup, terms: store.activeTerms(info.srcLang), eco: powerMonitor.isOnBatteryPower() }
       : await this.prepare({ ...s, srcLang: info.srcLang, tgtLang: info.tgtLang }, batch)
     if (!setup) {
       this.queue = []
@@ -400,7 +400,7 @@ export class SessionRunner {
       devices: { stream: card, refine: card, mt: card },
       srcLang: s.srcLang,
       tgtLang: s.tgtLang,
-      terms: this.store().activeTerms(),
+      terms: this.store().activeTerms(s.srcLang),
       liveTranslation,
       translateLater: p.translateLater,
       eco: powerMonitor.isOnBatteryPower()
@@ -816,7 +816,7 @@ export class SessionRunner {
 
   updateTerms(): void {
     if (!this.setup) return
-    this.setup.terms = this.store().activeTerms()
+    this.setup.terms = this.store().activeTerms(this.setup.srcLang)
     this.send({ type: 'set-terms', terms: this.setup.terms })
   }
 

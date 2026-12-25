@@ -111,7 +111,7 @@ export class BatchEngine extends Engine {
       this.loadRefiner(cfg, threads).then(async () => {
         // The published speech library does not accept a glossary for this model. In that case the streaming model
         // runs as well and provides the evidence for terms.
-        if (cfg.terms.length && !this.refiner!.takesTerms) await StreamRecognizer.load(cfg.models.stream, gpu, cfg.srcLang, threads).then((a) => (this.witness = this.asr = a))
+        if (cfg.terms.some((t) => !t.quiet) && !this.refiner!.takesTerms) await StreamRecognizer.load(cfg.models.stream, gpu, cfg.srcLang, threads).then((a) => (this.witness = this.asr = a))
       })
     ]
     if (cfg.models.wording) jobs.push(findGpu(cfg.devices.refine).then(async (g) => (this.wording = await Refiner.load(cfg.models.wording!, g, cfg.srcLang, threads))))
@@ -129,7 +129,7 @@ export class BatchEngine extends Engine {
     this.refiner.renew()
     this.wording?.renew()
     if (this.witness) this.asr = this.witness
-    else if (cfg.terms.length && !this.refiner.takesTerms) this.witness = this.asr = await StreamRecognizer.load(cfg.models.stream, gpu, cfg.srcLang, threads)
+    else if (cfg.terms.some((t) => !t.quiet) && !this.refiner.takesTerms) this.witness = this.asr = await StreamRecognizer.load(cfg.models.stream, gpu, cfg.srcLang, threads)
     this.vad = await Vad.load(cfg.models.vad)
   }
 

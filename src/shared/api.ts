@@ -1,5 +1,5 @@
 import type {
-  AudioDevice, CaptionMode, DownloadProgress, EngineEvent, EngineState, ExportFormat, Gap, Glossary, GlossaryTerm,
+  AudioDevice, CaptionMode, DownloadProgress, EngineEvent, EngineState, ExportFormat, Gap, Glossary, GlossaryTerm, TermPackStatus,
   HardwareInfo, ModelStatus, Person, Segment, SessionInfo, Settings, Speaker, TierId
 } from './types'
 
@@ -89,6 +89,11 @@ export interface Api {
   glossaries(): Promise<Glossary[]>
   saveGlossary(g: Glossary): Promise<void>
   deleteGlossary(id: string): Promise<void>
+  termPacks(): Promise<TermPackStatus[]>
+  /** Downloads a term list from its publisher and activates it. */
+  downloadPack(id: string): Promise<void>
+  enablePack(id: string, enabled: boolean): Promise<void>
+  removePack(id: string): Promise<void>
   importTerms(): Promise<ImportResult | null>
   translateTerms(terms: GlossaryTerm[]): Promise<GlossaryTerm[]>
   toggleOverlay(show?: boolean): Promise<boolean>
@@ -103,7 +108,7 @@ export const API_METHODS = [
   'snapshot', 'setSettings', 'devices', 'hardware', 'chooseDataDir', 'modelStatus', 'downloadModels', 'cancelDownload',
   'removeModel', 'startSession', 'pauseSession', 'resumeSession', 'stopSession', 'deferSession', 'completeSession', 'importMedia', 'sessions', 'segments', 'renameSession',
   'deleteSession', 'editSegment', 'redoSession', 'cancelRedo', 'swapPrevious', 'speakers', 'saveSpeaker', 'mergeSpeakers', 'enrolSpeaker', 'people', 'savePerson',
-  'deletePerson', 'exportSession', 'glossaries', 'saveGlossary', 'deleteGlossary', 'importTerms',
+  'deletePerson', 'exportSession', 'glossaries', 'saveGlossary', 'deleteGlossary', 'termPacks', 'downloadPack', 'enablePack', 'removePack', 'importTerms',
   'translateTerms', 'toggleOverlay', 'openLink', 'revealFile', 'openLogs', 'openLicenses', 'gaps', 'restoreOriginal', 'checkUpdate'
 ] as const satisfies readonly (keyof Api)[]
 
@@ -130,4 +135,6 @@ export interface PushEvents {
   completion: Completion | null
   overlay: boolean
   look: Look
+  /** Download of a term list, from 0 to 1. */
+  pack: { id: string; done: number }
 }

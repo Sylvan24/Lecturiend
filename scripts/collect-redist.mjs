@@ -43,6 +43,7 @@ out += part('ONNX Runtime, part of sherpa-onnx (MIT)', `Copyright (c) Microsoft 
 if (existsSync('resources/llama/LICENSE-LLVM-OpenMP')) out += part('LLVM OpenMP runtime', readFileSync('resources/llama/LICENSE-LLVM-OpenMP', 'utf8'))
 out += part('miniaudio by David Reid (public domain or MIT-0)', readFileSync('native/third_party/miniaudio.h', 'utf8').split('\n').slice(-48).join('\n').replace(/\*\//, ''))
 out += part('stb_vorbis by Sean Barrett (public domain or MIT)', readFileSync('native/third_party/stb_vorbis.c', 'utf8').split('\n').slice(-40).join('\n').replace(/\*\//, ''))
+out += part('ECDICT, source of the list of frequent words (MIT)', `Copyright (c) 2025 Linwei\n\n${MIT}`)
 out += part('Microsoft Visual C++ Runtime', 'msvcp140.dll, vcruntime140.dll and vcruntime140_1.dll are redistributed under the Microsoft Visual Studio license terms.')
 mkdirSync('resources/licenses', { recursive: true })
 writeFileSync('resources/licenses/THIRD_PARTY_NOTICES.txt', out)

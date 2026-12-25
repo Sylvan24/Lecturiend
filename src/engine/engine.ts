@@ -311,7 +311,7 @@ export class Engine {
 
   setTerms(terms: GlossaryTerm[]): void {
     this.cfg.terms = terms
-    const vocab = [...new Set(terms.map((t) => t.src.trim()).filter((s) => s.length > (/[\u3400-\u9fff]/.test(s) ? 1 : 2)))].slice(0, MAX_VOCABULARY)
+    const vocab = [...new Set(terms.filter((t) => !t.quiet).map((t) => t.src.trim()).filter((s) => s.length > (/[\u3400-\u9fff]/.test(s) ? 1 : 2)))].slice(0, MAX_VOCABULARY)
     this.vocabulary = vocab
     if (this.asr) this.asr.vocabulary = vocab
     if (this.refiner) this.refiner.vocabulary = vocab

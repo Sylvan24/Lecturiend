@@ -11,6 +11,8 @@ declare global {
 export const api = window.api
 
 export interface UiState {
+  /** Progress of running term list downloads, from 0 to 1. */
+  packLoads: Record<string, number>
   settings: Settings
   version: string
   tier: TierId
@@ -97,7 +99,7 @@ export async function initStore(): Promise<void> {
   state = {
     settings: snap.settings, version: snap.version, tier: snap.tier, sessionId: snap.sessionId, overlay: snap.overlayVisible, calm: snap.look.calm,
     engine: snap.engine, capturing: snap.capturing, segments, speakers, completion: snap.completion,
-    live: null, elapsedMs: snap.elapsedMs, speech: false, backlog: 0, stats: null, notice: null, download: null
+    live: null, elapsedMs: snap.elapsedMs, speech: false, backlog: 0, stats: null, notice: null, packLoads: {}, download: null
   }
   applyLook(snap.look)
   early.forEach((f) => f())
@@ -118,6 +120,10 @@ function listen(on: <K extends keyof PushEvents>(c: K, fn: (d: PushEvents[K]) =>
     else patch({ sessionId: null, live: null })
   })
   on('completion', (completion) => patch({ completion }))
+  on('pack', ({ id, done }) => {
+    const { packLoads } = getState()
+    if (id in packLoads) patch({ packLoads: { ...packLoads, [id]: done } })
+  })
   on('speakers', ({ id, speakers }) => {
     if (id !== getState().sessionId) return
     const known = new Set(speakers.map((s) => s.id))

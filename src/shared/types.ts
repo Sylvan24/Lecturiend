@@ -70,6 +70,15 @@ export interface HardwareInfo {
 export interface GlossaryTerm {
   src: string
   tgt: string
+  /** Used for translation only. Thousands of unspoken terms would reduce the accuracy of speech recognition. */
+  quiet?: true
+}
+
+export interface TermPackStatus {
+  id: string
+  /** Number of terms, or 0 if the list has not been downloaded. */
+  terms: number
+  enabled: boolean
 }
 
 export interface Glossary {
@@ -273,7 +282,6 @@ export interface ModelStatus {
   role: 'vad' | 'stream' | 'refine' | 'mt' | 'diar' | 'voice'
   bytes: number
   installed: boolean
-  license: string
   source: string
   usedBy: TierId[]
 }

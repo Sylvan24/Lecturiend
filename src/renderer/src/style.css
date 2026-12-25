@@ -250,6 +250,12 @@ mark { background: color-mix(in srgb, var(--accent) 16%, transparent); color: va
 .glossaries .name:hover:not(:disabled) { background: var(--hover); }
 .glossaries strong { font-weight: 500; }
 .glossaries .num { color: var(--soft); }
+.packs li { padding: 9px 4px 9px 10px; min-height: 52px; }
+.packs .about { flex: 1; min-width: 0; }
+.packs .about strong { display: block; }
+.packs .source { padding: 0; font-size: 12px; color: var(--soft); text-align: left; }
+.packs .source:hover { text-decoration: underline; }
+.packs .warn { display: block; font-size: 12px; }
 .terms { width: 100%; max-width: 860px; border-collapse: collapse; margin-bottom: 12px; }
 .terms th { text-align: left; font-weight: 500; color: var(--soft); padding: 4px 10px; position: sticky; top: 0; background: var(--popup); }
 .terms td { padding: 2px 4px 2px 0; }

@@ -70,12 +70,67 @@ export function stripFillers(s: string): string {
 
 const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** Glossary entries that occur in the text, longest first, without overlaps. */
+const WORD = /[\p{L}\p{N}]+/gu
+
+interface Entry {
+  term: GlossaryTerm
+  /** Position in the list, which decides between terms of equal length. */
+  at: number
+}
+
+/** Terms by their first word, or by their first character if the text has no word separators. */
+interface TermIndex {
+  words: Map<string, Entry[]>
+  chars: Map<string, Entry[]>
+  rest: Entry[]
+}
+
+const indexes = new WeakMap<GlossaryTerm[], TermIndex>()
+
+function indexOf(terms: GlossaryTerm[]): TermIndex {
+  const known = indexes.get(terms)
+  if (known) return known
+  const x: TermIndex = { words: new Map(), chars: new Map(), rest: [] }
+  const add = (m: Map<string, Entry[]>, key: string, e: Entry): void => void (m.get(key)?.push(e) ?? m.set(key, [e]))
+  terms.forEach((term, at) => {
+    if (!term.tgt || !term.src) return
+    const first = term.src.match(/^[\p{L}\p{N}]+/u)?.[0]
+    if (CJK.test(term.src)) add(x.chars, term.src[0], { term, at })
+    else if (first) add(x.words, first.toLowerCase(), { term, at })
+    else x.rest.push({ term, at })
+  })
+  indexes.set(terms, x)
+  return x
+}
+
+/** Terms that may occur in the text, longest first. Downloaded lists contain thousands of entries. */
+function candidates(text: string, terms: GlossaryTerm[]): GlossaryTerm[] {
+  const x = indexOf(terms)
+  const lower = text.toLowerCase()
+  const words = new Set<string>()
+  for (const [w] of lower.matchAll(WORD)) {
+    words.add(w)
+    if (w.endsWith('s')) words.add(w.slice(0, -1))
+    if (w.endsWith('es')) words.add(w.slice(0, -2))
+  }
+  const found = [...x.rest]
+  for (const w of words) found.push(...(x.words.get(w) ?? []))
+  if (x.chars.size) for (const c of new Set(text)) found.push(...(x.chars.get(c) ?? []))
+  return found
+    // Compiling an expression takes up to one millisecond, which is avoided for terms that do not occur.
+    .filter((e) => lower.includes(e.term.src.toLowerCase()))
+    .sort((a, b) => b.term.src.length - a.term.src.length || a.at - b.at)
+    .map((e) => e.term)
+}
+
+/**
+ * Glossary entries that occur in the text, longest first, without overlaps. The index is kept as long as the list, which
+ * must not be modified after its first use.
+ */
 export function matchTerms(text: string, terms: GlossaryTerm[], limit = 12): GlossaryTerm[] {
   const hits: GlossaryTerm[] = []
   let rest = text
-  for (const t of [...terms].sort((a, b) => b.src.length - a.src.length)) {
-    if (!t.tgt || !t.src) continue
+  for (const t of candidates(text, terms)) {
     const re = CJK.test(t.src)
       ? new RegExp(escape(t.src), 'gu')
       : new RegExp(`(?<![\\p{L}\\p{N}])${escape(t.src)}(?:s|es)?(?![\\p{L}\\p{N}])`, /^[A-Z0-9]{2,5}$/.test(t.src) ? 'gu' : 'giu')

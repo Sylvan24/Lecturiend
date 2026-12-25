@@ -37,6 +37,16 @@ const toSegment = (r: Row): Segment => ({
 export const SCHEMA = 1
 const TERM_MAX = 200
 const TERMS_MAX = 5000
+/** Prefix of downloaded term lists in the table of glossaries. */
+const PACK = 'pack:'
+
+const HAN = /[\u3400-\u9fff]/
+
+/** Term lists are written from English to Chinese. They are reversed for a lecture in Chinese, and vice versa. */
+function directed(t: GlossaryTerm, srcLang: string): GlossaryTerm {
+  const reversed = srcLang === 'zh' ? !HAN.test(t.src) && HAN.test(t.tgt) : HAN.test(t.src) && !!t.tgt && !HAN.test(t.tgt)
+  return reversed ? { ...t, src: t.tgt, tgt: t.src } : t
+}
 
 /** The database was created by a later version and may contain data that this version would lose. */
 export class NewerDatabase extends Error {}
@@ -650,7 +660,7 @@ export class Store {
     const state = new Map(
       (this.db.prepare('SELECT id, enabled FROM builtin_state').all() as Row[]).map((r) => [r.id, r.enabled === 1])
     )
-    const own = (this.db.prepare('SELECT * FROM glossaries ORDER BY name').all() as Row[]).map((r) => ({
+    const own = (this.db.prepare(`SELECT * FROM glossaries WHERE id NOT LIKE '${PACK}%' ORDER BY name`).all() as Row[]).map((r) => ({
       id: r.id as string,
       name: r.name as string,
       enabled: r.enabled === 1,
@@ -689,12 +699,41 @@ export class Store {
     this.db.prepare('DELETE FROM glossaries WHERE id = ?').run(id)
   }
 
-  /** User-defined terms come first, so that they are kept when the vocabulary is truncated. */
-  activeTerms(): GlossaryTerm[] {
+  packs(): { id: string; enabled: boolean; terms: number }[] {
+    const rows = this.db.prepare(`SELECT id, enabled, json_array_length(terms) AS n FROM glossaries WHERE id LIKE '${PACK}%'`).all() as Row[]
+    return rows.map((r) => ({ id: (r.id as string).slice(PACK.length), enabled: r.enabled === 1, terms: r.n as number }))
+  }
+
+  savePack(id: string, name: string, terms: GlossaryTerm[]): void {
+    this.db
+      .prepare(
+        `INSERT INTO glossaries VALUES (?, ?, 1, ?)
+         ON CONFLICT (id) DO UPDATE SET name = excluded.name, enabled = 1, terms = excluded.terms`
+      )
+      .run(PACK + id, name, JSON.stringify(terms))
+  }
+
+  enablePack(id: string, enabled: boolean): void {
+    this.db.prepare('UPDATE glossaries SET enabled = ? WHERE id = ?').run(enabled ? 1 : 0, PACK + id)
+  }
+
+  removePack(id: string): void {
+    this.deleteGlossary(PACK + id)
+  }
+
+  /**
+   * Terms for a lecture in the given language. User-defined terms take precedence and come first, so that they are kept
+   * when the vocabulary is truncated. Downloaded lists come last and are used for translation only.
+   */
+  activeTerms(srcLang: string): GlossaryTerm[] {
+    const packs = this.db.prepare(`SELECT terms FROM glossaries WHERE enabled = 1 AND id LIKE '${PACK}%' ORDER BY id`).all() as Row[]
+    const all = [
+      ...this.glossaries().filter((g) => g.enabled).flatMap((g) => g.terms),
+      ...packs.flatMap((r) => readTerms(r.terms as string).map((t) => ({ ...t, quiet: true as const })))
+    ]
     const seen = new Set<string>()
-    return this.glossaries()
-      .filter((g) => g.enabled)
-      .flatMap((g) => g.terms)
+    return all
+      .map((t) => directed(t, srcLang))
       .filter((t) => !seen.has(t.src.toLowerCase()) && seen.add(t.src.toLowerCase()))
   }
 }

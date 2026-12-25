@@ -9,6 +9,10 @@ import { Confirm, Row, Segmented, Switch } from './ui'
 const TIER_IDS: TierId[] = ['quality', 'balanced', 'light', 'cpu']
 const tierKey = (t: TierId): Key => ({ quality: 'tierQuality', balanced: 'tierBalanced', light: 'tierLight', cpu: 'tierCpu' })[t] as Key
 
+/** Qwen3-ASR is used for lectures in Chinese only. */
+const purpose = (m: ModelStatus): Key =>
+  m.id === 'refine-l' || m.id === 'refine-s' ? 'useRefineZh' : ({ vad: 'useVad', stream: 'useStream', refine: 'useRefine', mt: 'useMt', diar: 'useDiar', voice: 'useVoice' } as const)[m.role]
+
 export function useModels(): { models: ModelStatus[]; missing: ModelStatus[]; reload(): void } {
   const [models, setModels] = useState<ModelStatus[]>([])
   const phase = useStore((s) => s.download?.phase)
@@ -150,7 +154,7 @@ export function SettingsView() {
             <tr key={m.id} className={m.usedBy.includes(tier) ? '' : 'unused'}>
               <td>{m.name}</td>
               <td className="num">{gb(m.bytes)}</td>
-              <td>{m.license}</td>
+              <td>{t(purpose(m))}</td>
               <td>{t(m.installed ? 'installed' : 'notInstalled')}</td>
               <td>{m.installed && !running && <button className="link" onClick={() => setDrop(m)}>{t('remove')}</button>}</td>
             </tr>

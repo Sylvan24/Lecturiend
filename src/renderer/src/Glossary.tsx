@@ -1,12 +1,65 @@
-import { FileUp, Languages, Plus, Trash2, X } from 'lucide-react'
+import { Download, FileUp, Languages, Plus, Trash2, X } from 'lucide-react'
 import { memo, useCallback, useEffect, useState } from 'react'
-import type { Glossary, GlossaryTerm } from '../../shared/types'
+import { TERM_PACKS } from '../../shared/packs'
+import type { Glossary, GlossaryTerm, TermPackStatus } from '../../shared/types'
 import type { Key } from './i18n'
-import { api, useT } from './store'
+import { api, getState, patch, useStore, useT } from './store'
 import { morph } from './motion'
 import { Confirm, Switch } from './ui'
 
 const blank = (name = ''): Glossary => ({ id: '', name, enabled: true, builtin: false, terms: [{ src: '', tgt: '' }] })
+
+/** Term lists of publishers, downloaded on request. */
+function Packs() {
+  const t = useT()
+  const zh = useStore((s) => s.settings.uiLang === 'zh')
+  const [packs, setPacks] = useState<TermPackStatus[]>([])
+  const [failed, setFailed] = useState('')
+  // Kept in the store, because the user may leave the page during a download.
+  const loading = useStore((x) => x.packLoads)
+  const load = useCallback((): void => void api.termPacks().then(setPacks), [])
+  const running = Object.keys(loading).length
+  useEffect(load, [load, running])
+  const get = async (id: string): Promise<void> => {
+    patch({ packLoads: { ...getState().packLoads, [id]: 0 } })
+    setFailed('')
+    await api.downloadPack(id).catch(() => setFailed(id))
+    const { [id]: _, ...rest } = getState().packLoads
+    patch({ packLoads: rest })
+  }
+  return (
+    <ul className="glossaries packs">
+      {TERM_PACKS.map((p) => {
+        const have = packs.find((x) => x.id === p.id)
+        const done = loading[p.id] as number | undefined
+        const size = p.files.reduce((a, f) => a + f.bytes, 0) / 1e6
+        const name = zh ? p.zh : p.en
+        return (
+          <li key={p.id}>
+            <div className="about">
+              <strong>{name}</strong>
+              <button className="source" title={p.license} onClick={() => void api.openLink(p.page)}>{t('packSource', { p: zh ? p.publisher.zh : p.publisher.en })}</button>
+              {failed === p.id && <span className="warn" role="alert">{t('packFailed')}</span>}
+            </div>
+            {done !== undefined ? <span className="num" role="status">{done < 0.995 ? t('packLoading', { p: Math.floor(done * 100) }) : t('packReading')}</span>
+              : have?.terms ? (
+                <>
+                  <span className="num">{t('terms', { n: have.terms })}</span>
+                  <button className="link" aria-label={`${t('packRemove')} ${name}`} onClick={() => void api.removePack(p.id).then(load)}>{t('packRemove')}</button>
+                  <Switch label={`${t('enabled')} ${name}`} on={have.enabled} onChange={(v) => void api.enablePack(p.id, v).then(load)} />
+                </>
+              ) : (
+                <>
+                  <span className="num">{t('packSize', { n: size < 1 ? size.toFixed(1) : Math.round(size) })}</span>
+                  <button className="btn" aria-label={`${t('packGet')} ${name}`} onClick={() => void get(p.id)}><Download size={15} /> {t('packGet')}</button>
+                </>
+              )}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
 
 export function GlossaryView() {
   const t = useT()
@@ -59,6 +112,9 @@ export function GlossaryView() {
       {message && <p className="warn" role="status">{message}</p>}
       <h2>{t('own')}</h2>
       {own.length ? list(own) : <p className="hint">{t('noOwn')}</p>}
+      <h2>{t('packs')}</h2>
+      <p className="hint wide">{t('packsHint')}</p>
+      <Packs />
       <h2>{t('builtin')}</h2>
       {active > 120 && <p className="hint">{t('tooMany')}</p>}
       {list(all.filter((g) => g.builtin))}

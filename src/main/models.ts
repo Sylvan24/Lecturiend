@@ -21,7 +21,6 @@ export const modelStatus = (dir: string, srcLang: string): ModelStatus[] =>
     role: m.role,
     bytes: m.bytes,
     installed: isInstalled(dir, m),
-    license: m.license,
     source: `https://huggingface.co/${m.repo}`,
     usedBy: (Object.keys(TIERS) as TierId[]).filter((t) => tierModels(t, srcLang).some((x) => x.id === m.id))
   }))

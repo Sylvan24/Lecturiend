@@ -289,7 +289,7 @@ describe('store', () => {
     const s = new Store(join(dir, 'b.db'), dir)
     s.saveGlossary({ id: '', name: 'Mine', enabled: true, builtin: false, terms: [{ src: 'Rank', tgt: '秩!' }, { src: ' ', tgt: 'x' }] })
     s.saveGlossary({ ...s.glossaries().find((g) => g.id === 'math')!, enabled: true })
-    const t = s.activeTerms()
+    const t = s.activeTerms('en')
     expect(t[0]).toEqual({ src: 'Rank', tgt: '秩!' })
     expect(t.filter((x) => x.src.toLowerCase() === 'rank')).toHaveLength(1)
     s.close()
