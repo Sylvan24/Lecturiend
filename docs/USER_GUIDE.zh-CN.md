@@ -2,14 +2,14 @@
 
 [English](USER_GUIDE.md) | **简体中文**
 
-本说明适用于 0.2.0。
+本说明适用于 0.2.1。
 
 ## 安装
 
-1. 将安装包的 SHA-256 与[发布说明](releases/0.2.0.md)中的值比对：
+1. 将安装包的 SHA-256 与[发布说明](releases/0.2.1.md)中的值比对：
 
    ```powershell
-   Get-FileHash .\Lecturiend-Setup-0.2.0.exe
+   Get-FileHash .\Lecturiend-Setup-0.2.1.exe
    ```
 
 2. 运行安装包。不需要管理员权限，可以选择任意安装位置。安装包没有代码签名，Windows 可能显示“已保护你的电脑”。如果校验值一致，点击“更多信息”，再点击“仍要运行”。无需关闭 Defender 或 SmartScreen。

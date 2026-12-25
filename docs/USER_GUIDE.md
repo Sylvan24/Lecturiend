@@ -2,14 +2,14 @@
 
 **English** | [简体中文](USER_GUIDE.zh-CN.md)
 
-This guide applies to version 0.2.0.
+This guide applies to version 0.2.1.
 
 ## Installation
 
-1. Compare the SHA-256 checksum of the installer with the [release notes](releases/0.2.0.md):
+1. Compare the SHA-256 checksum of the installer with the [release notes](releases/0.2.1.md):
 
    ```powershell
-   Get-FileHash .\Lecturiend-Setup-0.2.0.exe
+   Get-FileHash .\Lecturiend-Setup-0.2.1.exe
    ```
 
 2. Run the installer. Administrator rights are not required, and any installation folder can be selected. The installer is not code-signed, so Windows may display

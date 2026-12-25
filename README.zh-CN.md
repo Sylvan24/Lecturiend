@@ -11,7 +11,7 @@
 
 [![许可证：MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![平台：Windows 11 x64](https://img.shields.io/badge/platform-Windows%2011%20x64-0078d4)
-![版本：0.2.0](https://img.shields.io/badge/version-0.2.0-blue)
+![版本：0.2.1](https://img.shields.io/badge/version-0.2.1-blue)
 
 <img src="docs/images/live-zh.webp" width="860" alt="浅色主题下带说话人标注的实时双语字幕">
 
@@ -225,11 +225,11 @@ flowchart TB
 
 ## 安装
 
-1. 从 [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.2.0) 下载 `Lecturiend-Setup-0.2.0.exe`。
-2. 将安装包的 SHA-256 与[发布说明](docs/releases/0.2.0.md)中的值比对：
+1. 从 [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.2.1) 下载 `Lecturiend-Setup-0.2.1.exe`。
+2. 将安装包的 SHA-256 与[发布说明](docs/releases/0.2.1.md)中的值比对：
 
    ```powershell
-   Get-FileHash .\Lecturiend-Setup-0.2.0.exe
+   Get-FileHash .\Lecturiend-Setup-0.2.1.exe
    ```
 
 3. 运行安装包，不需要管理员权限。安装包没有代码签名，Windows SmartScreen 可能显示警告。无需关闭任何安全功能。
@@ -289,7 +289,7 @@ npm run dev
 | --- | --- |
 | [使用说明](docs/USER_GUIDE.zh-CN.md) | [系统架构](docs/ARCHITECTURE.md) |
 | [更新日志](CHANGELOG.md)（英文） | [构建与发布](docs/BUILD.md) |
-| [发布说明](docs/releases/0.2.0.md) | [性能测试](docs/BENCHMARKS.md) |
+| [发布说明](docs/releases/0.2.1.md) | [性能测试](docs/BENCHMARKS.md) |
 | [许可证](docs/LICENSES.md)（英文） | [引擎更新](docs/ENGINE.md)，[发布指南](docs/ENGINE_RELEASE.zh-CN.md)（中文） |
 | | [参与贡献](CONTRIBUTING.md) |
 

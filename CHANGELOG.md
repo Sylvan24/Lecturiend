@@ -3,6 +3,12 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org).
 
+## [0.2.1] - 2026-12-25
+
+### Fixed
+
+- After the details of the power display were opened, the window no longer reacted to the mouse, and the details could be closed only with *Esc*
+
 ## [0.2.0] - 2026-12-25
 
 First final version of the 0.2 series. It contains all changes of the two release candidates and the following ones.
