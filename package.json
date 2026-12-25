@@ -1,7 +1,7 @@
 {
   "name": "lecturiend",
   "productName": "Lecturiend",
-  "version": "0.2.0-rc.2",
+  "version": "0.2.0",
   "description": "Offline real-time speech recognition, simultaneous translation and audio/video transcription for Windows",
   "license": "MIT",
   "author": "Sylvan24",

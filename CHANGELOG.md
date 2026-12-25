@@ -3,6 +3,33 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org).
 
+## [0.2.0] - 2026-12-25
+
+First final version of the 0.2 series. It contains all changes of the two release candidates and the following ones.
+
+### Added
+
+- Updates of the engine without a new version of the application. The application now contains the public key with which the updates are signed
+- The engine workflow publishes a signed package directly after it has passed its tests
+
+### Changed
+
+- The power display names what a value covers: the estimate for Lecturiend, processor, graphics card, both together, or the discharge of the battery
+- A considerably higher processor load of other programs is deducted from the estimated power
+- The power is not measured while the screen is locked and no session is running
+
+### Fixed
+
+- The second of two consecutive sessions had no estimate of the additional power, because the idle power was measured again for each session
+- Tests of the engine, translation of terms and downloads could be measured as idle power
+- After a change between mains and battery, the power was compared with the idle power of the other source
+- An engine update was not found if the five newest versions were incompatible, or if one newer release was incomplete or not correctly signed
+- If the translation backend ended during its first computation, the session failed instead of using the second backend
+- A model that stopped early in one segment of a file, for example in music, ended the transcription of the whole file
+- A download source with a wrong file led to an unlimited number of repeated downloads
+- The input level kept moving while a session was paused
+- A session could start while the application was being closed
+
 ## [0.2.0-rc.2] - 2026-12-25
 
 ### Added

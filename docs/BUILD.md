@@ -85,7 +85,7 @@ the repository. Results are only comparable if no other program uses the GPU or 
 2. Check the affected functions in the application, and update the known limitations in the release notes.
 3. Commit, wait for CI, build the installer and verify it with `scripts/smoke.mjs`.
 4. If the native components have changed since the last engine release, increase `engineVersion` in `engine.json` before the build.
-5. After approval by the project owner: create the tag `v<version>` and publish the release with its checksums.
+5. After approval by the project owner: create the tag `v<version>` and publish the release with the installer built and tested in step 3, its checksums and its bill of materials.
 
 The update check reads the list of GitHub releases without credentials. Final versions are offered only final versions, pre-releases are also offered newer
 pre-releases. It opens the release page; the application never downloads or executes installers. Tags beginning with `engine-v` belong to the engine, which has a

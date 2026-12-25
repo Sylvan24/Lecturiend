@@ -2,14 +2,14 @@
 
 **English** | [简体中文](USER_GUIDE.zh-CN.md)
 
-This guide applies to version 0.2.0-rc.2.
+This guide applies to version 0.2.0.
 
 ## Installation
 
-1. Compare the SHA-256 checksum of the installer with the [release notes](releases/0.2.0-rc.2.md):
+1. Compare the SHA-256 checksum of the installer with the [release notes](releases/0.2.0.md):
 
    ```powershell
-   Get-FileHash .\Lecturiend-Setup-0.2.0-rc.2.exe
+   Get-FileHash .\Lecturiend-Setup-0.2.0.exe
    ```
 
 2. Run the installer. Administrator rights are not required, and any installation folder can be selected. The installer is not code-signed, so Windows may display
@@ -36,8 +36,9 @@ Microphone). The notice disappears when audio arrives again.
 **The status next to the button for floating captions** names problems with the audio: the selected device is missing and another one is in use, the microphone is silent or distorted, or audio is
 missing. When the selected device returns, it is used again automatically.
 
-**Power.** The value in the title bar shows the power of processor and graphics card. During a session it is preceded by ≈ and shows an estimate of what Lecturiend adds: the present
-power minus the idle power before the start. Start the application at least ten seconds before the lecture so that this idle power can be measured. Select the value for details. The display can be
+**Power.** The value in the title bar shows the measured power of processor and graphics card. During a session it is preceded by ≈ and shows an estimate of what Lecturiend adds: the present
+power minus the idle power before the start. Start the application at least ten seconds before the first lecture so that this idle power can be measured; a session that follows within ten minutes uses the same value.
+A considerably higher processor load of other programs is deducted, but their graphics load is included. Select the value for details and for what it covers. The display can be
 turned off in *Settings*. On computers without the required counters it does not appear.
 During the first sessions after the installation or a graphics driver update, the NVIDIA driver compiles shaders in the background, and the value is considerably higher.
 
@@ -80,7 +81,7 @@ If a database was damaged, the original is kept as `lecturiend.damaged-<date>.db
 
 - **Update:** Finish the current session and run the new installer. Transcripts and settings are preserved. The application does not update itself. Do not open the data with an
   older version afterwards.
-- **Engine:** The part that runs the models has its own version in *Settings > About*. If this build supports it, a new engine can be downloaded there and is used after a restart. If it does not
+- **Engine:** The part that runs the models has its own version in *Settings > About*. A new engine can be downloaded there and is used after a restart; the application and the models are not downloaded again. If it does not
   work, the earlier one is restored automatically; you can also select *Restore the earlier engine*.
 - **Uninstall:** Use the Windows settings. Recordings, transcripts and models are **not** deleted. To remove them, delete the data folder and `%APPDATA%\Lecturiend`.
 
