@@ -192,7 +192,7 @@ export function SettingsView() {
         hint={update && t(({ latest: 'upToDate', available: 'newVersion', error: 'updateFailed' } as const)[update.status], { v: update.version ?? '' })}
       >
         {update?.status === 'available'
-          ? <button className="btn" onClick={() => void api.openLink('https://github.com/Sylvan24/Lecturiend/releases/latest')}>{t('openRelease')}</button>
+          ? <button className="btn" onClick={() => void api.openLink('https://github.com/Sylvan24/Lecturiend/releases')}>{t('openRelease')}</button>
           : <button className="btn" onClick={() => void api.checkUpdate().then(setUpdate)}>{t('checkUpdate')}</button>}
         <button className="btn" onClick={() => void api.openLink('https://github.com/Sylvan24/Lecturiend')}>{t('sourceCode')}</button>
         <button className="btn" onClick={() => void api.openLicenses()}>{t('licenses')}</button>

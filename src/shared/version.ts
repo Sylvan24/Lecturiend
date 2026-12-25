@@ -21,3 +21,17 @@ export function compareVersions(a: string, b: string): number {
   }
   return 0
 }
+
+export interface Release {
+  tag_name: string
+  prerelease: boolean
+  draft?: boolean
+}
+
+/** Newest published version. Pre-releases are considered only if the current version is one as well. */
+export function newestVersion(releases: Release[], current: string): string | null {
+  const versions = releases
+    .filter((r) => !r.draft && (!r.prerelease || current.includes('-')) && /^v?\d+\.\d+\.\d+/.test(r.tag_name))
+    .map((r) => r.tag_name.replace(/^v/, ''))
+  return versions.sort(compareVersions).at(-1) ?? null
+}

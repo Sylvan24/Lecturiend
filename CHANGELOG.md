@@ -3,6 +3,12 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Fixed
+
+- *Check for updates* reported a connection error while only pre-releases were available
+
 ## [0.2.0-rc.1] - 2026-12-25
 
 Pre-release for testing.
@@ -39,8 +45,6 @@ Pre-release for testing.
 - Long device names overlapped the arrow of the selection field
 - An error was displayed at startup if the data folder of a previous installation had been deleted; the setup page now opens instead
 
-The complete list is available in [docs/DEFECTS.md](docs/DEFECTS.md).
-
 ### Security
 
 - Requests to the main process are accepted only from pages of the application
@@ -52,7 +56,6 @@ The complete list is available in [docs/DEFECTS.md](docs/DEFECTS.md).
 - The installer is not code-signed, so Windows SmartScreen may display a warning
 - Real microphones over a complete lecture, device changes, and computers without a dedicated graphics card have not been verified
 - Overlapping speech is not separated, and participants who speak little may not receive a speaker label
-- See [docs/STATUS.md](docs/STATUS.md) for all known limitations
 
 ## [0.1.0] - 2026-12-24
 

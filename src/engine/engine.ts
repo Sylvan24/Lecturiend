@@ -58,7 +58,7 @@ const LIVE_WORDS_CPU_ECO = 7
 /**
  * Share of differing words between the stream and the fast second pass above which a third model decides, if
  * available. In Chinese this applies to 40 % of the speech and achieves most of the gain of running that model on
- * everything (docs/RESEARCH.md, 30).
+ * everything.
  */
 const DOUBT = 0.2
 /** Maximum computing time per second of audio for the third model. */

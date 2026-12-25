@@ -365,7 +365,7 @@ index c4386b3..1fb94d6 100644
 +                              const Encoded &               enc,
 +                              const std::vector<TermStep> & trail,
 +                              std::vector<int32_t> &        out) {
-+    // Tuned on one set of lectures and validated on another; see Lecturiend docs/RESEARCH.md, 15.
++    // Tuned on one set of lectures and validated on another.
 +    constexpr float kStart      = 9.0f;   // maximum log-probability deficit of the first token of a term
 +    constexpr float kGive       = 12.0f;  // early rejection before the following words are scored
 +    constexpr float kBonus      = 1.0f;

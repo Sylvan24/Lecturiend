@@ -9,7 +9,7 @@ import { copyFor, folderState, renew, troubleOf } from '../src/main/open'
 import { beforeUpdate, copyOf, NewerDatabase, SCHEMA, Store } from '../src/main/store'
 import { clean, textOf } from '../src/shared/clean-log'
 import type { Segment, Settings } from '../src/shared/types'
-import { compareVersions } from '../src/shared/version'
+import { compareVersions, newestVersion } from '../src/shared/version'
 
 const root = mkdtempSync(join(tmpdir(), 'lecturiend-safe-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -281,6 +281,13 @@ describe('versions and logging', () => {
       expect(compareVersions(order[i - 1], `v${order[i]}`)).toBe(-1)
     }
     expect(compareVersions('0.2.0', '0.2.0')).toBe(0)
+  })
+
+  it('offers pre-releases only to users of a pre-release', () => {
+    const list = [{ tag_name: 'v0.3.0-rc.1', prerelease: true }, { tag_name: 'v0.2.0', prerelease: false }, { tag_name: 'v0.9.0', prerelease: false, draft: true }, { tag_name: 'nightly', prerelease: false }]
+    expect(newestVersion(list, '0.2.0-rc.1')).toBe('0.3.0-rc.1')
+    expect(newestVersion(list, '0.1.0')).toBe('0.2.0')
+    expect(newestVersion([list[0]], '0.1.0')).toBeNull()
   })
   it('removes the user name from log messages', () => {
     expect(clean('ENOENT C:\\Users\\Ada (x)\\AppData\\f and c:/users/ada (x)/g', 'C:\\Users\\Ada (x)')).toBe('ENOENT ~\\AppData\\f and ~/g')

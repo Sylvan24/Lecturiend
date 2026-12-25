@@ -10,7 +10,7 @@ import type { Api } from '../shared/api'
 import { model, TIERS } from '../shared/catalog'
 import { TERM_PACKS } from '../shared/packs'
 import type { AudioDevice, GlossaryTerm, Speaker } from '../shared/types'
-import { compareVersions } from '../shared/version'
+import { compareVersions, newestVersion, type Release } from '../shared/version'
 import { Translator } from '../engine/translator'
 import { MEDIA_EXTENSIONS } from './decode'
 import { ask } from './dialogs'
@@ -456,12 +456,13 @@ const api: Api = {
   },
   async checkUpdate() {
     try {
-      const r = await net.fetch('https://api.github.com/repos/Sylvan24/Lecturiend/releases/latest', {
+      // The address of the latest release omits pre-releases and fails if there is no other release.
+      const r = await net.fetch('https://api.github.com/repos/Sylvan24/Lecturiend/releases?per_page=30', {
         headers: { accept: 'application/vnd.github+json' }
       })
       if (!r.ok) return { status: 'error' }
-      const version = ((await r.json()) as { tag_name: string }).tag_name.replace(/^v/, '')
-      return { status: compareVersions(version, app.getVersion()) > 0 ? 'available' : 'latest', version }
+      const version = newestVersion((await r.json()) as Release[], app.getVersion())
+      return version && compareVersions(version, app.getVersion()) > 0 ? { status: 'available', version } : { status: 'latest' }
     } catch {
       return { status: 'error' }
     }

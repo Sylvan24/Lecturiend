@@ -193,8 +193,8 @@ export const model = (id: string): ModelSpec => {
 }
 
 /**
- * Second-pass models for Chinese. The Cohere models are more accurate in English, these in Chinese meetings
- * (docs/RESEARCH.md, 25). They do not provide word timestamps, so files require a Cohere model as well.
+ * Second-pass models for Chinese. The Cohere models are more accurate in English, these in Chinese meetings.
+ * They do not provide word timestamps, so files require a Cohere model as well.
  */
 export const REFINE_ZH: Record<TierId, string> = { quality: 'refine-l', balanced: 'refine-l', light: 'refine-s', cpu: 'refine-s' }
 

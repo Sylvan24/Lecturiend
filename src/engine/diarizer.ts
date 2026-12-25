@@ -33,8 +33,7 @@ export interface DiarizerOptions {
 
 /**
  * Determines who spoke when, in session time. The native streaming mode of the model is not used: it requires 1.8 CPU
- * cores instead of a few percent of one, and it assigned the identities of absent speakers to new ones. See
- * docs/RESEARCH.md.
+ * cores instead of a few percent of one, and it assigned the identities of absent speakers to new ones.
  */
 export class Diarizer {
   /** All audio before this time has been attributed. */
