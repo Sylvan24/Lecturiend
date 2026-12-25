@@ -292,6 +292,17 @@ describe('engine rollback', () => {
     expect((await start()).runtime).toBe(bundled)
     expect(rollbacks).toBe(2)
   })
+  it('does not return to a damaged predecessor', async () => {
+    await upgrade('1.0.1')
+    await upgrade('1.0.2')
+    writeFileSync(join(dir, '1.0.1', 'llama', 'llama.dll'), 'damaged')
+    const m = await start()
+    expect([m.runtime.version, rollbacks]).toEqual(['1.0.2', 0])
+    expect(m.status.rollback).toEqual({ version: '1.0.0', source: 'bundled' })
+    m.rollback()
+    expect(m.runtime).toBe(bundled)
+    await expect.poll(() => state().active).toBe(null)
+  })
   it('returns to the bundled engine at the request of the user', async () => {
     const m = await upgrade('1.0.1')
     expect(m.status.rollback).toEqual({ version: '1.0.0', source: 'bundled' })

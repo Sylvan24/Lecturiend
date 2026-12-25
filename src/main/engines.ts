@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto'
-import { createReadStream, existsSync, readdirSync, readFileSync } from 'node:fs'
+import { createReadStream, existsSync, readFileSync } from 'node:fs'
 import { mkdir, open, readdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { Unzip, UnzipInflate } from 'fflate'
 import type { EngineError, EngineStatus, EngineUpdate } from '../shared/engine'
 import { compareVersions, engineVersions, type Release } from '../shared/version'
-import { ENGINE_TAG, incompatibility, MANIFEST, parseManifest, SIGNATURE, signedBy, type EngineFile, type EngineManifest, type Host } from './manifest'
+import { ENGINE_TAG, incompatibility, MANIFEST, parseManifest, REQUIRED, SIGNATURE, signedBy, type EngineFile, type EngineManifest, type Host } from './manifest'
 
 /** Engine files used by the application. */
 export interface Runtime {
@@ -291,7 +291,10 @@ export class EngineManager {
     else if (pending) {
       const ok = await this.activate(pending)
       replaced = !ok
-      if (ok) return this.clean()
+      if (ok) {
+        await this.checkPrevious()
+        return this.clean()
+      }
     }
     for (const version of [this.state.active, this.state.previous]) {
       if (!version || !this.state.active) break
@@ -311,7 +314,20 @@ export class EngineManager {
     }
     if (this.current.source === 'bundled' && this.state.active) await this.save({ active: null, previous: null, proven: false })
     if (replaced) this.opt.onRollback()
+    await this.checkPrevious()
     await this.clean()
+  }
+
+  /** A rollback during operation cannot wait for a verification, so the preceding version is verified at every start. */
+  private async checkPrevious(): Promise<void> {
+    const { previous } = this.state
+    if (!previous) return
+    try {
+      await this.examine(previous)
+    } catch (e) {
+      this.opt.log(`engine ${previous}: ${(e as Error).message}`)
+      await this.save({ previous: null }).catch((x) => this.opt.log(x))
+    }
   }
 
   private async activate(version: string): Promise<boolean> {
@@ -516,8 +532,8 @@ export class EngineManager {
 
   private stepBack(failed: string | null): void {
     const { previous, failed: known } = this.state
-    // The content of the preceding version is verified at every start; here its presence is sufficient.
-    const usable = previous && existsSync(join(this.folder(previous), 'speech', 'transcribe.dll')) && readdirSync(join(this.folder(previous), 'llama')).length > 0
+    // The content was verified at the start; here its presence is sufficient.
+    const usable = previous && REQUIRED.every((f) => existsSync(join(this.folder(previous), f)))
     this.current = usable ? this.runtimeAt(this.folder(previous), previous) : this.opt.bundled
     void this.save({ active: usable ? previous : null, previous: null, proven: true, failed: failed ? [...known, failed].slice(-10) : known }).catch((e) => this.opt.log(e))
     this.show(this.update.state === 'ready' ? this.update : { state: 'idle' })
