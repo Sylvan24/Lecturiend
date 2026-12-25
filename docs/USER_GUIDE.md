@@ -48,7 +48,11 @@ application. Files with copy protection (DRM) cannot be read.
 
 ## Glossaries
 
-Enable built-in subjects, import CSV or TXT files, or extract terms from PDF, Word (.docx) and PowerPoint (.pptx) files. Review extracted terms before saving. Scanned PDF files contain
+**Subject term lists.** Lists for 21 subjects can be downloaded on the *Glossaries* page and are active immediately. They come directly from their publishers: the National Academy for
+Educational Research in Taiwan (terms of mainland China), the dictionary ECDICT and the terminology database of Synced (机器之心). They standardize translations in both directions, do not
+influence recognition, and need no network afterwards. Turn on only the subjects of your course: a term can have a different meaning in another subject. Your own glossaries take precedence.
+
+**Your own glossaries.** Enable built-in subjects, import CSV or TXT files, or extract terms from PDF, Word (.docx) and PowerPoint (.pptx) files. Review extracted terms before saving. Scanned PDF files contain
 no text and cannot be used. Recognition uses the first 120 active terms, your own terms first; translation uses all of them.
 
 ## Data storage

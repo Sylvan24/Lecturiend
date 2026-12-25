@@ -5,7 +5,7 @@
 # Lecturiend
 
 **Understand every lecture.**<br>
-Real-time speech intelligence, entirely on your device.
+Real-time captions and translation, entirely on your device.
 
 **English** | [简体中文](README.zh-CN.md)
 
@@ -17,21 +17,51 @@ Real-time speech intelligence, entirely on your device.
 
 </div>
 
-Lecturiend is a free Windows desktop application that transcribes and translates lectures while they are being given. It
-listens to a microphone or to the sound of the computer, displays bilingual captions, labels speakers, and transcribes
-existing audio and video files. All models run locally. There is no account, no subscription and no usage limit, and no
-network connection is required once the models have been downloaded.
+**Follow a lecture in another language while it is being given.** Lecturiend turns speech into bilingual captions on your own
+computer: no cloud, no account, no subscription, no time limit.
 
-The supported languages are English and Simplified Chinese, in both directions.
+<div align="center">
+
+| 0.1 s | 0.2 s | 55 s | 0 |
+| :---: | :---: | :---: | :---: |
+| until a spoken word appears | from the end of a sentence to its final translation | to transcribe and translate 53 minutes of recordings | minutes of quota, bytes of audio uploaded |
+
+<sub>Measured on one high-end laptop (RTX 4080 Laptop GPU), English to Chinese; the first two values are medians. [Conditions and other hardware](#performance)</sub>
+
+</div>
 
 > [!NOTE]
-> Version 0.2.0-rc.1 is a release candidate that has not been published. No public download is available yet; see
-> [Installation](#installation).
+> Version 0.2.0-rc.1 is a pre-release for testing. English and Simplified Chinese are supported, in both directions.
 
-**Contents:** [Features](#features) | [Technical highlights](#technical-highlights) | [Architecture](#architecture) |
+**Contents:** [Why Lecturiend](#why-lecturiend) | [Features](#features) | [Technical highlights](#technical-highlights) | [Architecture](#architecture) |
 [Models](#models) | [Performance](#performance) | [Requirements](#requirements) | [Installation](#installation) |
 [Quick start](#quick-start) | [Building from source](#building-from-source) | [Privacy](#privacy) |
 [Limitations](#limitations) | [Documentation](#documentation)
+
+## Why Lecturiend
+
+Built for one job: understanding a 90-minute lecture in English or Chinese.
+
+| | **Lecturiend** | Windows Live Captions | Buzz | Otter Basic |
+| --- | --- | --- | --- | --- |
+| Cost and limits | **Free, unlimited** | Included in Windows | Free, unlimited | 300 min per month, 30 min per conversation |
+| Audio stays on your computer | **Yes** | Yes | Yes | No, cloud service |
+| Live translation, English to Chinese | **Built in, offline** | Copilot+ PC required | Separate AI service or local model server required | Not listed |
+| Hardware for live translation | **NVIDIA card with 4 GB, or processor only** | Copilot+ PC | Depends on the chosen service | Any, online |
+| Sound of the computer | **One click** | Yes | Virtual audio cable required | Not listed; joins online meetings |
+| Who is speaking | **Live, remembers enrolled voices** | Not documented | For files | Yes |
+| Terms from your own slides | **Extracted from PDF, Word and PowerPoint** | Not documented | Typed by hand as a prompt | Paid plans: team vocabulary |
+| Subject term lists | **21 subjects, one click** | Not documented | Not documented | Not listed |
+| Transcript and recording afterwards | **Search, playback, editing, 7 export formats** | Captions are not stored | Search, playback, editing, several formats | Playback, export as TXT and MP3 |
+
+<sub>Sources, checked on 25 December 2026:
+[Microsoft Support](https://support.microsoft.com/en-us/accessibility/windows/use-live-captions-to-better-understand-audio),
+[Buzz](https://github.com/chidiwilliams/buzz) [documentation](https://chidiwilliams.github.io/buzz/),
+[Otter pricing](https://otter.ai/pricing). "Not documented" and "not listed" mean that these pages do not mention the function. The products were not
+benchmarked against each other.</sub>
+
+**Choose another product if** you need more than two languages (Live Captions translates over 40 into English and 27 into Chinese, Buzz recognizes those of Whisper), macOS or
+Linux (Buzz), or shared notes for a team (Otter).
 
 ## Features
 
@@ -42,7 +72,7 @@ The supported languages are English and Simplified Chinese, in both directions.
 | **Audio capture** | Microphone for lectures in the room, system audio for online lectures, meetings and videos. |
 | **File transcription** | MP3, M4A, FLAC, WMA, WAV, Ogg, Opus, MP4, MKV, WebM, MOV and AVI, individually or in a queue. Jobs can be paused and continue after a restart. Source files are never modified. |
 | **Speakers** | Automatic speaker labels, names and roles, a timeline, and optional recognition of enrolled voices in later lectures. |
-| **Terminology** | Six built-in subject glossaries, CSV and TXT import, and term extraction from PDF, Word and PowerPoint files. |
+| **Terminology** | Term lists for 21 subjects, downloaded from their publishers with one click; six short built-in lists; CSV and TXT import; term extraction from PDF, Word and PowerPoint files. |
 | **Floating captions** | An always-on-top caption window with adjustable size, color, opacity and number of lines, and optional click-through. |
 | **History** | Full-text search, editing, synchronized playback, and a second, more accurate transcription that preserves manual edits. |
 | **Export** | SRT, WebVTT, Word, plain text, Markdown, CSV and JSON. |
@@ -66,74 +96,20 @@ The supported languages are English and Simplified Chinese, in both directions.
 
 ## Technical highlights
 
-Lecturiend does not train its own models. It combines published open models and inference libraries (see [Models](#models))
-with its own native components, scheduling and recovery logic. This section describes that work. Measurements and rejected
-approaches are documented in the [research log](docs/RESEARCH.md).
+| | What you notice | What makes it possible |
+| --- | --- | --- |
+| **Two models listen** | Words appear after **0.1 s**, and the finished sentence is corrected once: word error rate **5.0 % → 1.4 %** in the test clip | A streaming model writes, an accurate offline model decodes every finished sentence again, and implausible corrections are rejected |
+| **Translation that does not flicker** | The translation grows with the sentence and is final **0.2 s** after it ends | Own C++ backend on llama.cpp: the previous translation becomes the draft, and the model verifies up to 24 tokens per step. **53 % fewer decoding steps** |
+| **Terms are proven, not guessed** | Correct glossary terms in unseen lectures: **57.9 % → 77.4 %** | Every candidate is decoded with and without the term against the same audio. The term is written only if the audio supports it |
+| **Works without a graphics card** | Live captions and translation on the processor alone, tested on a high-end processor with the graphics card unused | Incremental translation and silence detection lowered the additional processor power **from 35 to 24 W** |
+| **An hour in about a minute** | **53 min** of recordings transcribed and translated in **55 s** | Batched decoding, overlapping segments joined at shared words, parallel translation contexts |
+| **It knows the voices** | "Teacher" remains "Teacher" after a break, a restart and in the next lecture | Voice samples precede every block of audio, and a second model must agree before a name is shown |
+| **A crash does not end the recording** | Captions continued **5.5 s** after the recognition process had been terminated, and the recording was complete | Recording runs in its own process. The audio file on disk is the only connection to recognition |
+| **Your corrections are safe** | A second, more accurate transcription keeps what you have edited | Results are merged only when complete, and edited sections are preserved |
 
-### Hybrid streaming speech recognition
-
-A cache-aware streaming model supplies text with low latency and never revises a word. An offline model then decodes each
-finished sentence with full context. Refined text that is empty, repetitive or inconsistent with the stream is rejected. When
-a speaker does not pause, the refinement model probes the open text for sentence ends, so that captions remain short. For
-Chinese on a processor, a third model is consulted only for sentences on which the other two disagree.
-
-### Native incremental translation engine
-
-A growing caption is translated many times, and most of each translation is identical to the previous one. The native backend
-[`lecturiend-translate`](native/lecturiend_translate.cpp) uses the previous translation as a draft and lets the model verify up
-to 24 tokens per step instead of generating them again. It is a form of speculative decoding whose draft comes from the
-caption itself. It is built on the unmodified libraries of [llama.cpp](https://github.com/ggml-org/llama.cpp), and `llama-server`
-serves files and acts as the fallback. In a 100 s processor-only test, the number of decoding steps fell from 903 to 424.
-
-### Evidence-constrained terminology recognition
-
-Boosting glossary terms during decoding also inserts terms that were not spoken. Lecturiend decodes without boosting, then
-scores two complete hypotheses at each candidate position, with and without the term, against the same audio. Encoder frames of
-earlier confirmed instances provide additional acoustic evidence. The method is implemented as a
-[patch](native/transcribe.patch) for transcribe.cpp and raised the share of correct glossary terms on unseen lectures from
-57.9 to 77.4 %.
-
-### Sample-prompted speaker tracking
-
-A diarization model numbers speakers anew in every block of audio. Lecturiend prepends a short voice sample of each known
-speaker to every block, which keeps identities stable over a whole lecture, across restarts and between sessions. An independent
-voice model must agree before an enrolled name is applied, and all attributions are verified once more at the end.
-
-### Adaptive compute scheduling
-
-Every session is planned from the memory that is actually free, the installed models and the results of earlier sessions. When
-the computer falls behind, optional work is skipped in order of importance and the recording continues unaffected. If memory is
-insufficient for all models, translation starts after recognition has finished.
-
-### Energy-aware inference
-
-Drafts follow the number of new words rather than a timer, recognition is suspended in silence, inference threads do not spin
-between requests, and battery mode reduces optional work. Together with incremental translation, this lowered the additional
-processor package power in a 100 s processor-only test from 35.2 to 23.8 W (one run each).
-
-### Fault-tolerant recording architecture
-
-Recording runs in its own process and shares nothing with recognition except the audio file on disk. Processes that crash or
-stop responding are replaced, and transcription resumes after the last saved caption. Audio that could not be recorded is
-reported as a gap with position and duration.
-
-### High-throughput file transcription
-
-Files bypass the live pipeline. Voice activity detection plans segments of up to 28 s, the accurate model decodes them in
-batches while planning continues, and overlapping segments are joined at a word that both contain. Several independent
-translation contexts run in parallel, and models remain loaded between files.
-
-### Data integrity and recovery
-
-Captions are saved as soon as they are created. Schema migrations run in a single transaction after the database has been copied, a
-backup is created daily, and settings are written atomically. A second transcription is merged only when it is complete, and sections
-that contain manual edits are preserved.
-
-### Efficient desktop rendering
-
-Long transcripts are virtualized, voice-driven motion is limited to 15 frames per second, and the audio meter bypasses the
-component tree. In one measurement, the interface used about 0.4 % of the GPU while captions were running with
-glass effects enabled.
+Lecturiend does not train its own models; it combines [published models](#models) with its own native components. The
+[architecture](docs/ARCHITECTURE.md) explains the mechanisms, the [benchmarks](docs/BENCHMARKS.md) state the conditions of every value, and the
+[research log](docs/RESEARCH.md) documents what did not work.
 
 ## Architecture
 
@@ -200,17 +176,17 @@ engine. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) describes the processes, th
 The models are developed by third parties and downloaded from Hugging Face on request. Each file is pinned to a commit and a
 SHA-256 checksum. None of them is included in the installer.
 
-| Model | Purpose | Runtime | License |
-| --- | --- | --- | --- |
-| Silero VAD 6.2 | Voice activity detection | transcribe.cpp | MIT |
-| Nemotron 3.5 ASR Streaming 0.6B (NVIDIA) | Streaming recognition | transcribe.cpp | OpenMDW-1.1 |
-| Cohere Transcribe 2.0 and 2.0 nano (Cohere Labs) | Refinement and file transcription | transcribe.cpp | Apache-2.0 |
-| Qwen3-ASR 1.7B and 0.6B (Qwen) | Refinement for Chinese | transcribe.cpp | Apache-2.0 |
-| Nemotron 3 Diarization (NVIDIA) | Speaker segmentation | transcribe.cpp | OpenMDW-1.1 |
-| 3D-Speaker CAM++ (Alibaba) | Voice comparison | sherpa-onnx | Apache-2.0 |
-| Hy-MT3 7B and 1.8B (Tencent) | Translation | llama.cpp | Apache-2.0 |
+| Model | Purpose | Runtime |
+| --- | --- | --- |
+| Silero VAD 6.2 | Voice activity detection | transcribe.cpp |
+| Nemotron 3.5 ASR Streaming 0.6B (NVIDIA) | Streaming recognition | transcribe.cpp |
+| Cohere Transcribe 2.0 and 2.0 nano (Cohere Labs) | Refinement and file transcription | transcribe.cpp |
+| Qwen3-ASR 1.7B and 0.6B (Qwen) | Refinement for Chinese | transcribe.cpp |
+| Nemotron 3 Diarization (NVIDIA) | Speaker segmentation | transcribe.cpp |
+| 3D-Speaker CAM++ (Alibaba) | Voice comparison | sherpa-onnx |
+| Hy-MT3 7B and 1.8B (Tencent) | Translation | llama.cpp |
 
-[docs/LICENSES.md](docs/LICENSES.md) lists the sources and the licenses of all bundled components.
+[docs/LICENSES.md](docs/LICENSES.md) lists the sources and licenses of all models, term lists and bundled components.
 
 ## Performance
 
@@ -264,19 +240,17 @@ AMD hardware has not been tested.
 
 ## Installation
 
-The release candidate is not publicly available. Anyone with access to the repository can
-[build the installer](#building-from-source). After publication, installers will appear under
-[Releases](https://github.com/Sylvan24/Lecturiend/releases).
-
-1. Compare the SHA-256 checksum of the installer with the value in the [release notes](docs/releases/0.2.0-rc.1.md):
+1. Download `Lecturiend-Setup-0.2.0-rc.1.exe` from [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.2.0-rc.1).
+   While the repository is private, the page is visible only to people who have access to it.
+2. Compare the SHA-256 checksum of the installer with the value in the [release notes](docs/releases/0.2.0-rc.1.md):
 
    ```powershell
    Get-FileHash .\Lecturiend-Setup-0.2.0-rc.1.exe
    ```
 
-2. Run the installer. Administrator rights are not required. The installer is not code-signed, so Windows SmartScreen may display a
+3. Run the installer. Administrator rights are not required. The installer is not code-signed, so Windows SmartScreen may display a
    warning. There is no need to disable any security feature.
-3. Select the language of your lectures and download the models. Interrupted downloads can be resumed.
+4. Select the language of your lectures and download the models. Interrupted downloads can be resumed.
 
 Uninstalling the application does not delete recordings, transcripts or models.
 
@@ -315,7 +289,7 @@ npm run dev
 
 - Recognition, translation, speaker tracking and term extraction run on the local computer. The application contains no
   telemetry and does not upload recordings, transcripts, documents or voice samples.
-- Network access is limited to model downloads and to *Check for updates*, both of which are started by the user.
+- Network access is limited to downloads of models and term lists and to *Check for updates*, all of which are started by the user.
 - Recordings, transcripts, glossaries, voice samples and models are stored in a data folder that the user selects.
 - Voices are enrolled only on explicit request. Deleting a voice also removes its samples from the database files and backups.
 - The local log contains technical messages but no captions, titles or file names.

@@ -103,6 +103,10 @@ Final text always uses the most likely token; drafts retain the displayed wordin
 reused and is more accurate than background text in the prompt (2). Hy-MT3 is a dedicated translation model that supports
 terminology; only terms that occur in the sentence are included.
 
+**Term lists.** `packs.ts` downloads the lists named in `shared/packs.ts`, and `pack-formats.ts` converts each publisher's format, removes annotations and omits everyday words, whose
+translation depends on the sentence. Lists are stored in the glossary table with the prefix `pack:` and marked `quiet`: they are used for translation only, because thousands of unspoken terms
+would reduce recognition accuracy (15). `matchTerms` finds candidates by their first word, so that a sentence is matched in well under a millisecond.
+
 ## Speakers
 
 Sample-prompted tracking (`speakers.ts`) is described in section 1 of the research log, including accuracy and limits. Voices are anonymous numbers

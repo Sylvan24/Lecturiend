@@ -3,15 +3,16 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org).
 
-## [0.2.0-rc.1] - 2026-12-24
+## [0.2.0-rc.1] - 2026-12-25
 
-Release candidate, not published.
+Pre-release for testing.
 
 ### Added
 
 - Live translation with incremental verification of earlier translations
 - Transcription of audio and video files with a queue, pausing and recovery
 - Second transcription of recorded sessions that preserves manual edits
+- Term lists for 21 subjects, downloaded from their publishers and used for translation in both directions
 - Speaker verification after the end of a recording
 - Glossary support for the refinement models, and term extraction from Chinese documents
 - Daily database backups and a recovery dialog for damaged databases, settings and missing data folders
@@ -22,6 +23,7 @@ Release candidate, not published.
 
 ### Changed
 
+- The model list shows the purpose of each model instead of its license
 - Processes that stop responding are replaced in the same way as crashed ones
 - Up to 17 minutes of audio are buffered in memory while the disk is full
 - Relocating the data folder either succeeds completely or is reverted

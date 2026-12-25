@@ -45,6 +45,18 @@ Models are not part of the installer. The application downloads them from Huggin
   file with the application. Downloading it for use is the procedure documented by sherpa-onnx.
 - Models are not bundled. Bundling would require redistributing their license and notice files.
 
+## Term lists
+
+Term lists are not part of the installer. The application downloads them from their publishers on request (`src/shared/packs.ts`) and displays the source beside each list.
+
+| Subjects | Publisher | License |
+| --- | --- | --- |
+| Artificial intelligence | [Synced (机器之心) terminology database](https://github.com/jiqizhixin/Artificial-Intelligence-Terminology-Database), fixed commit | CC BY-NC-SA 4.0: attribution, no commercial use |
+| 17 subjects from mathematics to music | [National Academy for Educational Research](https://terms.naer.edu.tw), Taiwan, through [data.gov.tw](https://data.gov.tw) | Open Government Data License, version 1.0: attribution |
+| Medicine, law, economics | [ECDICT](https://github.com/skywind3000/ECDICT), fixed commit | MIT |
+
+`src/shared/common-words.ts`, a list of 3129 frequent English words that is part of the application, was derived from the frequency ranks in ECDICT (MIT, Copyright (c) 2025 Linwei).
+
 ## Test material
 
 ACL 60/60, AMI, FLEURS (CC BY 4.0) and AISHELL-4 (Apache-2.0) were used for measurements. They are included neither in the repository nor in the installer.
