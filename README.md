@@ -11,7 +11,7 @@ Real-time captions and translation, entirely on your device.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![Platform: Windows 11 x64](https://img.shields.io/badge/platform-Windows%2011%20x64-0078d4)
-![Version: 0.2.0-rc.1](https://img.shields.io/badge/version-0.2.0--rc.1-orange)
+![Version: 0.2.0-rc.2](https://img.shields.io/badge/version-0.2.0--rc.2-orange)
 
 <img src="docs/images/live-en.webp" width="860" alt="Live bilingual captions with speaker labels in the dark theme">
 
@@ -31,7 +31,7 @@ computer: no cloud, no account, no subscription, no time limit.
 </div>
 
 > [!NOTE]
-> Version 0.2.0-rc.1 is a pre-release for testing. English and Simplified Chinese are supported, in both directions.
+> Version 0.2.0-rc.2 is a pre-release for testing. English and Simplified Chinese are supported, in both directions.
 
 **Contents:** [Why Lecturiend](#why-lecturiend) | [Features](#features) | [Technical highlights](#technical-highlights) | [Architecture](#architecture) |
 [Models](#models) | [Performance](#performance) | [Requirements](#requirements) | [Installation](#installation) |
@@ -76,7 +76,7 @@ Linux (Buzz), or shared notes for a team (Otter).
 | **Floating captions** | An always-on-top caption window with adjustable size, color, opacity and number of lines, and optional click-through. |
 | **History** | Full-text search, editing, synchronized playback, and a second, more accurate transcription that preserves manual edits. |
 | **Export** | SRT, WebVTT, Word, plain text, Markdown, CSV and JSON. |
-| **Power display** | Measured power of the processor and the graphics card, and an estimate of what Lecturiend adds. From version 0.2.0-rc.2. |
+| **Power display** | Measured power of the processor and the graphics card, and an estimate of what Lecturiend adds. |
 | **Interface** | English and Chinese, light and dark themes, Mica window material and optional glass effects. |
 
 <table>
@@ -245,11 +245,11 @@ AMD hardware has not been tested.
 
 ## Installation
 
-1. Download `Lecturiend-Setup-0.2.0-rc.1.exe` from [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.2.0-rc.1).
-2. Compare the SHA-256 checksum of the installer with the value in the [release notes](docs/releases/0.2.0-rc.1.md):
+1. Download `Lecturiend-Setup-0.2.0-rc.2.exe` from [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.2.0-rc.2).
+2. Compare the SHA-256 checksum of the installer with the value in the [release notes](docs/releases/0.2.0-rc.2.md):
 
    ```powershell
-   Get-FileHash .\Lecturiend-Setup-0.2.0-rc.1.exe
+   Get-FileHash .\Lecturiend-Setup-0.2.0-rc.2.exe
    ```
 
 3. Run the installer. Administrator rights are not required. The installer is not code-signed, so Windows SmartScreen may display a
@@ -317,7 +317,7 @@ need encryption.
 | --- | --- |
 | [User guide](docs/USER_GUIDE.md) | [Architecture](docs/ARCHITECTURE.md) |
 | [Changelog](CHANGELOG.md) | [Building and releasing](docs/BUILD.md) |
-| [Release notes](docs/releases/0.2.0-rc.1.md) | [Benchmarks](docs/BENCHMARKS.md) |
+| [Release notes](docs/releases/0.2.0-rc.2.md) | [Benchmarks](docs/BENCHMARKS.md) |
 | [Licenses](docs/LICENSES.md) | [Engine updates](docs/ENGINE.md) |
 | | [Contributing](CONTRIBUTING.md) |
 

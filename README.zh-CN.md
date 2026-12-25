@@ -11,7 +11,7 @@
 
 [![许可证：MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![平台：Windows 11 x64](https://img.shields.io/badge/platform-Windows%2011%20x64-0078d4)
-![版本：0.2.0-rc.1](https://img.shields.io/badge/version-0.2.0--rc.1-orange)
+![版本：0.2.0-rc.2](https://img.shields.io/badge/version-0.2.0--rc.2-orange)
 
 <img src="docs/images/live-zh.webp" width="860" alt="浅色主题下带说话人标注的实时双语字幕">
 
@@ -30,7 +30,7 @@
 </div>
 
 > [!NOTE]
-> 0.2.0-rc.1 是供测试的预发布版本。目前支持英语与简体中文双向识别和翻译。
+> 0.2.0-rc.2 是供测试的预发布版本。目前支持英语与简体中文双向识别和翻译。
 
 **目录：** [为什么选 Lecturiend](#为什么选-lecturiend) | [功能](#功能) | [技术亮点](#技术亮点) | [系统架构](#系统架构) | [模型](#模型) | [性能](#性能) | [系统要求](#系统要求) | [安装](#安装) | [快速开始](#快速开始) | [从源码构建](#从源码构建) | [隐私](#隐私) | [已知限制](#已知限制) | [文档](#文档)
 
@@ -67,7 +67,7 @@
 | **悬浮字幕** | 始终置顶的字幕窗口，字号、颜色、透明度和行数可调，可设置鼠标穿透。 |
 | **历史记录** | 全文搜索、编辑、与录音同步回放，并可重新进行更准确的转写，同时保留人工修改。 |
 | **导出** | SRT、WebVTT、Word、纯文本、Markdown、CSV、JSON。 |
-| **功耗显示** | 显示处理器和显卡的实测功率，以及 Lecturiend 增加功耗的估算值。自 0.2.0-rc.2 起提供。 |
+| **功耗显示** | 显示处理器和显卡的实测功率，以及 Lecturiend 增加功耗的估算值。|
 | **界面** | 中英文界面，浅色与深色主题，Mica 窗口材质，可选玻璃效果。 |
 
 <table>
@@ -224,11 +224,11 @@ flowchart TB
 
 ## 安装
 
-1. 从 [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.2.0-rc.1) 下载 `Lecturiend-Setup-0.2.0-rc.1.exe`。
-2. 将安装包的 SHA-256 与[发布说明](docs/releases/0.2.0-rc.1.md)中的值比对：
+1. 从 [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.2.0-rc.2) 下载 `Lecturiend-Setup-0.2.0-rc.2.exe`。
+2. 将安装包的 SHA-256 与[发布说明](docs/releases/0.2.0-rc.2.md)中的值比对：
 
    ```powershell
-   Get-FileHash .\Lecturiend-Setup-0.2.0-rc.1.exe
+   Get-FileHash .\Lecturiend-Setup-0.2.0-rc.2.exe
    ```
 
 3. 运行安装包，不需要管理员权限。安装包没有代码签名，Windows SmartScreen 可能显示警告。无需关闭任何安全功能。
@@ -288,7 +288,7 @@ npm run dev
 | --- | --- |
 | [使用说明](docs/USER_GUIDE.zh-CN.md) | [系统架构](docs/ARCHITECTURE.md) |
 | [更新日志](CHANGELOG.md)（英文） | [构建与发布](docs/BUILD.md) |
-| [发布说明](docs/releases/0.2.0-rc.1.md) | [性能测试](docs/BENCHMARKS.md) |
+| [发布说明](docs/releases/0.2.0-rc.2.md) | [性能测试](docs/BENCHMARKS.md) |
 | [许可证](docs/LICENSES.md)（英文） | [引擎更新](docs/ENGINE.md)，[发布指南](docs/ENGINE_RELEASE.zh-CN.md)（中文） |
 | | [参与贡献](CONTRIBUTING.md) |
 
