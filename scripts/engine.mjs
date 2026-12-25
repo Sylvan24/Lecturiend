@@ -7,7 +7,7 @@
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir, userInfo } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { unzipSync, zipSync } from 'fflate'
@@ -110,8 +110,14 @@ function signingKey() {
   if (file && tracked(file)) throw new Error('the private key must not be stored in the repository')
   const key = createPrivateKey(pem || readFileSync(file))
   if (key.asymmetricKeyType !== 'ed25519') throw new Error('an Ed25519 key is required')
-  return { key, public: createPublicKey(key).export({ format: 'der', type: 'spki' }).toString('base64') }
+  const own = createPublicKey(key).export({ format: 'der', type: 'spki' }).toString('base64')
+  // Otherwise the mistake would only become apparent when every installed application rejects the published engine.
+  if (!trustedKeys().includes(own)) throw new Error(`engine-keys.json does not contain the public key of this private key (${keyId(own)})`)
+  return { key, public: own }
 }
+
+/** Keys that the application accepts. Tests of the update may supply their own one. */
+const trustedKeys = () => (process.env.LECTURIEND_ENGINE_PUBLIC_KEY ? [process.env.LECTURIEND_ENGINE_PUBLIC_KEY] : JSON.parse(readFileSync('engine-keys.json', 'utf8')))
 
 function pack() {
   if (!existsSync(tree)) throw new Error(`${tree} is missing; run "npm run engine:build" first`)
@@ -151,7 +157,7 @@ function pack() {
 function check(dir) {
   const raw = readFileSync(join(dir, MANIFEST))
   const m = parseManifest(raw)
-  const keys = process.env.LECTURIEND_ENGINE_PUBLIC_KEY ? [process.env.LECTURIEND_ENGINE_PUBLIC_KEY] : JSON.parse(readFileSync('engine-keys.json', 'utf8'))
+  const keys = trustedKeys()
   if (!keys.length) throw new Error('engine-keys.json contains no public key')
   if (!existsSync(join(dir, SIGNATURE))) throw new Error('the package is not signed')
   if (!signedBy(raw, readFileSync(join(dir, SIGNATURE), 'utf8'), keys)) throw new Error('the signature is invalid')
@@ -195,6 +201,8 @@ function keygen(dir) {
   const file = join(to, 'lecturiend-engine-private.pem')
   if (existsSync(file)) throw new Error(`${file} already exists`)
   mkdirSync(to, { recursive: true })
+  // Only the present user may read the folder. Windows ignores the file mode below.
+  if (process.platform === 'win32') execFileSync('icacls', [to, '/inheritance:r', '/grant:r', `${userInfo().username}:(OI)(CI)F`], { stdio: 'ignore' })
   const { publicKey, privateKey } = generateKeyPairSync('ed25519')
   writeFileSync(file, privateKey.export({ format: 'pem', type: 'pkcs8' }), { mode: 0o600 })
   const key = publicKey.export({ format: 'der', type: 'spki' }).toString('base64')

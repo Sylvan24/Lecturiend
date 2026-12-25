@@ -1,5 +1,6 @@
-# Builds an engine package from a tag such as engine-v1.0.1, independently of the application.
-# The result is a draft release. It becomes visible to users only after a maintainer has reviewed and published it.
+# Builds, signs, tests and publishes an engine package from a tag such as engine-v1.0.1, independently of the application.
+# Applications offer the engine as soon as the release exists. Required reviewers of the environment engine-release add an
+# approval before signing.
 name: Engine
 on:
   push:
@@ -67,12 +68,14 @@ jobs:
           test -n "$LECTURIEND_ENGINE_KEY" || { echo "::error::The secret LECTURIEND_ENGINE_KEY is not configured"; exit 1; }
           npm run engine:package
       - run: npm run engine:smoke
-      - name: Create a draft release
+      # The release becomes visible only after all files have been uploaded. It is never the latest release, because that
+      # is the application.
+      - name: Publish
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#engine-v}"
           pre=(); case "$version" in *-*) pre=(--prerelease) ;; esac
-          gh release create "$GITHUB_REF_NAME" release/engine/assets/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --latest=false "${pre[@]}" \
+          gh release create "$GITHUB_REF_NAME" release/engine/assets/* --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false "${pre[@]}" \
             --title "Lecturiend Engine $version" --notes "$(node -p "JSON.parse(fs.readFileSync('engine.json')).releaseNotes.en")"

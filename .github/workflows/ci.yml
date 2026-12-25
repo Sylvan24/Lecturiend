@@ -28,6 +28,15 @@ jobs:
           code=0; resources/bin/lecturiend-helper.exe || code=$?
           test "$code" -eq 2
       - run: npm run engine:build
+      # The same steps as for a release of the engine, with a key that exists only during this run
+      - name: Sign and test an engine package
+        shell: bash
+        run: |
+          node scripts/engine.mjs keygen .dev/testkey
+          export LECTURIEND_ENGINE_KEY_FILE=.dev/testkey/lecturiend-engine-private.pem
+          export LECTURIEND_ENGINE_PUBLIC_KEY="$(cat .dev/testkey/lecturiend-engine-public.txt)"
+          npm run engine:package
+          npm run engine:smoke
       - run: npm run dist
       - name: Launch the packaged app
         run: node scripts/smoke.mjs
