@@ -151,7 +151,8 @@ option::checkmark { display: none; }
 .transport > * { animation: pop-in 0.5s var(--spring) both; }
 .source { display: flex; gap: 8px; min-width: 0; }
 .source select { flex: 0 1 210px; min-width: 70px; }
-.source selectedcontent, .source select { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.source select > button { display: block; min-width: 0; flex: 1; text-align: left; }
+.source select span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .transport { display: flex; align-items: center; gap: 10px; }
 .transport .primary { min-height: 44px; padding: 0 28px; font-size: 16px; border-radius: 22px; }
 .clock { font-size: 18px; min-width: 62px; text-align: right; color: var(--soft); }

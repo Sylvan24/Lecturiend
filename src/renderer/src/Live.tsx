@@ -109,6 +109,7 @@ export function SourcePicker() {
         onFocus={refresh}
         onChange={(e) => void setSettings(s.audioKind === 'mic' ? { micId: e.target.value } : { loopbackId: e.target.value })}
       >
+        <button><span>{list.find((d) => d.id === id)?.name ?? t('followDefault')}</span></button>
         <option value="">{t('followDefault')}</option>
         {list.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
       </select>
