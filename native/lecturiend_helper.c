@@ -7,8 +7,9 @@
  *                                  Exits when stdin closes, so it cannot outlive the application.
  * decode <in> <out.wav>            Converts the first audio track of any media file supported by Windows to a 16 kHz
  *                                  mono WAV file. Progress is reported on stderr.
- * energy <interval ms> [gpu uuid]  Prints the energy counters of the computer as one JSON object per interval until stdin
- *                                  closes. Lines on stdin: "i <ms>" changes the interval, "g <0|1>" reads the graphics
+ * energy <interval ms> [gpu uuid]  Prints the energy counters of the computer and the computing time of all processes and
+ *                                  of the calling application, as one JSON object per interval until stdin closes. Lines
+ *                                  on stdin: "i <ms>" changes the interval, "g <0|1>" reads the graphics
  *                                  card or leaves it alone.
  * supervise <exe> [args...]        Runs a child process inside a kill-on-close job object and terminates it when stdin
  *                                  closes.
@@ -26,6 +27,7 @@
 #include <pdh.h>
 #include <pdhmsg.h>
 #include <powrprof.h>
+#include <stddef.h>
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
@@ -492,6 +494,69 @@ static double battery_watts(void) {
     return rate == LONG_MIN || rate == 0 ? -1 : abs(rate) / 1e3;
 }
 
+#define TREE_MAX 64
+typedef struct { DWORD pid; LONGLONG born, spent; } proc_t;
+
+static ULONGLONG ticks(FILETIME t) { return (ULONGLONG)t.dwHighDateTime << 32 | t.dwLowDateTime; }
+
+/* Entry of the process list. The documented declaration names these fields "reserved", but Windows has used this layout in all
+ * 64-bit versions. A single query replaces several system calls per process, which would require more energy. */
+typedef struct {
+    ULONG next, threads;
+    ULONGLONG reserved[3];
+    LONGLONG born, user, kernel;
+    USHORT name[8];
+    LONG priority;
+    ULONG_PTR pid, parent;
+} entry_t;
+_Static_assert(offsetof(entry_t, born) == 32 && offsetof(entry_t, pid) == 80, "layout of the process list");
+
+/* Computing time of the application in core seconds: all processes that descend from the one that started this helper. */
+static double own_seconds(void) {
+    typedef LONG (WINAPI *query_t)(int, void *, ULONG, ULONG *);
+    static query_t query;
+    static BYTE *list;
+    static ULONG size = 1 << 19;
+    static proc_t before[TREE_MAX];
+    static int known;
+    static LONGLONG total;
+    static ULONG_PTR root;
+    proc_t now[TREE_MAX];
+    int n = 0;
+    if (!query) query = (query_t)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation");
+    if (!query) return -1;
+    if (!list) list = malloc(size);
+    /* 5: list of processes. The required size changes between two calls. */
+    LONG status = -1;
+    for (int i = 0; list && i < 4 && (status = query(5, list, size, NULL)) == (LONG)0xC0000004; i++) list = realloc(list, size *= 2);
+    if (!list || status != 0) return -1;
+#define EACH(e) for (entry_t *e = (entry_t *)list; e; e = e->next ? (entry_t *)((BYTE *)e + e->next) : NULL)
+    if (!root) EACH(e) if (e->pid == GetCurrentProcessId()) root = e->parent;
+    EACH(e) if (e->pid == root && root) now[n++] = (proc_t){ (DWORD)e->pid, e->born, e->kernel + e->user };
+    /* Each pass adds the children of one member. A child that is older than its parent belongs to an earlier process with the
+     * same number. */
+    for (int parent = 0; parent < n; parent++) {
+        EACH(e) if (n < TREE_MAX && e->parent == now[parent].pid && e->pid != now[parent].pid && e->born >= now[parent].born)
+            now[n++] = (proc_t){ (DWORD)e->pid, e->born, e->kernel + e->user };
+    }
+#undef EACH
+    for (int i = 0; i < n; i++) {
+        LONGLONG past = 0;
+        for (int k = 0; k < known; k++) if (before[k].pid == now[i].pid && before[k].born == now[i].born) past = before[k].spent;
+        total += now[i].spent - past;
+    }
+    memcpy(before, now, sizeof(proc_t) * n);
+    known = n;
+    return n ? total / 1e7 : -1;
+}
+
+/* Computing time of all processes in core seconds. */
+static double busy_seconds(void) {
+    FILETIME idle, kernel, user;
+    /* The kernel time includes the idle time. */
+    return GetSystemTimes(&idle, &kernel, &user) ? (ticks(kernel) + ticks(user) - ticks(idle)) / 1e7 : -1;
+}
+
 static void json_number(const char *name, double v) {
     if (v < 0) printf(",\"%s\":null", name);
     else printf(",\"%s\":%.3f", name, v);
@@ -536,6 +601,8 @@ static int energy(const wchar_t *interval, const wchar_t *gpu) {
         json_number("gpu", joules);
         json_number("gpuW", watts);
         json_number("battery", battery_watts());
+        json_number("busy", busy_seconds());
+        json_number("own", own_seconds());
         printf("}\n");
         if (fflush(stdout)) break;
         WaitForSingleObject(wake, (DWORD)g_interval);

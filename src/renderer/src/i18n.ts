@@ -55,9 +55,9 @@ const zh = {
   engineBack: '恢复之前的引擎', engineBackHint: '换回引擎 {v}', engineBackBundled: '换回随软件安装的引擎 {v}', engineBackDo: '恢复', engineBackAsk: '换回引擎 {v}？录音、字幕和模型不受影响。',
   'engineError-network': '无法连接更新服务器，或下载中断', 'engineError-signature': '签名无效，已拒绝这次更新', 'engineError-manifest': '更新说明文件无效，已拒绝这次更新', 'engineError-checksum': '下载的文件不完整或已被改动', 'engineError-content': '更新包的内容与说明不符，已拒绝',
   'engineError-disk-full': '磁盘空间不足', 'engineError-self-test': '新引擎在这台电脑上无法运行，未安装', 'engineError-cancelled': '已取消', 'engineError-failed': '更新失败，当前引擎不受影响',
-  power: '功耗', powerShow: '显示实时功耗', powerMore: '点按查看详情', powerExtra: 'Lecturiend 增加的功耗（估算）', powerTotal: '处理器与显卡的总功率', powerCpu: '处理器封装', powerGpu: '独立显卡', powerBattery: '电池放电功率（整机）', powerAverage: '本次平均增加', powerEnergy: '本次增加的能耗',
-  powerMeasuring: '正在测量', powerUnsupported: '当前设备不支持', powerNoCard: '暂不可用', powerAfterStart: '开始听课后显示', powerNoBaseline: '缺少空闲基线', powerNotHere: '这台电脑不提供处理器或显卡的功率数据。',
-  powerNote: '估算值等于当前功率减去开始前的空闲功率，其他程序的变化也会计入。处理器与显卡之和不是整机功耗。',
+  power: '功耗', powerShow: '显示实时功耗', powerMore: '点按查看详情', powerExtra: 'Lecturiend 增加的功耗（估算）', powerOnlyCpu: '，仅处理器', powerOnlyGpu: '，仅显卡', powerTotal: '处理器与显卡合计功率', powerCpu: '处理器功率', powerGpu: '独立显卡功率', powerBattery: '电池放电功率（整机）', powerAverage: '本次平均增加', powerEnergy: '本次增加的能耗',
+  powerMeasuring: '正在测量', powerUnsupported: '暂不可用', powerNoCard: '暂不可用', powerAfterStart: '开始听课后显示', powerNoBaseline: '缺少空闲基线', powerNotHere: '这台电脑不提供处理器或显卡的功率数据。',
+  powerNote: '带 ≈ 的是估算值：当前功率减去开始前的空闲功率。其他程序明显增加的处理器负载会扣除，显卡负载无法区分。其余为实测值，处理器与显卡之和不是整机功耗。',
   logs: '日志', logsHint: '只记录错误信息，不含字幕、标题和录音。反馈问题时可以附上。', openLogs: '打开日志文件夹'
 }
 
@@ -116,9 +116,9 @@ const en: typeof zh = {
   engineBack: 'Restore the earlier engine', engineBackHint: 'Return to engine {v}', engineBackBundled: 'Return to engine {v} supplied with the software', engineBackDo: 'Restore', engineBackAsk: 'Return to engine {v}? Recordings, transcripts and models are not affected.',
   'engineError-network': 'Could not reach the update server, or the download was interrupted', 'engineError-signature': 'The signature is invalid, so the update was rejected', 'engineError-manifest': 'The update description is invalid, so the update was rejected', 'engineError-checksum': 'The downloaded file is incomplete or was changed', 'engineError-content': 'The package does not match its description and was rejected',
   'engineError-disk-full': 'Not enough disk space', 'engineError-self-test': 'The new engine does not run on this computer and was not installed', 'engineError-cancelled': 'Cancelled', 'engineError-failed': 'The update failed; the current engine is not affected',
-  power: 'Power', powerShow: 'Show power consumption', powerMore: 'Click for details', powerExtra: 'Added by Lecturiend (estimate)', powerTotal: 'Processor and graphics card in total', powerCpu: 'Processor package', powerGpu: 'Graphics card', powerBattery: 'Battery discharge (whole computer)', powerAverage: 'Average added this session', powerEnergy: 'Energy added this session',
-  powerMeasuring: 'Measuring', powerUnsupported: 'Not supported here', powerNoCard: 'Not available', powerAfterStart: 'Shown while listening', powerNoBaseline: 'No idle baseline', powerNotHere: 'This computer does not report processor or graphics power.',
-  powerNote: 'The estimate is the present power minus the idle power before the start, so changes in other programs are included. Processor and graphics card together are not the consumption of the whole computer.',
+  power: 'Power', powerShow: 'Show power consumption', powerMore: 'Click for details', powerExtra: 'Added by Lecturiend (estimate)', powerOnlyCpu: ', processor only', powerOnlyGpu: ', graphics card only', powerTotal: 'Processor and graphics card together', powerCpu: 'Processor', powerGpu: 'Graphics card', powerBattery: 'Battery discharge (whole computer)', powerAverage: 'Average added this session', powerEnergy: 'Energy added this session',
+  powerMeasuring: 'Measuring', powerUnsupported: 'Not available', powerNoCard: 'Not available', powerAfterStart: 'Shown while listening', powerNoBaseline: 'No idle baseline', powerNotHere: 'This computer does not report processor or graphics power.',
+  powerNote: 'Values with ≈ are estimates: the present power minus the idle power before the start. A considerably higher processor load of other programs is deducted; their graphics load cannot be distinguished. All other values are measured. Processor and graphics card together are not the consumption of the whole computer.',
   logs: 'Log', logsHint: 'Only errors, never captions, titles or recordings. Attach it when you report a problem.', openLogs: 'Open log folder'
 }
 

@@ -154,11 +154,10 @@ const runner = new SessionRunner(() => store, engines, {
   session: (id) => push('session', id),
   speakers: (id, speakers) => push('speakers', { id, speakers }),
   completion: (c) => push('completion', c),
-  work(w, card) {
-    if (w === 'begin') {
-      power.begin()
-      power.card(card)
-    } else if (w === 'end') power.end()
+  card: (used) => power.card(used),
+  work(w) {
+    if (w === 'begin') power.begin()
+    else if (w === 'end') power.end()
     else power.pause(w === 'pause')
   }
 })
@@ -293,7 +292,7 @@ const api: Api = {
   async downloadModels(tier) {
     if (moving) return false
     const { models } = ensureDataDirs()
-    return downloader.run(models, missingFor(models, tier, true, getSettings().srcLang), getSettings().useMirror, (p) => push('download', p))
+    return power.during(downloader.run(models, missingFor(models, tier, true, getSettings().srcLang), getSettings().useMirror, (p) => push('download', p)))
   },
   async cancelDownload() {
     downloader.cancel()
@@ -477,7 +476,7 @@ const api: Api = {
     const found = here(text)
     return { kind: 'material', name, terms: (found.length ? found : other(text)).map((src) => ({ src, tgt: '' })) }
   },
-  translateTerms,
+  translateTerms: (terms) => power.during(translateTerms(terms)),
   async toggleOverlay(show) {
     return toggleOverlay(show)
   },
@@ -505,7 +504,7 @@ const api: Api = {
     }
   },
   checkEngine: () => engines.check(),
-  installEngine: () => engines.install(),
+  installEngine: () => power.during(engines.install()),
   async cancelEngine() {
     engines.cancel()
   },
@@ -579,7 +578,7 @@ async function start(): Promise<void> {
   }
   createMain(async () => !runner.recording || (await ask('leave', ['stop', 'stay'])) === 'stop', (visible) => power.show(visible))
   power.enable(getSettings().power)
-  void engines.boot().then(() => {
+  void power.during(engines.boot()).then(() => {
     if (getSettings().engineChecks) void engines.check()
   })
   setTimeout(() => void keepCopy(), 20_000)

@@ -143,8 +143,10 @@ export class SessionRunner {
       session(id: string | null): void
       speakers(id: string, s: Speaker[]): void
       completion(c: Completion | null): void
-      /** Work starts, is paused or ends. `card` tells whether the models run on the graphics card. */
-      work(w: 'begin' | 'pause' | 'resume' | 'end', card: boolean): void
+      /** Work starts, is paused or ends. */
+      work(w: 'begin' | 'pause' | 'resume' | 'end'): void
+      /** Whether the engine being started uses the graphics card. */
+      card(used: boolean): void
     }
   ) {
     for (const [event, eco] of [['on-battery', true], ['on-ac', false]] as const) {
@@ -466,7 +468,7 @@ export class SessionRunner {
     this.known.clear()
     this.blocker = powerSaveBlocker.start('prevent-app-suspension')
     this.progress = { posMs: 0, endMs: 0, reading: false }
-    this.push.work('begin', setup.devices.mt !== null)
+    this.push.work('begin')
     if (completing) this.pushCompletion()
     else {
       this.push.session(id)
@@ -623,6 +625,7 @@ export class SessionRunner {
       unfinished,
       voices: [...voices].map(([n, v]) => ({ id: n, ...v }))
     }
+    this.push.card(Object.values(config.devices).some(Boolean))
     this.send({ type: 'start', config })
     if (this.finishing) this.send({ type: 'finish' })
     // The predecessor may have failed before it completed the last sentence before the pause.
@@ -823,7 +826,7 @@ export class SessionRunner {
     if (powerSaveBlocker.isStarted(this.blocker)) powerSaveBlocker.stop(this.blocker)
     const completing = this.completing
     if (complete && !this.unsaved) this.engines.prove()
-    this.push.work('end', false)
+    this.push.work('end')
     this.sessionId = this.setup = null
     this.completing = false
     if (completing) this.pushCompletion()
@@ -860,7 +863,7 @@ export class SessionRunner {
     this.paused = true
     this.tell({ type: 'pause' })
     this.send({ type: 'settle' })
-    this.push.work('pause', false)
+    this.push.work('pause')
     this.emit({ type: 'state', state: this.state })
   }
 
@@ -868,7 +871,7 @@ export class SessionRunner {
     if (!this.paused || this.finishing) return
     this.paused = false
     this.tell({ type: 'resume' })
-    this.push.work('resume', false)
+    this.push.work('resume')
     this.emit({ type: 'state', state: this.engine || this.gaveUp ? this.state : 'loading' })
   }
 

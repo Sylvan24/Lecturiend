@@ -1,3 +1,4 @@
+import { powerMonitor } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { PowerMeter, type PowerReading, type PowerSample } from '../shared/power'
 import { log } from './log'
@@ -23,17 +24,50 @@ interface Options {
  */
 export class PowerMonitor {
   private child: ChildProcess | null = null
-  private meter = new PowerMeter()
+  private readonly meter = new PowerMeter()
   private starting = false
   private enabled = false
   private visible = false
+  private locked = false
   private session = false
   private usesCard = false
   private restarts = 0
   private retry: NodeJS.Timeout | undefined
   private cardSleeps = false
 
-  constructor(private readonly opt: Options) {}
+  constructor(private readonly opt: Options) {
+    let source: string | null = null
+    for (const e of ['on-battery', 'on-ac'] as const) {
+      powerMonitor.on(e as 'on-ac', () => {
+        // A repeated event must not exchange the baselines.
+        if (e !== source) this.meter.switched()
+        source = e
+      })
+    }
+    powerMonitor.on('resume', () => this.meter.woke())
+    for (const [e, locked] of [['lock-screen', true], ['unlock-screen', false]] as const) {
+      powerMonitor.on(e as 'lock-screen', () => {
+        this.locked = locked
+        this.update()
+      })
+    }
+  }
+
+  /** Values are required for a session, or for the display and as the baseline of the next session. */
+  private get wanted(): boolean {
+    return this.enabled && (this.session || (this.visible && !this.locked))
+  }
+
+  /** Marks computations outside a session, whose power must not be regarded as idle power. */
+  async during<T>(f: Promise<T>): Promise<T> {
+    this.meter.work(true)
+    try {
+      return await f
+    } finally {
+      this.meter.work(false)
+      this.command()
+    }
+  }
 
   get reading(): PowerReading | null {
     return this.child ? this.meter.reading : null
@@ -84,7 +118,7 @@ export class PowerMonitor {
   }
 
   private update(): void {
-    const wanted = this.enabled && (this.session || this.visible)
+    const { wanted } = this
     if (wanted && !this.child && !this.starting && this.restarts <= RESTARTS) void this.launch()
     else if (!wanted && this.child) this.drop()
     else this.command()
@@ -110,7 +144,7 @@ export class PowerMonitor {
     this.starting = true
     const card = await this.opt.card().catch(() => null)
     this.starting = false
-    if (!this.enabled || !(this.session || this.visible) || this.child) return
+    if (!this.wanted || this.child) return
     const child = spawn(this.opt.helper, ['energy', String(this.interval), ...(card ? [card] : [])], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
     this.child = child
     this.meter.reset()
@@ -141,16 +175,12 @@ export class PowerMonitor {
       return
     }
     if (v.cardMaySleep !== undefined) {
-      if (v.cardMaySleep !== this.cardSleeps) {
-        this.cardSleeps = v.cardMaySleep
-        this.meter = new PowerMeter(this.cardSleeps)
-        if (this.session) this.meter.begin()
-      }
+      this.meter.sleepingCard = this.cardSleeps = v.cardMaySleep
       return this.command()
     }
     if (typeof v.t !== 'number') return
     const before = this.interval
-    this.meter.add({ t: v.t, cpu: v.cpu ?? null, gpu: v.gpu ?? null, gpuW: v.gpuW ?? null, battery: v.battery ?? null }, before)
+    this.meter.add({ t: v.t, cpu: v.cpu ?? null, gpu: v.gpu ?? null, gpuW: v.gpuW ?? null, battery: v.battery ?? null, busy: v.busy, own: v.own }, before)
     if (this.interval !== before) this.command()
     if (this.visible) this.opt.push(this.meter.reading)
   }

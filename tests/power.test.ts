@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { PowerMeter, type PowerSample } from '../src/shared/power'
+import { headline, PowerMeter, type PowerSample } from '../src/shared/power'
 
 /** Generates counter values from the power of each component. */
 function source(meter: PowerMeter, o: { gpu?: boolean; cpu?: boolean } = {}): (seconds: number, cpuW: number, gpuW: number, stepMs?: number) => void {
@@ -88,6 +88,119 @@ describe('power meter', () => {
     m.begin()
     run(20, 30, 30)
     expect(m.reading).toMatchObject({ baselineW: null, extraW: null })
+  })
+  it('uses the baseline of the last session if the next one follows shortly', () => {
+    vi.useFakeTimers({ now: 0 })
+    const m = new PowerMeter()
+    const run = source(m)
+    run(20, 10, 10)
+    const minutes = (n: number): void => void vi.advanceTimersByTime(n * 60_000)
+    m.begin()
+    minutes(90)
+    m.end()
+    expect(m.needsBaseline).toBe(false)
+    // The graphics card is still active, so these samples must not become the baseline.
+    run(8, 20, 45)
+    m.begin()
+    run(20, 30, 30)
+    expect(m.reading).toMatchObject({ baselineW: 20, extraW: 40, sessionW: 40 })
+    m.end()
+    // New idle samples replace it.
+    minutes(1)
+    run(10, 12, 12)
+    m.begin()
+    expect(m.reading.baselineW).toBe(24)
+    m.end()
+    // A long time after the session, it is outdated.
+    minutes(11)
+    expect(m.needsBaseline).toBe(true)
+    m.begin()
+    run(10, 30, 30)
+    expect(m.reading).toMatchObject({ baselineW: null, extraW: null })
+  })
+  it('does not pass a baseline from session to session without limit', () => {
+    vi.useFakeTimers({ now: 0 })
+    const m = new PowerMeter()
+    source(m)(20, 10, 10)
+    for (let i = 0; i < 3; i++) {
+      m.begin()
+      expect(m.reading.baselineW).toBe(i < 2 ? 20 : null)
+      vi.advanceTimersByTime(2 * 3_600_000)
+      m.end()
+    }
+  })
+  it('keeps separate baselines for mains and battery', () => {
+    vi.useFakeTimers({ now: 0 })
+    const m = new PowerMeter()
+    const run = source(m)
+    run(20, 10, 10)
+    m.begin()
+    run(20, 20, 20)
+    m.switched()
+    run(20, 8, 8)
+    expect(m.reading).toMatchObject({ cpuW: 8, baselineW: null, extraW: null, sessionW: 20 })
+    m.switched()
+    run(20, 20, 20)
+    expect(m.reading).toMatchObject({ baselineW: 20, extraW: 20, sessionW: 20 })
+    m.switched()
+    m.end()
+    m.begin()
+    expect(m.reading.baselineW).toBeNull()
+  })
+  it('does not use computations outside a session as idle power', () => {
+    vi.useFakeTimers({ now: 0 })
+    const m = new PowerMeter()
+    const run = source(m)
+    m.work(true)
+    run(20, 50, 90)
+    vi.advanceTimersByTime(20_000)
+    m.work(false)
+    run(10, 30, 40)
+    vi.advanceTimersByTime(16_000)
+    run(10, 10, 10)
+    m.begin()
+    expect(m.reading.baselineW).toBe(20)
+  })
+  it('has a baseline shortly after the start of the application', () => {
+    vi.useFakeTimers({ now: 0 })
+    const m = new PowerMeter()
+    // Without an installed engine, the search for one ends at once.
+    m.work(true)
+    vi.advanceTimersByTime(50)
+    m.work(false)
+    source(m)(8, 10, 10)
+    m.begin()
+    expect(m.reading.baselineW).toBe(20)
+  })
+  it('deducts a considerably higher processor load of other programs', () => {
+    const m = new PowerMeter()
+    let [t, cpu, busy, own] = [0, 0, 0, 0]
+    const run = (cpuW: number, others: number, mine: number): void => {
+      for (let i = 0; i < 20; i++) m.add({ t: (t += 1000), cpu: (cpu += cpuW), gpu: null, gpuW: null, battery: null, busy: (busy += others + mine), own: (own += mine) }, 1000)
+    }
+    run(10, 1, 0)
+    m.begin()
+    // Ordinary fluctuation is ignored.
+    run(30, 1.4, 1)
+    expect(m.reading.extraW).toBeCloseTo(20)
+    // Another program uses three further cores: one of four additional cores belongs to the application.
+    run(50, 4.5, 1)
+    expect(m.reading.extraW).toBeCloseTo(10)
+    expect(m.reading.covers).toEqual(['cpu'])
+  })
+  it('names exactly what is displayed', () => {
+    const label = (o: { cpu?: boolean; gpu?: boolean }, session = false): string => {
+      const m = new PowerMeter()
+      const run = source(m, o)
+      run(20, 10, 10)
+      if (session) m.begin()
+      run(5, 20, 20)
+      return headline(m.reading).label
+    }
+    expect([label({}), label({ gpu: false }), label({ cpu: false }), label({ cpu: false, gpu: false }), label({}, true)]).toEqual(['powerTotal', 'powerCpu', 'powerGpu', 'powerMeasuring', 'powerExtra'])
+    const m = new PowerMeter()
+    m.add({ t: 1, cpu: null, gpu: null, gpuW: null, battery: 9 }, 1000)
+    expect(headline(m.reading)).toEqual({ label: 'powerBattery', watts: 9 })
   })
   it('limits a decrease of the background load to zero', () => {
     const m = new PowerMeter()

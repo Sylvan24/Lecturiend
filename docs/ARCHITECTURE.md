@@ -163,8 +163,13 @@ the verification, the rollback and the release procedure.
 
 `lecturiend-helper energy` reads the energy counters of the processor package (Windows performance counters), the graphics card (NVML) and the discharge rate of the
 battery. It needs no administrator rights and runs only while the values are used. Windows does not report the consumption of a single program, so
-`shared/power.ts` estimates it as the increase over the median idle power directly before the session. Without such a baseline only the measured totals are shown. Intervals
-that contain system sleep are discarded. Cards that Windows switches off are read only while the models use them.
+`shared/power.ts` estimates it as the increase over the median idle power before the session. A session that starts within ten minutes after the previous one uses the
+same baseline until new idle samples exist, for at most four hours. Mains and battery have separate baselines. Samples during engine tests, downloads and the first
+15 s after a computation are not idle samples, and intervals that contain system sleep are discarded. Without a baseline only measured values are shown, and the label names the components
+they cover.
+
+The helper also reports the computing time of all processes and of the application. If other programs use at least half a core more than before the session, their share of the additional processor
+power is deducted. Their graphics load cannot be separated. Nothing is measured while the window is minimized or the screen is locked, except during a session. Cards that Windows switches off are read only while the models use them.
 
 ## Security
 
