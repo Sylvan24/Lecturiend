@@ -51,8 +51,10 @@ function LiveLine({ mode, langs }: { mode: CaptionMode; langs: string }) {
 
 function Meter() {
   const ref = useRef<HTMLSpanElement>(null)
+  // No level is received while paused; the last one must not appear as present input.
+  const on = useStore((x) => x.engine === 'running' || x.engine === 'loading')
   // Five bars; the center bar follows the input level most closely.
-  useVoice(true, (v, now) => {
+  useVoice(on, (v, now) => {
     const bars = ref.current?.children ?? []
     for (let i = 0; i < bars.length; i++) {
       const wave = 0.72 + 0.28 * Math.sin(now / 95 + i * 1.7)

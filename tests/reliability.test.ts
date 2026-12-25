@@ -155,6 +155,33 @@ describe('translator', () => {
     expect(t.failed).toBe(false)
     t.stop()
   })
+  it('falls back to the other backend if the first one ends during its first computation', async () => {
+    writeFileSync(join(dir, 'lecturiend-translate.exe'), '')
+    const restarts: string[] = []
+    const t = new Translator({ helperPath: '', serverPath: join(dir, 'llama-server.exe'), modelPath: '', device: null, threads: 1, srcLang: 'en', tgtLang: 'zh', onRestart: (d) => restarts.push(d), onFatal: () => {} })
+    spawned.push(() => {
+      const c = program(false)() as EventEmitter & { stdin: PassThrough; kill(): void }
+      c.stdin.removeAllListeners('data')
+      c.stdin.on('data', (d: Buffer) => d.toString().startsWith('Q') && c.kill())
+      return c
+    })
+    const inner = t as unknown as { native: string | null; launch(): Promise<void> }
+    const launch = inner.launch.bind(t)
+    let launches = 0
+    inner.launch = () => {
+      // The successor would be llama-server; a second mock avoids the network.
+      if (++launches === 2) {
+        expect(inner.native).toBeNull()
+        inner.native = join(dir, 'lecturiend-translate.exe')
+        spawned.push(program(true))
+      }
+      return launch()
+    }
+    await t.start()
+    expect([launches, restarts.length, t.failed]).toEqual([2, 0, false])
+    expect(await t.translate({ text: 'Hello.', background: '', terms: [] })).toBe('你好。')
+    t.stop()
+  })
 })
 
 describe('engine', () => {
@@ -219,6 +246,11 @@ describe('model downloads', () => {
       expect([name, r.ok]).toEqual([name, true])
       expect(readFileSync(join(r.at, spec.file)).equals(data)).toBe(true)
     }
+  })
+  it('gives up if every complete file has a wrong checksum', async () => {
+    let n = 0
+    const r = await run('corrupt', null, [() => (n++, new Response(Buffer.alloc(data.length)))])
+    expect([r.ok, n, r.errors]).toEqual([false, 3, ['checksum']])
   })
   it('resumes a partial file', async () => {
     let asked = -1

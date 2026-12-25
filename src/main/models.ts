@@ -131,6 +131,8 @@ export class Downloader {
     const part = join(dir, m.file + '.part')
     const urls = modelUrls(m, preferMirror)
     let failures = 0
+    /** Complete files with a wrong checksum. Unlike `failures`, progress does not reset this number. */
+    let damaged = 0
     for (;;) {
       signal.throwIfAborted()
       const have = existsSync(part) ? statSync(part).size : 0
@@ -141,11 +143,11 @@ export class Downloader {
         await hashFile(part, h)
         if (h.digest('hex') === m.sha256) break
         await rm(part, { force: true })
-        if (++failures > 2) throw new Error('checksum')
+        if (++damaged > 2) throw new Error('checksum')
       }
       try {
         const before = existsSync(part) ? statSync(part).size : 0
-        await this.pull(urls[failures % urls.length], part, m.bytes, signal, report)
+        await this.pull(urls[(failures + damaged) % urls.length], part, m.bytes, signal, report)
         if (statSync(part).size > before) failures = 0
       } catch (e) {
         signal.throwIfAborted()

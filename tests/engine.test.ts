@@ -178,6 +178,25 @@ describe('file queue', () => {
   })
 })
 
+describe('segment of a file in which the model stops early', () => {
+  const word = (text: string, t0Ms: number): object => ({ text, t0Ms, t1Ms: t0Ms + 500 })
+  const run = async (first: object, answers: object[]): Promise<{ r: { text: string; words: { t0Ms: number }[] }; asked: number[] }> => {
+    const e = new BatchEngine(() => {}) as any
+    const asked: number[] = []
+    e.refiner = { runTimed: async ([pcm]: Float32Array[]) => (asked.push(pcm.length / 16), [answers.shift()]) }
+    return { r: await e.hearRest(first, new Float32Array(20_000 * 16)), asked }
+  }
+  it('continues after the last word', async () => {
+    const { r, asked } = await run({ text: 'one two', words: [word('one', 0), word('two', 1000)], partial: true }, [{ text: 'three', words: [word('three', 200)] }])
+    expect([r.text, r.words[2].t0Ms, asked]).toEqual(['one two three', 1700, [18_500]])
+  })
+  it('ends even if the model never finds a word', async () => {
+    const nothing = { text: '', words: [], partial: true }
+    const { r, asked } = await run(nothing, Array.from({ length: 9 }, () => nothing))
+    expect([r.text, asked]).toEqual(['', [16_000, 12_000, 8000, 4000]])
+  })
+})
+
 describe('two models for one file', () => {
   const heard = { text: '我门开始', words: ['我', '门', '开', '始'].map((text, i) => ({ text, t0Ms: i * 100, t1Ms: i * 100 + 100 })) }
   const reword = (second: string): { text: string; words: unknown[] } => {

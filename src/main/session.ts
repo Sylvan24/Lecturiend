@@ -207,6 +207,8 @@ export class SessionRunner {
       // The idle engine still holds the models of a file and their memory.
       await this.dropSpare()
       const setup = await this.prepare(s, false)
+      // The application may have been closed during the preparation.
+      if (this.closed) return null
       if (setup) return this.listen(s, title, setup)
       this.emit({ type: 'state', state: 'error', code: 'model-missing' })
       return null
@@ -319,7 +321,7 @@ export class SessionRunner {
 
   /** Starts the next waiting recording if the application is idle. */
   private async next(): Promise<void> {
-    if (this.hold || this.sessionId) return
+    if (this.hold || this.closed || this.sessionId) return
     if (!this.queue.length) return void this.dropSpare()
     this.hold = true
     const id = this.queue.shift()!
@@ -359,7 +361,7 @@ export class SessionRunner {
       return false
     }
     // Preparation takes seconds, during which the user may have deleted the session.
-    if (!store.session(id)?.incomplete) return false
+    if (this.closed || !store.session(id)?.incomplete) return false
     const from = store.importPath(id)
     if (from && !existsSync(from)) {
       this.push.engine({ type: 'notice', code: 'import-missing', detail: info.title })

@@ -23,6 +23,8 @@ const MARGIN_MS = 300
 const OVERLAP_MIN_MS = 2500
 const OVERLAP_MS = 5000
 const OVERLAP_MAX_MS = 8000
+/** Audio skipped where the model repeatedly produces no words, which happens in noise and music. */
+const SKIP_MS = 4000
 /** Segments recognized per batch. On a GPU, decoding four segments takes little longer than decoding one. */
 const TOGETHER_GPU = 4
 const TOGETHER_CPU = 2
@@ -243,6 +245,7 @@ export class BatchEngine extends Engine {
     }
     if (!pieces.length) return
     const heard = await this.refiner!.runTimed(pieces.map((p) => p.pcm))
+    for (const [i, h] of heard.entries()) if (h.partial) heard[i] = await this.hearRest(h, pieces[i].pcm)
     const better = this.wording ? await this.wording.runMany(pieces.map((p) => p.pcm)) : []
     for (const [i, { from, to, safe, pcm }] of pieces.entries()) {
       const { text, words } = better[i] ? this.reword(heard[i], better[i]) : heard[i]
@@ -254,6 +257,28 @@ export class BatchEngine extends Engine {
       this.recognizedMs = this.open.length ? this.open[0].t0 - 120 : to
     }
     this.report()
+  }
+
+  /**
+   * Continues a segment in which the model stopped early. Failing instead would end the transcription of the whole file,
+   * because every further engine would stop at the same position.
+   */
+  private async hearRest(h: Heard & { partial?: boolean }, pcm: Float32Array): Promise<Heard> {
+    let { text, words, partial } = h
+    let from = 0
+    while (partial && !this.stopped) {
+      const end = words[words.length - 1]?.t1Ms ?? 0
+      from = end > from ? end : from + SKIP_MS
+      const rest = pcm.subarray(Math.round(from * 16))
+      if (rest.length < 16_000) break
+      const [next] = await this.refiner!.runTimed([rest])
+      const at = from
+      words = [...words, ...next.words.map((w) => ({ ...w, t0Ms: w.t0Ms + at, t1Ms: w.t1Ms + at }))]
+      text = [text, next.text].filter(Boolean).join(/[\u3400-\u9fff]/.test(next.text) ? '' : ' ')
+      partial = next.partial
+      this.report()
+    }
+    return { text, words }
   }
 
   /** The first model remains the reference for timestamps and terms and guards against hallucinated text. */

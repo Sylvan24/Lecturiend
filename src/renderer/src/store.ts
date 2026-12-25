@@ -144,6 +144,7 @@ function listen(on: <K extends keyof PushEvents>(c: K, fn: (d: PushEvents[K]) =>
   on('engine', (e) => {
     switch (e.type) {
       case 'state':
+        if (e.state !== 'running') level.rms = 0
         patch({ engine: e.state, ...(e.state === 'idle' || e.state === 'error' ? { live: null } : {}) })
         if (e.state === 'error' && e.code) notify(e.code, e.detail, true)
         if (e.state === 'loading' && !getState().elapsedMs) notify(null)

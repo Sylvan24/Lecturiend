@@ -165,16 +165,20 @@ export class Refiner {
     return widePunctuation(r.text.trim())
   }
 
-  /** Text with word timestamps for a batch of segments; only for models that provide them. */
-  async runTimed(pcm: Float32Array[]): Promise<{ text: string; words: { text: string; t0Ms: number; t1Ms: number }[] }[]> {
+  /**
+   * Text with word timestamps for a batch of segments; only for models that provide them. `partial`: the model stopped
+   * before the end, for example because it began to repeat itself.
+   */
+  async runTimed(pcm: Float32Array[]): Promise<{ text: string; words: { text: string; t0Ms: number; t1Ms: number }[]; partial?: boolean }[]> {
     const items = await this.session.runBatch(pcm, {
       language: this.lang ?? undefined,
       timestamps: 'word',
       vocabulary: this.takesTerms && this.vocabulary.length ? this.vocabulary : undefined
     })
     return items.map((x) => {
-      if (!x.ok) throw x.error
-      return { text: widePunctuation(x.result.text.trim()), words: x.result.words }
+      const r = x.ok ? x.result : x.error.partialResult
+      if (!r) throw (x as { error: Error }).error
+      return { text: widePunctuation(r.text.trim()), words: r.words, ...(x.ok ? {} : { partial: true }) }
     })
   }
 

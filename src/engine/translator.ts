@@ -417,13 +417,13 @@ export class Translator {
           this.opt.onFatal(e.message)
         })
       })
-      running = true
       // The first request compiles the GPU pipelines, which should happen before the user speaks.
       await this.answer(b, { prompt: this.conversation({ text: 'Hello.', background: '', terms: [] }, [], ''), prefix: '', max: 8, draft: '', chars: 0, slack: 0, frugal: false, lane: 0 })
+      // Until here, a failure is handled below. Afterwards it is reported through the exit of the process.
+      running = true
     } catch (e) {
       if (!this.native || this.closed || this.opt.strict) throw e
       this.native = null
-      running = false
       b.stop()
       return this.launch()
     }
