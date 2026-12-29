@@ -6,6 +6,7 @@ import { Diarizer, speakerOf } from './diarizer'
 import { recheckSpeakers } from './recheck'
 import { findGpu, Refiner, StreamRecognizer, Vad } from './recognizer'
 import { RecordingReader, toFloat } from './recording'
+import { numberTerms } from './numbers'
 import { lastInnerSentenceEnd, locateBoundary, Segmenter, type Cut, type Tok } from './segmenter'
 import { chooseTranscript, CLAUSE_END, commonPrefix, distance, dropOpenWord, maskTail, missingTail, matchTerms, restoreTerms, SENTENCE_END, stripFillers, units } from './text'
 import { Translator, type Turn } from './translator'
@@ -1079,6 +1080,11 @@ export class Engine {
     else {
       try {
         const guess = this.guessed(segment) ? await this.guess!.tgt : null
+  /** Prescribed translations for this sentence: glossary entries and converted large numbers. */
+  protected references(text: string): GlossaryTerm[] {
+    return [...numberTerms(text, this.cfg.tgtLang), ...matchTerms(text, this.cfg.terms)]
+  }
+
         if (guess) {
           this.effort.guessesUsed++
           this.mark(segment.id, { guess: true })
@@ -1089,7 +1095,7 @@ export class Engine {
             text,
             background: '',
             history: this.context(segment.id, conversation),
-            terms: matchTerms(text, this.cfg.terms),
+            terms: this.references(text),
             // Text displayed so far. Most of it is usually correct and only needs to be verified.
             draft: segment.tgt,
             lane
@@ -1168,7 +1174,7 @@ export class Engine {
         text,
         background: '',
         history: this.context(live.id),
-        terms: matchTerms(text, this.cfg.terms),
+        terms: this.references(text),
         prefix: live.stable,
         draft: live.hypothesis.slice(live.stable.length),
         chars,

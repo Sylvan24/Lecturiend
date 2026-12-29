@@ -33,6 +33,8 @@ describe('text helpers', () => {
   it('removes hesitation sounds but not words that contain them', () => {
     expect(stripFillers('And uh, borrowing um is ah common.')).toBe('And borrowing is common.')
     expect(stripFillers('The umbrella term')).toBe('The umbrella term')
+    expect(stripFillers('呃，就是说，过拟合呢，嗯，其实就是背下来了。')).toBe('就是说，过拟合呢，其实就是背下来了。')
+    expect(stripFillers('总额，还有金额。')).toBe('总额，还有金额。')
     expect(stripFillers('Um.')).not.toMatch(/um/i)
   })
   it('removes an incomplete word and masks the unstable end', () => {

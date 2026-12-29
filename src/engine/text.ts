@@ -75,9 +75,11 @@ export function chooseTranscript(stream: string, refined: string): string {
 
 const FILLER = /(^|[\s,])(?:uh|um|uhm|erm|ah|eh|hmm|mm)(?=[\s,.?!]|$)[,]?/gi
 
+const FILLER_ZH = /(^|[\s，。、？！])[呃嗯唔额]+(?=[，。、？！\s]|$)[，、]?/gu
+
 /** Removes hesitation sounds before translation; the transcript keeps them. */
 export function stripFillers(s: string): string {
-  const out = s.replace(FILLER, '$1').replace(/\s+/g, ' ').replace(/\s+([,.?!])/g, '$1').replace(/^[\s,]+/, '').trim()
+  const out = s.replace(FILLER, '$1').replace(FILLER_ZH, '$1').replace(/\s+/g, ' ').replace(/\s+([,.?!])/g, '$1').replace(/^[\s,]+/, '').trim()
   return out
 }
 

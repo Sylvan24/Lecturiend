@@ -1,0 +1,135 @@
+{
+  "en-zh": [
+    { "terms": [["gradient descent", "梯度下降"], ["learning rate", "学习率"], ["overfitting", "过拟合"], ["loss function", "损失函数"]],
+      "lines": [
+        ["Today we'll look at gradient descent and why the learning rate matters.", "term", ["梯度下降", "学习率"]],
+        ["If the learning rate is too large, the loss doesn't decrease; it actually goes up.", "condition", ["如果|若|当", "不会|不再|不|没有", "学习率"]],
+        ["We usually start with 0.001 and train for about 30 epochs.", "number", ["0\\.001", "30|三十"]],
+        ["The validation error went from 12.5 percent down to 8.3 percent.", "number", ["12\\.5", "8\\.3"]],
+        ["That does not mean the model is better on every class.", "negation", ["不意味|并不|不代表|不表示"]],
+        ["It isn't that the network can't learn, it's that we never showed it these examples.", "negation", ["不是", "从未|从来没|没有|没给|未"]],
+        ["So, um, what I want you to, to remember is that overfitting is, you know, basically memorizing.", "speech", ["过拟合", "记忆|记住|背"], ["嗯|呃|你知道"]],
+        ["The loss function here is just the mean squared error.", "term", ["损失函数", "均方误差"]]
+      ] },
+    { "terms": [["eigenvalue", "特征值"], ["eigenvector", "特征向量"], ["determinant", "行列式"]],
+      "lines": [
+        ["Suppose A is a three by three matrix with determinant zero.", "number", ["3|三", "行列式", "零|0"]],
+        ["Then at least one eigenvalue has to be zero.", "logic", ["至少", "特征值", "零|0"]],
+        ["A is invertible only if the determinant is not zero.", "condition", ["只有|仅当|当且仅当|才", "不为|不等于|非零|不是", "可逆"]],
+        ["Unless the matrix is symmetric, the eigenvectors are not necessarily orthogonal.", "condition", ["除非", "不一定|未必|不必然", "正交", "特征向量"]],
+        ["So x squared plus two x plus one equals x plus one, all squared.", "formula", ["x|X", "平方|²|\\^2", "等于|="]],
+        ["The derivative of e to the x is e to the x.", "formula", ["导数", "e"]],
+        ["No matter which basis you choose, the trace stays the same.", "logic", ["无论|不管|不论", "基", "迹", "不变|相同|一样"]]
+      ] },
+    { "terms": [["heap", "堆"], ["stack", "栈"], ["garbage collector", "垃圾回收器"], ["race condition", "竞态条件"]],
+      "lines": [
+        ["Local variables live on the stack, not on the heap.", "negation", ["栈", "不|而非|而不是", "堆"]],
+        ["When you call malloc with a size of 1024, you get 1024 bytes, not kilobytes.", "code", ["malloc", "1024|1,024", "字节", "不是|而非|而不是|不"]],
+        ["The garbage collector only frees objects that nobody references anymore.", "logic", ["垃圾回收器", "只", "引用"]],
+        ["In Python you'd write a for loop over range ten, which gives you zero through nine.", "code", ["Python", "for", "9|九"]],
+        ["If two threads update the counter without a lock, you have a race condition.", "condition", ["如果|若|当", "没有|不加|未|无", "竞态条件"]],
+        ["Don't ever return a pointer to a local variable.", "negation", ["不要|别|切勿|绝不|永远不|千万", "指针", "局部变量"]],
+        ["TCP guarantees delivery, whereas UDP doesn't.", "negation", ["TCP", "UDP", "不|没有|无"]]
+      ] },
+    { "terms": [["mitosis", "有丝分裂"], ["meiosis", "减数分裂"], ["ribosome", "核糖体"]],
+      "lines": [
+        ["Mitosis gives you two identical cells, but meiosis gives you four different ones.", "number", ["有丝分裂", "减数分裂", "两|2|二", "四|4"]],
+        ["Human cells have 46 chromosomes, that is 23 pairs.", "number", ["46", "23"]],
+        ["The ribosome does not make DNA, it makes proteins.", "negation", ["核糖体", "不|并非", "DNA", "蛋白质"]],
+        ["Although the cell looks inactive, it is copying its entire genome, which takes about eight hours.", "condition", ["虽然|尽管|看似", "基因组", "8|八"]],
+        ["Penicillin was discovered by Alexander Fleming in 1928, not in 1938.", "name", ["弗莱明|Fleming", "1928", "1938", "不是|而非|而不是|并非"]],
+        ["Fewer than one in ten thousand of these mutations is harmful.", "number", ["万分之一|一万|10,?000|1万|0\\.01", "不到|少于|低于|不足|不超过"]]
+      ] },
+    { "terms": [["marginal cost", "边际成本"], ["opportunity cost", "机会成本"], ["inflation", "通货膨胀"]],
+      "lines": [
+        ["The economy grew by 2.4 trillion dollars over 15 years.", "number", ["2\\.4\\s?万亿|2\\.4兆|24,?000\\s?亿", "15|十五"]],
+        ["About 350 million people were affected.", "number", ["3\\.5\\s?亿|三亿五千万|35,?000\\s?万"]],
+        ["A firm should keep producing until marginal cost equals marginal revenue.", "condition", ["边际成本", "边际收益|边际收入", "直到|直至|为止"]],
+        ["Prices rose, wages didn't, so people were worse off even though unemployment fell.", "logic", ["工资|薪资", "没|未|不", "失业", "尽管|虽然|即使|即便"]],
+        ["Inflation is hardly ever the only reason.", "negation", ["通货膨胀", "很少|几乎不|几乎从不|几乎从来不|几乎从来都不|极少|鲜少|难得"]],
+        ["The opportunity cost isn't what you paid, it's what you gave up.", "negation", ["机会成本", "不是|并非", "放弃"]]
+      ] },
+    { "terms": [],
+      "lines": [
+        ["The assignment is due on March 14th at 11:59 p.m., and there are no extensions.", "number", ["3月14|三月十四", "11:59|11点59|11时59|23:59", "不|没有|无"]],
+        ["You can bring one sheet of notes, but you can't use a calculator.", "negation", ["一张|1张|一页", "不能|不可|不得|不允许", "计算器"]],
+        ["Office hours moved from Tuesday to Thursday, same room, 3 to 5.", "number", ["周二|星期二", "周四|星期四", "3|三", "5|五"]],
+        ["I'm not saying it's wrong, I'm saying we haven't proven it.", "negation", ["不是|并非|并不|没有说|没说", "没有|尚未|还没|未"]],
+        ["Any questions? No? Okay, let's move on to chapter seven.", "speech", ["问题", "第七|第7|7章", "继续|进入|开始|接着|来看|讲"]],
+        ["Neither of these two methods works when the data is sparse.", "negation", ["都不|都无|均不|均无|两种.*不", "稀疏"]],
+        ["Only after the third experiment did they realize the sensor had been unplugged.", "logic", ["第三次|第3次|三次", "才", "传感器", "拔|断开|没.*插|未"]]
+      ] },
+    { "terms": [["transformer", "Transformer"], ["attention head", "注意力头"], ["fine-tuning", "微调"]],
+      "lines": [
+        ["The original transformer has 8 attention heads in each of its 6 layers.", "term", ["Transformer", "8|八", "注意力头", "6|六"]],
+        ["GPT-3 has 175 billion parameters, which is more than ten times bigger than GPT-2 at 1.5 billion.", "number", ["1,?750\\s?亿|1\\.75\\s?千亿|一千七百五十亿", "15\\s?亿|十五亿"]],
+        ["They didn't use fine-tuning at all, they only changed the prompt.", "negation", ["没有|未|并没|完全没", "微调", "只|仅", "提示"]],
+        ["Notice that the attention head is not looking at the word itself, but at the word before it.", "negation", ["注意力头", "不是|并非|没有", "前"]],
+        ["We call this the vanishing gradient problem, and residual connections fix it, mostly.", "term", ["梯度消失", "残差连接", "大部分|基本|大多|主要|很大程度|大体|多数|大致"]],
+        ["The recognizer heard their instead of there here.", "speech", ["their|there"]]
+      ] }
+  ],
+  "zh-en": [
+    { "terms": [["梯度下降", "gradient descent"], ["学习率", "learning rate"], ["过拟合", "overfitting"]],
+      "lines": [
+        ["今天我们讲梯度下降，重点是学习率怎么选。", "term", ["gradient descent", "learning rate"]],
+        ["如果学习率太大，损失不但不下降，反而会上升。", "condition", ["\\bif\\b|\\bwhen\\b", "not|n't|instead of", "increas|rise|rising|go(?:es)? up|higher"]],
+        ["验证集上的错误率从百分之十二点五降到了百分之八点三。", "number", ["12\\.5", "8\\.3"]],
+        ["这并不说明模型在每一类上都更好。", "negation", ["not|n't"]],
+        ["呃，就是说，过拟合呢，其实就是把训练数据背下来了。", "speech", ["overfitting", "memori"], ["\\b(?:uh|um|er)\\b"]],
+        ["只有数据足够多的时候，这个方法才有效。", "condition", ["only", "enough|sufficient"]]
+      ] },
+    { "terms": [["特征值", "eigenvalue"], ["行列式", "determinant"], ["矩阵", "matrix"]],
+      "lines": [
+        ["设A是一个三乘三的矩阵，它的行列式等于零。", "number", ["(?:3|three)\\s?(?:×|x|by|-by-|\\\\times)\\s?-?(?:3|three)", "determinant", "zero|\\b0\\b"]],
+        ["那么它至少有一个特征值是零。", "logic", ["at least", "eigenvalue", "zero|\\b0\\b"]],
+        ["除非矩阵是对称的，否则特征向量不一定正交。", "condition", ["unless|if .*not|only if", "not necessarily|may not|might not|aren't necessarily", "orthogonal"]],
+        ["x的平方加二x加一，等于x加一的平方。", "formula", ["x", "squared|square|²|\\^2", "equal|="]],
+        ["不管你选哪组基，迹都是不变的。", "logic", ["no matter|regardless|whichever|whatever", "trace", "same|unchanged|invariant|constant|not change|n't change"]]
+      ] },
+    { "terms": [["堆", "heap"], ["栈", "stack"], ["死锁", "deadlock"], ["垃圾回收", "garbage collection"]],
+      "lines": [
+        ["局部变量放在栈上，不放在堆上。", "negation", ["stack", "not|n't|rather than", "heap"]],
+        ["你调用malloc的时候传一千零二十四，拿到的是一千零二十四个字节。", "code", ["malloc", "1,?024", "byte"]],
+        ["两个线程互相等对方释放锁，这就叫死锁。", "term", ["thread", "deadlock"]],
+        ["千万不要返回局部变量的指针。", "negation", ["never|not|n't", "pointer", "local variable"]],
+        ["Python里面range十，得到的是零到九，不包括十。", "code", ["Python", "range", "\\b9\\b|nine", "not|n't|exclud|without"]],
+        ["有了垃圾回收，不代表就不会有内存泄漏。", "negation", ["garbage collection", "not|n't", "memory leak"]]
+      ] },
+    { "terms": [["有丝分裂", "mitosis"], ["减数分裂", "meiosis"], ["染色体", "chromosome"]],
+      "lines": [
+        ["有丝分裂产生两个相同的细胞，减数分裂产生四个不同的细胞。", "number", ["mitosis", "meiosis", "two|\\b2\\b", "four|\\b4\\b"]],
+        ["人的细胞里有四十六条染色体，也就是二十三对。", "number", ["46|forty-six", "23|twenty-three", "chromosome"]],
+        ["青霉素是弗莱明在一九二八年发现的。", "name", ["Fleming", "1928", "[Pp]enicillin"]],
+        ["虽然细胞看起来不活跃，但它正在复制整个基因组。", "condition", ["although|though|while|even|despite|but", "genome"]],
+        ["这种突变有害的概率不到万分之一。", "number", ["less than|under|below|fewer than", "10,?000|ten thousand|ten-thousandth|0\\.01"]]
+      ] },
+    { "terms": [["边际成本", "marginal cost"], ["机会成本", "opportunity cost"], ["通货膨胀", "inflation"]],
+      "lines": [
+        ["十五年里经济总量增加了两点四万亿美元。", "number", ["2\\.4 trillion", "15|fifteen"]],
+        ["大约有三亿五千万人受到影响。", "number", ["350 million|0\\.35 billion"]],
+        ["去年的产量是一千二百万吨，今年只有八百万吨。", "number", ["12 million|twelve million", "8 million|eight million", "only|just"]],
+        ["物价涨了，工资没涨，所以大家的日子更难了。", "logic", ["wage|salar|pay", "not|n't|no|stagnant|unchanged|remained"]],
+        ["机会成本不是你付出的钱，而是你放弃的东西。", "negation", ["opportunity cost", "not|n't", "g[ia]ve[ns]? up|giving up|forgo|forego|sacrific|abandon|relinquish"]],
+        ["通货膨胀几乎从来不是唯一的原因。", "negation", ["inflation", "almost never|hardly ever|rarely|seldom|scarcely ever|never"]]
+      ] },
+    { "terms": [],
+      "lines": [
+        ["作业三月十四号晚上十一点五十九分截止，不接受迟交。", "number", ["March 14|14(?:th)? (?:of )?March|14 March", "11:59|23:59", "not|no|n't"]],
+        ["考试可以带一张笔记，但是不能用计算器。", "negation", ["one|\\ba\\b|1", "not|n't|no", "calculator"]],
+        ["答疑时间从周二改到周四，还是原来的教室，三点到五点。", "number", ["Tuesday", "Thursday", "3|three", "5|five"]],
+        ["我不是说它错了，我是说我们还没证明它。", "negation", ["not saying|n't saying|not that|n't mean|not mean", "not (?:yet )?prove|n't (?:yet )?prove|not (?:yet )?been prove|n't been prove|yet to prove|not yet"]],
+        ["有没有问题？没有？好，那我们接着讲第七章。", "speech", ["question", "\\b[Nn]o(?:ne|t)?\\b", "(?:C|c)hapter (?:7|seven|VII)|seventh chapter|(?:7|seven)th chapter"]],
+        ["这两种方法在数据稀疏的时候都不管用。", "negation", ["neither|both .*(?:not|n't|fail)|not|n't", "sparse"]],
+        ["那个，我们把它，把它写成向量的形式啊。", "speech", ["vector"], ["\\b(?:uh|um|er)\\b", "(?:it,? ){2}"]]
+      ] },
+    { "terms": [["注意力头", "attention head"], ["微调", "fine-tuning"]],
+      "lines": [
+        ["原来的Transformer每层有八个注意力头，一共六层。", "term", ["[Tt]ransformer", "eight|\\b8\\b", "attention head", "six|\\b6\\b"]],
+        ["GPT-3有一千七百五十亿个参数。", "number", ["GPT-3", "175 billion"]],
+        ["他们完全没有做微调，只是改了prompt。", "negation", ["not|n't|no|without", "fine-tun", "only|just|simply|merely", "prompt"]],
+        ["这个就是我们说的梯度消失问题，残差连接基本上可以解决它。", "term", ["vanishing gradient", "residual connection", "basically|mostly|largely|essentially|generally|can"]],
+        ["第三次实验以后他们才发现传感器没插上。", "logic", ["third", "sensor", "only|until|then|not|did"]]
+      ] }
+  ]
+}
