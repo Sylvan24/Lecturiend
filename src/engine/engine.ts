@@ -6,13 +6,17 @@ import { Diarizer, speakerOf } from './diarizer'
 import { recheckSpeakers } from './recheck'
 import { findGpu, Refiner, StreamRecognizer, Vad } from './recognizer'
 import { RecordingReader, toFloat } from './recording'
-import { lastInnerSentenceEnd, locateBoundary, Segmenter, type Cut } from './segmenter'
+import { lastInnerSentenceEnd, locateBoundary, Segmenter, type Cut, type Tok } from './segmenter'
 import { chooseTranscript, CLAUSE_END, commonPrefix, distance, dropOpenWord, maskTail, matchTerms, restoreTerms, SENTENCE_END, stripFillers, units } from './text'
 import { Translator, type Turn } from './translator'
 
 const VAD_BLOCK = 512
 /** Duration of silence after which the recognizer is suspended. */
 const SLEEP_AFTER_MS = 1500
+/** Silence after which the remaining words are requested from the recognizer without waiting for further audio. */
+const SETTLE_AFTER_MS = 224
+/** The most recent silence is retained, because the start of a word is detected with a delay. */
+const HOLD_MS = 240
 /** Audio replayed when speech resumes, so that the first syllable is not lost. */
 const PREROLL_MS = 480
 /** A stream older than the soft limit is renewed at the next pause; beyond the hard limit, at any cut. */
@@ -65,6 +69,19 @@ const DOUBT = 0.2
 const DOUBT_LOAD_MAX = 0.3
 /** Duration of silence after which the open sentence is translated as if it were complete. */
 const SPECULATE_MS = 200
+/**
+ * Silence in milliseconds that ends a caption, by the log-odds of a complete sentence reported by the second pass, with
+ * linear interpolation. Calibrated on four English and three Chinese recordings. At equal pauses, a constant duration of
+ * 640 ms finds 49 % of the English sentence ends, this rule 68 % after 390 ms, with fewer wrong ends.
+ */
+const PAUSE: Record<string, [odds: number, ms: number][]> = { en: [[-2, 1300], [2, 900], [10, 288]], zh: [[-2, 1200], [0, 800], [5, 300]] }
+/** Silence after which a sentence that may be complete is translated in full. */
+const PROMISING_MS = 640
+/** Maximum computing time of a second pass that starts at the beginning of a pause. Slower ones start later. */
+const EARLY_MAX_MS = 600
+const EARLY_LATE_MS = 480
+/** Words after a pause that confirm the end of a sentence before it. */
+const FOLLOWING_WORDS = 3
 /** Minimum number of new characters written by a draft. */
 const LIVE_CHARS_MIN = 6
 /**
@@ -111,6 +128,14 @@ interface Live {
 }
 const newLive = (id: number): Live => ({ id, src: '', translated: '', hypothesis: '', stable: '', cut: null })
 
+/** Piecewise linear function through the given points, constant outside of them. */
+export function interpolate(points: [number, number][], x: number): number {
+  const i = points.findIndex(([at]) => x < at)
+  if (i <= 0) return points[i === 0 ? 0 : points.length - 1][1]
+  const [[x0, y0], [x1, y1]] = [points[i - 1], points[i]]
+  return y0 + ((y1 - y0) * (x - x0)) / (x1 - x0)
+}
+
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 interface Pending {
@@ -126,6 +151,47 @@ interface Pending {
   sure: number
   endedAt: number
 }
+
+/** Counters of speculative and repeated work. They show whether it pays off and are written to the log as numbers only. */
+export interface Effort {
+  /** Captions by the reason of their end. */
+  cuts: Record<Cut['reason'], number>
+  /** Searches for a sentence end within unfinished speech, and successful ones. */
+  probes: number
+  probeHits: number
+  /** Second passes during a pause, and results that became final text. */
+  early: number
+  earlyUsed: number
+  /** Audio in milliseconds heard by the second pass whose result was discarded. */
+  wastedMs: number
+  /** Requests for unfinished sentences, those cancelled, and the computing time of the latter. */
+  drafts: number
+  draftsCancelled: number
+  cancelledMs: number
+  /** Translations of sentences that were probably complete, and those that became final. */
+  guesses: number
+  guessesUsed: number
+}
+const newEffort = (): Effort => ({
+  cuts: { sentence: 0, pause: 0, length: 0, flush: 0, probe: 0 }, probes: 0, probeHits: 0, early: 0, earlyUsed: 0, wastedMs: 0,
+  drafts: 0, draftsCancelled: 0, cancelledMs: 0, guesses: 0, guessesUsed: 0
+})
+
+/** Course of one caption, for benchmarks. Times are positions in the recording at the moment of each step. */
+export interface Course {
+  id: number
+  reason: Cut['reason']
+  /** End of the audio section, and silence at the time of the cut. */
+  endMs: number
+  silenceMs: number
+  cutMs: number
+  refinedMs?: number
+  doneMs?: number
+  /** The refined text and the translation had been computed before the cut. */
+  early?: boolean
+  guess?: boolean
+}
+const COURSES = 200
 
 class EngineError extends Error {
   constructor(
@@ -170,10 +236,11 @@ export class Engine {
   protected vadRest = new Float32Array(0)
   protected asrRest: Float32Array[] = []
   protected asrRestMs = 0
+  /** The recognizer has processed everything before the present pause. */
+  protected settled = false
 
   protected toRefine: Pending[] = []
   protected refining = false
-  protected reused = 0
   /** Computing time per second of refined audio. */
   protected refineLoad = 0
   protected vocabulary: string[] = []
@@ -188,7 +255,8 @@ export class Engine {
    * Second pass over an open sentence, produced during the pause after it: the streaming text it is based on and the
    * refined text.
    */
-  protected early: { id: number; src: string; text: string | null; settled: boolean } | null = null
+  protected earlyMs = 0
+  protected early: { id: number; src: string; text: string | null; settled: boolean; complete: number | null } | null = null
   /** Resolves disagreements between the other two models. */
   protected judge: Refiner | null = null
   protected judgeLoad = 0
@@ -200,6 +268,8 @@ export class Engine {
   protected growth = 0
   protected onGpu = false
   protected refineOnGpu = false
+  protected readonly effort = newEffort()
+  readonly courses: Course[] = []
   protected conversation: (Turn & { id: number })[] = []
   protected unlabelled: Segment[] = []
   protected labelled: Segment[] = []
@@ -318,8 +388,8 @@ export class Engine {
   }
 
   /** Accumulated model workload, for benchmarks. */
-  get work(): Record<string, Record<string, number>> {
-    return { refine: { ...this.refiner?.work }, judge: { ...this.judge?.work }, translate: { ...this.mt?.work, reused: this.reused } }
+  get work(): { refine: Partial<Refiner['work']>; judge: Partial<Refiner['work']>; translate: Partial<Translator['work']>; effort: Effort } {
+    return { refine: { ...this.refiner?.work }, judge: { ...this.judge?.work }, translate: { ...this.mt?.work }, effort: this.effort }
   }
 
   setEco(eco: boolean): void {
@@ -562,9 +632,42 @@ export class Engine {
       this.asrRest.push(f)
       this.asrRestMs += f.length / 16
     }
-    await this.feedAsr(false)
+    await this.listen()
     this.advance()
     await this.maintainStream()
+  }
+
+  /** Passes new audio to the recognizer. In a pause, the words before it are completed at once. */
+  protected async listen(): Promise<void> {
+    if (this.vad.near || this.vad.silenceMs < SETTLE_AFTER_MS) this.settled = false
+    else if (!this.settled) {
+      this.settled = true
+      await this.feedAsr(true)
+      this.accept(await this.asr.settle(this.history.slice(this.nowMs - 160, this.nowMs)))
+      return
+    }
+    if (this.settled) {
+      while (this.asrRest.length && this.asrRestMs - this.asrRest[0].length / 16 >= HOLD_MS && this.asr.skip(this.asrRest[0].length / 16)) this.asrRestMs -= this.asrRest.shift()!.length / 16
+      if (this.asr.holding) return
+    }
+    await this.feedAsr(false)
+  }
+
+  /** Duration of silence after the last word. */
+  protected get quietMs(): number {
+    return this.settled ? this.vad.silenceMs : this.segmenter.quietMs(this.asr.decodedMs, this.vad.silenceMs)
+  }
+
+  /** Session time at which the last word has ended for certain. */
+  protected spokenMs(last: number): number {
+    return Math.min(this.nowMs, (this.settled ? Math.min(last, this.nowMs - this.vad.silenceMs) : last) + 200)
+  }
+
+  /** Silence required to end the open caption, or undefined while the second pass has not assessed its text. */
+  protected get pauseMs(): number | undefined {
+    const { early } = this
+    if (!early || early.id !== this.nextId || early.complete === null || early.src !== this.segmenter.text) return undefined
+    return interpolate(PAUSE[this.cfg.srcLang] ?? PAUSE.en, early.complete)
   }
 
   protected async feedAsr(force: boolean): Promise<void> {
@@ -591,7 +694,7 @@ export class Engine {
 
   protected advance(): void {
     for (;;) {
-      const cut = this.segmenter.next(this.asr.decodedMs, this.vad.silenceMs)
+      const cut = this.segmenter.next(this.quietMs, this.pauseMs)
       if (!cut) break
       this.finishSentence(cut)
       this.showLive()
@@ -602,27 +705,21 @@ export class Engine {
 
   /** A full stop or a short silence indicates that the open text may be a complete sentence. */
   protected get paused(): boolean {
-    return SENTENCE_END.test(this.segmenter.text) || this.segmenter.quietMs(this.asr.decodedMs, this.vad.silenceMs) >= SPECULATE_MS
+    const { pauseMs } = this
+    if (pauseMs !== undefined) return pauseMs <= PROMISING_MS || this.quietMs >= PROMISING_MS
+    return SENTENCE_END.test(this.segmenter.text) || this.quietMs >= SPECULATE_MS
   }
 
   /**
-   * On a processor, the second pass and the translation take one second or more, while the pause that ends a sentence
-   * is only confirmed after 0.4 to 0.6 s. Work therefore starts speculatively during the pause; the result is
-   * discarded if the speaker continues.
+   * The second pass starts at the beginning of a pause. It decides whether the sentence is complete and provides its
+   * final text; the result is discarded if the speaker continues.
    */
   protected get earlyDue(): boolean {
-    const { text } = this.segmenter
-    return (
-      this.refiner !== null &&
-      !this.refineOnGpu &&
-      !this.cfg.eco &&
-      !this.finishing &&
-      this.lagMs < CPU_LIVE_LAG_MS &&
-      this.refineLoad <= REFINE_LOAD_MAX &&
-      units(text).length > 2 &&
-      this.early?.src !== text &&
-      this.segmenter.quietMs(this.asr.decodedMs, this.vad.silenceMs) >= SPECULATE_MS
-    )
+    const { text, pending } = this.segmenter
+    if (!this.refiner || this.finishing || units(text).length < 2 || this.early?.src === text) return false
+    if (this.refineOnGpu) return this.quietMs >= SPECULATE_MS && this.lagMs < SHED_MS
+    if (this.cfg.eco || this.lagMs >= CPU_LIVE_LAG_MS || this.refineLoad > REFINE_LOAD_MAX) return false
+    return this.quietMs >= (this.refineLoad * (this.nowMs - pending[0].t0) > EARLY_MAX_MS ? EARLY_LATE_MS : SPECULATE_MS)
   }
 
   /**
@@ -650,32 +747,73 @@ export class Engine {
     return chooseTranscript(second, third)
   }
 
+  /** Runs the second pass and measures its computing time per second of audio. */
+  protected async secondPass(audio: Float32Array): Promise<{ text: string; complete: number | null }> {
+    const began = performance.now()
+    const heard = await this.refiner!.hear(audio)
+    const load = (performance.now() - began) / (audio.length / 16)
+    this.refineLoad = this.refineLoad ? this.refineLoad + (load - this.refineLoad) * 0.3 : load
+    return heard
+  }
+
   protected async hearEarly(): Promise<void> {
     const first = this.segmenter.pending[0]
-    const early = (this.early = { id: this.nextId, src: this.segmenter.text, text: null as string | null, settled: false as boolean })
+    const early: NonNullable<Engine['early']> = (this.early = { id: this.nextId, src: this.segmenter.text, text: null, settled: false, complete: null })
+    // Includes a search for sentence ends.
+    this.lastProbe = this.nowMs
     const from = Math.max(this.lastCutEnd, first.t0 - TOKEN_DELAY_MAX_MS)
     const last = this.segmenter.pending[this.segmenter.pending.length - 1]
+    this.effort.early++
+    this.earlyMs = 0
     try {
-      const audio = this.history.slice(from, Math.min(this.nowMs, last.t1 + 200))
-      const second = await this.refiner!.run(audio)
+      const audio = this.history.slice(from, this.spokenMs(last.t1))
+      this.effort.wastedMs += this.earlyMs = audio.length / 16
+      const { text: second, complete } = await this.secondPass(audio)
       // Only the current wording is worth further computing time; if the speaker continued, the result is discarded.
       const third = this.segmenter.text === early.src && this.doubtful(early.src, second) ? await this.ask(audio, second) : second
       early.settled = true
       early.text = chooseTranscript(early.src, third)
+      early.complete = complete
+      this.cutInner(first, early)
     } catch {
       early.text = early.src
     }
     void this.translateLoop()
   }
 
+  /** Separates complete sentences from the beginning of the open text, using the punctuation of the second pass. */
+  protected cutInner(first: Tok, early: NonNullable<Engine['early']>): void {
+    const text = early.text!
+    const end = lastInnerSentenceEnd(text)
+    if (end < 0 || this.segmenter.pending[0] !== first) return
+    const continues = this.segmenter.text !== early.src
+    const cut = this.segmenter.cutAfter(locateBoundary(this.segmenter.pending, text.slice(0, end).trim(), text.slice(end)))
+    if (!cut) return
+    this.finishSentence(cut, text.slice(0, end).trim())
+    if (!continues) this.early = { ...early, id: this.nextId, src: this.segmenter.text, text: text.slice(end).trim() }
+    this.showLive()
+  }
+
   protected get probeDue(): boolean {
     const p = this.segmenter.pending
+    if (this.refiner === null || !p.length || !(this.refineOnGpu ? this.finishing || this.lagMs < SHED_MS : this.canProbe)) return false
+    if (this.promising) return true
     return (
-      this.refiner !== null &&
-      (this.refineOnGpu ? this.finishing || this.lagMs < SHED_MS : this.canProbe) &&
-      p.length > 0 &&
       p[p.length - 1].t1 - p[0].t0 >= PROBE_FROM_MS &&
       this.nowMs - this.lastProbe >= (this.cfg.eco && this.refineOnGpu ? PROBE_EVERY_ECO_MS : PROBE_EVERY_MS)
+    )
+  }
+
+  /**
+   * The sentence was probably complete at the last pause, but the speaker continued before the pause was long enough.
+   * A few further words are sufficient to confirm it.
+   */
+  protected get promising(): boolean {
+    const { early } = this
+    const { text } = this.segmenter
+    return (
+      early !== null && early.id === this.nextId && early.complete !== null && early.complete >= (PAUSE[this.cfg.srcLang] ?? PAUSE.en)[1][0] + 2 &&
+      text.startsWith(early.src) && units(text.slice(early.src.length)).length >= FOLLOWING_WORDS
     )
   }
 
@@ -686,21 +824,28 @@ export class Engine {
    */
   protected async probe(): Promise<void> {
     this.lastProbe = this.nowMs
-    if (this.probeYield < PROBE_WORTH && !this.finishing && this.probesSkipped < PROBE_SKIP) {
+    const { promising } = this
+    if (promising) this.early = null // confirmed once only
+    if (!promising && this.probeYield < PROBE_WORTH && !this.finishing && this.probesSkipped < PROBE_SKIP) {
       this.probesSkipped++
       return
     }
     this.probesSkipped = 0
     const first = this.segmenter.pending[0]
     const from = Math.max(this.lastCutEnd, first.t0 - TOKEN_DELAY_MAX_MS)
-    const text = await this.refiner!.run(this.history.slice(from, this.nowMs))
+    const audio = this.history.slice(from, this.nowMs)
+    this.effort.probes++
+    this.effort.wastedMs += audio.length / 16
+    const { text } = await this.secondPass(audio)
     if (this.segmenter.pending[0] !== first) return
     const end = lastInnerSentenceEnd(text)
     const head = text.slice(0, Math.max(0, end)).trim()
     const cut = end < 0 ? null : this.segmenter.cutAfter(locateBoundary(this.segmenter.pending, head, text.slice(end)))
-    this.probeYield += ((cut ? 1 : 0) - this.probeYield) * 0.1
+    if (!promising) this.probeYield += ((cut ? 1 : 0) - this.probeYield) * 0.1
     if (!cut) return
+    this.effort.probeHits++
     this.finishSentence(cut, head)
+    this.effort.wastedMs -= this.lastCutEnd - from
     this.showLive()
   }
 
@@ -729,7 +874,7 @@ export class Engine {
       // The gap between both words lies before the (delayed) start of the next token.
       const hi = cut.nextT0 - 80
       to = this.history.quietest(Math.max(from, Math.min(cut.lastT0 - 100, hi - 450)), hi, cut.nextT0 - TOKEN_DELAY_MS)
-    } else to = Math.min(this.nowMs, cut.t1 + 200)
+    } else to = this.spokenMs(cut.t1)
     this.lastCutEnd = to
     // Keep displaying the live translation until the final one is ready.
     const draft = this.live.id === this.nextId ? this.live.hypothesis : ''
@@ -743,6 +888,9 @@ export class Engine {
     }
     this.live = newLive(this.nextId)
     this.emit({ type: 'segment', segment: { ...segment } })
+    this.effort.cuts[cut.reason]++
+    this.courses.push({ id: segment.id, reason: cut.reason, endMs: to, silenceMs: this.vad.silenceMs, cutMs: this.nowMs })
+    if (this.courses.length > COURSES) this.courses.shift()
     const job: Pending = {
       segment,
       refineFrom: refined === null ? this.cfg.startOffsetMs + from : null,
@@ -788,11 +936,17 @@ export class Engine {
         continue
       }
       this.toTranslate.push(job)
+      this.mark(job.segment.id, { refinedMs: this.nowMs })
       if (!this.guessed(job.segment)) this.liveAbort?.abort()
       void this.translateLoop()
     }
     this.refining = false
     this.checkIdle()
+  }
+
+  protected mark(id: number, c: Partial<Course>): void {
+    const course = this.courses.findLast((x) => x.id === id)
+    if (course) Object.assign(course, c)
   }
 
   /** Refines one sentence unless the available time is insufficient. */
@@ -802,15 +956,13 @@ export class Engine {
     if (early?.text && early.id === job.segment.id && early.src === job.segment.src) {
       job.refined = early.text
       job.settled = early.settled
+      this.effort.earlyUsed++
+      this.effort.wastedMs -= this.earlyMs
+      this.mark(job.segment.id, { early: true })
     }
     else if (this.refiner && job.refineFrom !== null && this.worthRefining(job)) {
       const audio = await this.reader.slice(job.refineFrom, job.segment.t1)
-      const began = performance.now()
-      if (audio.length > 4000) {
-        job.refined = await this.refiner.run(audio).catch(() => null)
-        const load = (performance.now() - began) / (audio.length / 16)
-        this.refineLoad = this.refineLoad ? this.refineLoad + (load - this.refineLoad) * 0.3 : load
-      }
+      if (audio.length > 4000) job.refined = await this.secondPass(audio).then((h) => h.text, () => null)
     }
     if (job.refined !== null) {
       const chosen = chooseTranscript(job.segment.src, job.refined)
@@ -874,7 +1026,10 @@ export class Engine {
     else {
       try {
         const guess = this.guessed(segment) ? await this.guess!.tgt : null
-        if (guess) this.reused++
+        if (guess) {
+          this.effort.guessesUsed++
+          this.mark(segment.id, { guess: true })
+        }
         segment.tgt =
           guess ??
           (await this.mt.translate({
@@ -895,6 +1050,7 @@ export class Engine {
     }
     segment.done = true
     this.emit({ type: 'segment', segment: { ...segment } })
+    this.mark(segment.id, { doneMs: this.nowMs })
     this.latencies = [...this.latencies.slice(-20), performance.now() - job.endedAt]
   }
 
@@ -969,7 +1125,11 @@ export class Engine {
         frugal: !paused && !!this.cfg.eco,
         signal: ac.signal
       })
-      if (paused) this.guess = { id: live.id, text, tgt: request.catch(() => null) }
+      this.effort.drafts++
+      if (paused) {
+        this.effort.guesses++
+        this.guess = { id: live.id, text, tgt: request.catch(() => null) }
+      }
       const out = await request
       if (this.live !== live) return true
       live.translated = text
@@ -981,6 +1141,8 @@ export class Engine {
       this.emitLive()
       return true
     } catch {
+      this.effort.draftsCancelled++
+      this.effort.cancelledMs += performance.now() - began
       // Cancelled by a finished sentence, or the translator is restarting.
       return this.toTranslate.length > 0
     } finally {

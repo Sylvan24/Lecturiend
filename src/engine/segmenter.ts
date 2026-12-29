@@ -54,7 +54,9 @@ export class Segmenter {
   constructor(private readonly opt: SegmenterOptions = DEFAULT_SEGMENTER) {}
 
   push(tokens: Tok[]): void {
-    this.toks.push(...tokens)
+    // Punctuation that arrives after a cut belongs to the previous caption.
+    const from = this.toks.length ? 0 : tokens.findIndex((t) => /[\p{L}\p{N}]/u.test(t.text))
+    if (from >= 0) this.toks.push(...tokens.slice(from))
   }
 
   get pending(): Tok[] {
@@ -66,10 +68,10 @@ export class Segmenter {
   }
 
   /**
-   * @param decodedMs position up to which audio has been decoded
-   * @param silenceMs length of the silence that ends at decodedMs
+   * @param quiet duration of silence after the last word
+   * @param pauseMs duration that ends the caption, if a better estimate than the punctuation of the stream is available
    */
-  next(decodedMs: number, silenceMs: number): Cut | null {
+  next(quiet: number, pauseMs?: number): Cut | null {
     if (this.toks.length === 0) return null
     const start = this.toks[0].t0
 
@@ -79,9 +81,7 @@ export class Segmenter {
     }
 
     const last = this.toks[this.toks.length - 1]
-    const quiet = this.quietMs(decodedMs, silenceMs)
-    const complete = SENTENCE_END.test(this.text)
-    if (quiet >= (complete ? this.opt.pauseMs * 0.6 : this.opt.pauseMs)) {
+    if (quiet >= (pauseMs ?? (SENTENCE_END.test(this.text) ? this.opt.pauseMs * 0.6 : this.opt.pauseMs))) {
       return this.cut(this.toks.length - 1, 'pause')
     }
 
@@ -89,7 +89,11 @@ export class Segmenter {
     return null
   }
 
-  /** Known duration of silence after the last word. */
+  /**
+   * Known duration of silence after the last word.
+   * @param decodedMs position up to which audio has been decoded
+   * @param silenceMs length of the silence that ends at decodedMs
+   */
   quietMs(decodedMs: number, silenceMs: number): number {
     const last = this.toks[this.toks.length - 1]
     return last ? Math.min(silenceMs, decodedMs - last.t1) : 0

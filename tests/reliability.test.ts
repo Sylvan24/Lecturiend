@@ -198,7 +198,7 @@ describe('engine', () => {
     const e = bare(events)
     const done: string[] = []
     e.mt = { translate: async (r: { text: string }) => (done.push(r.text), 'x') }
-    e.refiner = { run: async () => 'x' }
+    e.refiner = { hear: async () => ({ text: 'x', complete: null }) }
     e.worthRefining = () => true
     e.reader = { slice: async () => { throw new Error('read failed') } }
     e.toRefine.push({ segment: { id: 1, t0: 0, t1: 9, src: 'as first heard', tgt: '', done: false }, refineFrom: 0, refined: null, endedAt: 0 })

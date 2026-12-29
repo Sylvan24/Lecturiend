@@ -20,7 +20,7 @@ describe('Segmenter', () => {
   it('cuts after a sentence once the next word has started', () => {
     const s = new Segmenter()
     s.push(toks('this is the first complete sentence. And'))
-    const c = s.next(2200, 0)
+    const c = s.next(0)
     expect(c).toMatchObject({ text: 'this is the first complete sentence.', reason: 'sentence' })
     expect(c?.nextT0).toBe(1800)
     expect(s.text).toBe('And')
@@ -29,29 +29,33 @@ describe('Segmenter', () => {
   it('does not cut at abbreviations, decimals or very short sentences', () => {
     const s = new Segmenter()
     s.push(toks('as shown by the famous Dr. Smith and'))
-    expect(s.next(3000, 0)).toBeNull()
+    expect(s.next(0)).toBeNull()
     const d = new Segmenter()
     d.push([...toks('the value of this constant is about'), { text: ' 3', t0: 2100, t1: 2180 }, { text: '.', t0: 2200, t1: 2280 }, { text: '14', t0: 2300, t1: 2380 }])
-    expect(d.next(2700, 0)).toBeNull()
+    expect(d.next(0)).toBeNull()
     const q = new Segmenter()
     q.push(toks('Right. So we'))
-    expect(q.next(1000, 0)).toBeNull()
+    expect(q.next(0)).toBeNull()
   })
 
   it('cuts at a pause, earlier if the sentence is complete', () => {
     const s = new Segmenter()
     s.push(toks('we will see that'))
-    expect(s.next(980 + 400, 2000)).toBeNull()
-    expect(s.next(980 + 700, 300)).toBeNull()
-    expect(s.next(980 + 700, 2000)?.reason).toBe('pause')
+    expect(s.quietMs(980 + 400, 2000)).toBe(400)
+    expect(s.quietMs(980 + 700, 300)).toBe(300)
+    expect(s.next(400)).toBeNull()
+    expect(s.next(700, 900)).toBeNull()
+    expect(s.next(700)?.reason).toBe('pause')
     s.push(toks('that is all.'))
-    expect(s.next(680 + 400, 2000)?.text).toBe('that is all.')
+    expect(s.next(400)?.text).toBe('that is all.')
+    s.push(toks('until here'))
+    expect(s.next(300, 288)?.text).toBe('until here')
   })
 
   it('prefers a clause break if a sentence is too long', () => {
     const s = new Segmenter()
     s.push(toks('a b c d e f g h i j k l m n, o p q r s t u v w x y z aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp'))
-    const c = s.next(13000, 0)
+    const c = s.next(0)
     expect(c?.reason).toBe('length')
     expect(c?.text.endsWith('n,')).toBe(true)
   })
@@ -65,13 +69,23 @@ describe('Segmenter', () => {
       { text: ' model', t0: 900, t1: 980 },
       { text: 's', t0: 1100, t1: 1180 }
     ])
-    expect(s.next(1500, 0)?.text).toBe('transformer')
+    expect(s.next(0)?.text).toBe('transformer')
+  })
+
+  it('does not start a caption with punctuation that arrives after a cut', () => {
+    const s = new Segmenter()
+    s.push(toks('that is all'))
+    expect(s.next(700)?.text).toBe('that is all')
+    s.push([{ text: '.', t0: 900, t1: 980 }])
+    expect(s.pending).toHaveLength(0)
+    s.push([{ text: ',', t0: 1000, t1: 1080 }, { text: ' Now', t0: 1100, t1: 1180 }])
+    expect(s.text).toBe('Now')
   })
 
   it('handles Chinese, which has no spaces', () => {
     const s = new Segmenter()
     s.push([...'今天我们讨论特征值。下'].map((c, i) => ({ text: c, t0: i * 200, t1: i * 200 + 80 })))
-    expect(s.next(2300, 0)?.text).toBe('今天我们讨论特征值。')
+    expect(s.next(0)?.text).toBe('今天我们讨论特征值。')
   })
 
   it('preserves the input across all cuts', () => {
@@ -81,7 +95,7 @@ describe('Segmenter', () => {
     const got: string[] = []
     for (const t of all) {
       s.push([t])
-      for (let c = s.next(t.t1, 0); c; c = s.next(t.t1, 0)) got.push(c.text)
+      for (let c = s.next(0); c; c = s.next(0)) got.push(c.text)
     }
     const f = s.flush()
     if (f) got.push(f.text)

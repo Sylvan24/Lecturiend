@@ -65,7 +65,7 @@ index d171208..30e1544 100644
      CohereV2Session() = default;
      ~CohereV2Session() override;
 diff --git a/src/arch/cohere_v2/model.cpp b/src/arch/cohere_v2/model.cpp
-index c4386b3..4bb24ca 100644
+index c4386b3..c87435d 100644
 --- a/src/arch/cohere_v2/model.cpp
 +++ b/src/arch/cohere_v2/model.cpp
 @@ -26,6 +26,7 @@
@@ -123,7 +123,15 @@ index c4386b3..4bb24ca 100644
      // AUTO resolves to the finest supported kind (WORD).
      const transcribe_timestamp_kind req = params != nullptr ? params->timestamps : TRANSCRIBE_TIMESTAMPS_AUTO;
      rc.ts_kind =
-@@ -826,6 +853,8 @@ struct DecodeRequest {
+@@ -818,6 +845,7 @@ struct StreamOut {
+     std::vector<int32_t> generated;  // without eos
+     bool                 eos       = false;
+     bool                 truncated = false;
++    float                complete  = 0.0f;  // Lecturiend: probability that the text ends with a complete sentence
+ };
+ 
+ struct DecodeRequest {
+@@ -826,6 +854,8 @@ struct DecodeRequest {
      ggml_type                    kv_type   = GGML_TYPE_F32;
      DumpLevel                    dump      = DumpLevel::None;  // single stream only
      bool                         long_form = false;
@@ -132,7 +140,7 @@ index c4386b3..4bb24ca 100644
  };
  
  KvCache * ensure_cache(CohereV2Session * s, CohereV2Model * m, size_t idx, int n_ctx, int T, ggml_type type) {
-@@ -844,6 +873,466 @@ KvCache * ensure_cache(CohereV2Session * s, CohereV2Model * m, size_t idx, int n
+@@ -844,6 +874,473 @@ KvCache * ensure_cache(CohereV2Session * s, CohereV2Model * m, size_t idx, int n
      return c.get();
  }
  
@@ -172,6 +180,13 @@ index c4386b3..4bb24ca 100644
 +    std::vector<float> x_;
 +    float              log_sum_ = 0.0f;
 +};
++
++// Lecturiend: whether a token ends a sentence.
++bool ends_sentence(const CohereV2Model * m, int32_t token) {
++    static const char * const kMarks[] = { ".", "?", "!", "\u3002", "\uff1f", "\uff01" };
++    const std::string &       t        = m->text.token(token);
++    return std::any_of(std::begin(kMarks), std::end(kMarks), [&](const char * x) { return t == x; });
++}
 +
 +struct TermStep {
 +    float              own = 0.0f;  // log-probability of the decoded token
@@ -599,7 +614,7 @@ index c4386b3..4bb24ca 100644
  // Runs the prompt prefill and greedy steps for every stream (encs[i] ->
  // cache i). Stops a stream at eos or when its sequence reaches req.cap
  // (truncated). Polls cancellation between steps; on abort returns
-@@ -902,6 +1391,22 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+@@ -902,6 +1399,44 @@ transcribe_status decode_streams(CohereV2Session *                    s,
          return sgemm_split && n_tok < kSgemmMinRows && n_streams > 1;
      };
  
@@ -619,10 +634,32 @@ index c4386b3..4bb24ca 100644
 +        trail[b].push_back(std::move(st));
 +    };
 +
++    // The decoder writes a full stop at the end of almost any audio section, but with less certainty if the speaker
++    // has only paused. Called for a mark that ends a sentence, and for the end of a text without such a mark.
++    std::vector<int32_t> marks;
++    for (int32_t t = 0; t < m->text.n_tokens(); ++t) {
++        if (ends_sentence(m, t)) {
++            marks.push_back(t);
++        }
++    }
++    auto judge = [&](int b, ggml_tensor * logits, size_t row, int32_t token) {
++        const bool mark = std::find(marks.begin(), marks.end(), token) != marks.end();
++        if (!single || !(mark || (token == eos && !outs[b].generated.empty() &&
++                                  std::find(marks.begin(), marks.end(), outs[b].generated.back()) == marks.end()))) {
++            return;
++        }
++        const LogProbs lp(logits, row, hp.vocab_size);
++        float          p = 0.0f;
++        for (const int32_t t : marks) {
++            p += std::exp(lp[t]);
++        }
++        outs[b].complete = std::min(p, 1.0f);
++    };
++
      // ---- prefill (step 0) ----
      std::vector<int32_t> next(B, 0);
      {
-@@ -933,6 +1438,7 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+@@ -933,6 +1468,7 @@ transcribe_status decode_streams(CohereV2Session *                    s,
          for (int b = 0; b < B; ++b) {
              next[b]           = am[static_cast<size_t>(b) * P + (P - 1)];
              streams[b].n_past = P;
@@ -630,15 +667,16 @@ index c4386b3..4bb24ca 100644
          }
      }
  
-@@ -1053,6 +1559,7 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+@@ -1053,6 +1589,8 @@ transcribe_status decode_streams(CohereV2Session *                    s,
              const int b = active[i];
              streams[b].n_past += 1;
              const int cur_len = streams[b].n_past + 1;  // sequence length incl. this token
 +            keep(b, dg.logits, static_cast<size_t>(i), am[i]);
++            judge(b, dg.logits, static_cast<size_t>(i), am[i]);
              if (am[i] == eos) {
                  outs[b].eos = true;
                  continue;
-@@ -1067,8 +1574,17 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+@@ -1067,8 +1605,17 @@ transcribe_status decode_streams(CohereV2Session *                    s,
          active.swap(still);
      }
  
@@ -657,7 +695,32 @@ index c4386b3..4bb24ca 100644
          // One prefill pass over sequence[:-1], sequence = prompt + generated
          // (+ eos when generation ended on it).
          std::vector<int32_t> seq = prompt;
-@@ -1299,6 +1815,8 @@ transcribe_status transcribe_one(CohereV2Session * s,
+@@ -1106,6 +1653,8 @@ struct PieceResult {
+     std::string              align_error;
+     int                      n_mel_valid = 0;
+     bool                     truncated   = false;
++    int32_t                  last        = -1;    // last token
++    float                    complete    = 0.0f;  // see StreamOut
+ };
+ 
+ void align_piece(CohereV2Model * m, const RunConfig & rc, const Encoded & e, bool dump, PieceResult & pr) {
+@@ -1171,6 +1720,15 @@ void assemble_result(CohereV2Model * m, const RunConfig & rc, const std::vector<
+         if (!full.empty()) {
+             transcribe_session::SegmentEntry seg{};
+             seg.text = full;
++            // The last token carries the probability that the text ends with a complete sentence.
++            if (pieces.back().last >= 0) {
++                transcribe_session::TokenEntry tok{};
++                tok.id       = pieces.back().last;
++                tok.text     = m->text.token(tok.id);
++                tok.p        = pieces.back().complete;
++                seg.n_tokens = 1;
++                out.tokens.push_back(std::move(tok));
++            }
+             out.segments.push_back(std::move(seg));
+         }
+         return;
+@@ -1299,10 +1857,14 @@ transcribe_status transcribe_one(CohereV2Session * s,
          dr.kv_type   = rc.kv_type;
          dr.dump      = dump;
          dr.long_form = long_form;
@@ -666,7 +729,13 @@ index c4386b3..4bb24ca 100644
          st           = decode_streams(s, m, { &enc }, dr, outs);
          if (!outs.empty()) {
              pr.text      = m->text.decode(outs[0].generated.data(), outs[0].generated.size());
-@@ -1473,6 +1991,8 @@ transcribe_status run_batch(transcribe_session *          session,
+             pr.truncated = outs[0].truncated;
++            pr.last      = outs[0].generated.empty() ? -1 : outs[0].generated.back();
++            pr.complete  = outs[0].complete;
+         }
+         if (st == TRANSCRIBE_OK && rc.want_words()) {
+             align_piece(m, rc, enc, !long_form && dump >= DumpLevel::Light, pr);
+@@ -1473,6 +2035,8 @@ transcribe_status run_batch(transcribe_session *          session,
          dr.prompt          = &rc.prompt;
          dr.cap             = rc.cap;
          dr.kv_type         = rc.kv_type;
