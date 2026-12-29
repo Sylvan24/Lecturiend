@@ -8,16 +8,19 @@ import { Readable } from 'node:stream'
 import { promisify } from 'node:util'
 import type { Acceleration, Placement } from '../shared/acceleration'
 import type { Api } from '../shared/api'
+import { translatorDevice } from '../shared/cards'
+import type { CudaLibraries } from '../shared/cuda'
 import { model, TIERS } from '../shared/catalog'
 import { TERM_PACKS } from '../shared/packs'
+import { graphicsProfile } from '../shared/runtime'
 import type { AudioDevice, GlossaryTerm, Speaker } from '../shared/types'
 import { Translator } from '../engine/translator'
 import { inspect } from './acceleration'
 import { MEDIA_EXTENSIONS } from './decode'
 import { ask } from './dialogs'
-import { createEngines, createProfiles, createUpdater, helper, needsProfile, speechFolder } from './engine-setup'
+import { createCuda, createEngines, createProfiles, createUpdater, helper, needsProfile, speechFolder } from './engine-setup'
 import { render } from './exporters'
-import { cardOf, detectHardware } from './hardware'
+import { cardOf, detectHardware, forgetHardware, useLibraries } from './hardware'
 import { log, logDir } from './log'
 import { extractChineseTerms, extractTerms, MaterialError, parseGlossary, readMaterial } from './materials'
 import { Downloader, isInstalled, missingFor, modelPath, modelStatus, removeModel } from './models'
@@ -139,16 +142,31 @@ async function keepCopy(): Promise<void> {
 const downloader = new Downloader()
 const power = new PowerMonitor({
   helper: bin('bin', 'lecturiend-helper.exe'),
-  card: async () => cardOf(await detectHardware())?.uuid ?? null,
+  card: async () => cardOf(await detectHardware())?.id ?? null,
   push: (r) => push('power', r)
 })
 const engines = createEngines(
   (s) => push('engines', s),
   () => {
     log('engine', 'replaced by the preceding version')
+    void cuda.boot()
     // The window may not have loaded yet.
     setTimeout(() => push('engine', { type: 'notice', code: 'engine-rollback' }), mainWindow()?.webContents.isLoading() === false ? 0 : 3000)
   }
+)
+let cudaInUse: CudaLibraries | null = null
+const cuda = createCuda(() => engines.runtime, (s) => {
+  if (cuda.active !== cudaInUse) forgetHardware()
+  cudaInUse = cuda.active
+  push('cuda', s)
+  void detectHardware().then((h) => profiles.setGraphics(graphicsProfile(h, cuda.driver, cudaInUse !== null))).catch((e) => log('profile', e))
+})
+useLibraries(
+  async () => {
+    await cuda.ready
+    return { speech: engines.runtime.speech ?? process.env.TRANSCRIBE_LIBRARY, cuda: cuda.active?.speech ?? null }
+  },
+  () => cuda.disable()
 )
 const updater = createUpdater((u) => push('update', u))
 const profiles = createProfiles(
@@ -167,7 +185,7 @@ async function showPlacement(p: Placement | null): Promise<void> {
   acceleration = next
   push('acceleration', next)
 }
-const runner = new SessionRunner(() => store, engines, profiles, {
+const runner = new SessionRunner(() => store, engines, cuda, profiles, {
   engine: (e) => push('engine', e),
   session: (id) => push('session', id),
   speakers: (id, speakers) => push('speakers', { id, speakers }),
@@ -201,11 +219,12 @@ async function translateTerms(terms: GlossaryTerm[]): Promise<GlossaryTerm[]> {
   if (runner.sessionId) throw new Error('busy')
   await profiles.ready
   const gpu = TIERS[tier].gpu ? cardOf(await detectHardware()) : null
+  const libraries = cuda.active
   const mt = new Translator({
     helperPath: bin('bin', 'lecturiend-helper.exe'),
     serverPath: join(engines.runtime.llama, 'llama-server.exe'),
     modelPath: modelPath(models, id),
-    device: gpu?.device ?? null,
+    device: libraries ? translatorDevice(gpu, 'cuda', libraries.llama) : translatorDevice(gpu, 'vulkan', null),
     threads: profiles.threads,
     srcLang: s.srcLang,
     tgtLang: s.tgtLang,
@@ -251,6 +270,7 @@ const api: Api = {
       ...runner.now,
       power: power.reading,
       engineInUse: engines.status,
+      cuda: cuda.status,
       update: updater.status,
       acceleration,
       overlayVisible: overlayVisible(),
@@ -553,7 +573,20 @@ const api: Api = {
   },
   async rollbackEngine() {
     termTranslator?.stop()
-    return (await runner.alone(async () => (engines.rollback(), true))) ?? false
+    return (await runner.alone(async () => (engines.rollback(), await cuda.boot(), true))) ?? false
+  },
+  checkCuda: () => cuda.check(),
+  installCuda: () => power.during(cuda.install()),
+  async cancelCuda() {
+    cuda.cancel()
+  },
+  async retryCuda() {
+    termTranslator?.stop()
+    return (await runner.alone(() => power.during(cuda.retry()))) ?? false
+  },
+  async removeCuda() {
+    termTranslator?.stop()
+    return (await runner.alone(async () => (await cuda.remove(), true))) ?? false
   }
 }
 
@@ -597,6 +630,9 @@ async function updateAll(): Promise<void> {
     while (runner.sessionId) await new Promise((r) => setTimeout(r, 60_000))
     await power.during(engines.install())
   }
+  // An installed component belongs to one engine. Its successor is part of the same decision of the user.
+  await cuda.check()
+  if (s.engineDownloads && cuda.status.installed && cuda.status.download.state === 'available') await power.during(cuda.install())
 }
 
 let leaving: 'no' | 'soon' | 'now' = 'no'
@@ -629,7 +665,8 @@ async function start(): Promise<void> {
   }
   createMain(async () => !runner.recording || (await ask('leave', ['stop', 'stay'])) === 'stop', (visible) => power.show(visible))
   power.enable(getSettings().power)
-  void power.during(profiles.boot(engines.boot())).then(() => {
+  const engine = engines.boot()
+  void power.during(Promise.all([cuda.boot(engine), profiles.boot(engine)])).then(() => {
     void updateAll()
   })
   setTimeout(() => void keepCopy(), 20_000)
@@ -648,6 +685,7 @@ app.on('before-quit', (e) => {
   if (leaving === 'now') return
   downloader.cancel()
   engines.cancel()
+  cuda.cancel()
   updater.cancel()
   runner.close()
   if (!runner.sessionId) return

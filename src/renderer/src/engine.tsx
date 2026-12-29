@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { CudaStatus } from '../../shared/cuda'
 import type { EngineStatus } from '../../shared/engine'
 import type { Key } from './i18n'
 import { api, useStore, useT } from './store'
@@ -21,6 +22,54 @@ function hintOf(e: EngineStatus, t: ReturnType<typeof useT>): string {
     case 'ready': return t('engineReady', { v })
     case 'error': return t(`engineError-${u.error ?? 'failed'}` as Key)
   }
+}
+
+function cudaHint(c: CudaStatus, t: ReturnType<typeof useT>): string {
+  const { download: d } = c
+  if (c.obstacle) return t(c.obstacle === 'driver' ? 'cudaDriver' : 'cudaCard')
+  switch (d.state) {
+    case 'checking': return t('engineChecking')
+    case 'downloading': return t('cudaDownloading', { p: `${Math.floor((d.progress ?? 0) * 100)}%` })
+    case 'verifying': return t('engineVerifying')
+    case 'error': return t(d.error === 'self-test' ? 'cudaTest' : (`engineError-${d.error ?? 'failed'}` as Key))
+  }
+  if (c.active) return t('cudaActive', { v: c.installed ?? '' })
+  if (c.failed) return t('cudaFailed')
+  if (d.state === 'available') return t('cudaOffer', { size: mb(d.size ?? 0) })
+  return t(d.state === 'missing' ? 'cudaMissing' : 'cudaOff')
+}
+
+/** Optional component for NVIDIA cards. Not shown on computers without one. */
+export function CudaSettings() {
+  const t = useT()
+  const c = useStore((x) => x.cuda)
+  const updatable = useStore((x) => x.engineInUse.updatable)
+  const busy = useStore((x) => x.sessionId !== null || x.completion !== null)
+  const [drop, setDrop] = useState(false)
+  const { download: d } = c
+  if (!c.card) return null
+  const working = d.state === 'checking' || d.state === 'verifying'
+  return (
+    <>
+      <Row label={t('cuda')} hint={<span role="status" className={d.state === 'error' || c.failed ? 'warn' : undefined}>{cudaHint(c, t)}</span>}>
+        {d.state === 'downloading' ? <button className="btn" onClick={() => void api.cancelCuda()}>{t('cancel')}</button> : (
+          <>
+            {c.installed && !working && <button className="btn" disabled={busy} title={busy ? t('engineBusy') : undefined} onClick={() => setDrop(true)}>{t('remove')}</button>}
+            {c.failed ? <button className="btn" disabled={busy || working} title={busy ? t('engineBusy') : undefined} onClick={() => void api.retryCuda()}>{t('retry')}</button>
+              : !c.active && !c.obstacle && updatable && (
+                d.state === 'available' || (d.state === 'error' && d.version)
+                  ? <button className="btn" onClick={() => void api.installCuda()}>{t(d.state === 'error' ? 'retry' : 'engineDownload')}</button>
+                  : <button className="btn" disabled={working} onClick={() => void api.checkCuda()}>{t('cudaCheck')}</button>
+              )}
+          </>
+        )}
+      </Row>
+      {d.state === 'downloading' && (
+        <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor((d.progress ?? 0) * 100)}><span style={{ transform: `scaleX(${d.progress ?? 0})` }} /></div>
+      )}
+      {drop && <Confirm harmless text={t('cudaRemove')} action={t('remove')} onNo={() => setDrop(false)} onYes={() => void api.removeCuda().finally(() => setDrop(false))} />}
+    </>
+  )
 }
 
 /** Version and updates of the engine, which is independent of the version of the application. */

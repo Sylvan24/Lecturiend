@@ -36,9 +36,9 @@ const EMPTY: State = { active: null, previous: null, pending: null, attempts: 0,
 const ATTEMPTS = 2
 const STALL_MS = 30_000
 const QUERY_MS = 15_000
-const SMALL = 1e6
+export const SMALL = 1e6
 /** Space that must remain free after the installation. */
-const SPARE_BYTES = 200e6
+export const SPARE_BYTES = 200e6
 const PAGE = 100
 const PAGES = 10
 
@@ -67,7 +67,7 @@ interface Offer {
   signature: string
 }
 
-class Failure extends Error {
+export class Failure extends Error {
   constructor(
     readonly kind: EngineError,
     detail = kind as string
@@ -76,7 +76,7 @@ class Failure extends Error {
   }
 }
 
-const full = (e: unknown): boolean => (e as NodeJS.ErrnoException)?.code === 'ENOSPC'
+export const full = (e: unknown): boolean => (e as NodeJS.ErrnoException)?.code === 'ENOSPC'
 
 export async function sha256(path: string): Promise<string> {
   const h = createHash('sha256')
@@ -167,6 +167,56 @@ export async function extract(zip: string, to: string, files: EngineFile[]): Pro
     if (closed.size !== expected.size) throw new Failure('content', 'file missing in the package')
   } finally {
     for (const fh of open_.values()) await fh.close().catch(() => {})
+  }
+}
+
+/** Downloads a description or signature. */
+export async function getSmall(fetch: EngineOptions['fetch'], url: string, max: number): Promise<Buffer> {
+  const r = await fetch(url, { headers: { accept: 'application/octet-stream' }, signal: AbortSignal.timeout(QUERY_MS) }).catch((e: Error) => {
+    throw new Failure('network', e.message)
+  })
+  // A release without this file is incomplete; any other status is a problem of the server.
+  if (r.status === 404) throw new Failure('manifest', 'file missing in the release')
+  if (!r.ok) throw new Failure('network', `HTTP ${r.status}`)
+  const data = Buffer.from(await r.arrayBuffer())
+  if (data.length > max) throw new Failure('manifest', 'too large')
+  return data
+}
+
+/** Downloads a file whose size and checksum are known from a signed description. */
+export async function download(fetch: EngineOptions['fetch'], url: string, to: string, m: { size: number; sha256: string }, cancel: AbortSignal, onProgress: (p: number) => void): Promise<void> {
+  const stall = new AbortController()
+  const watch = (): NodeJS.Timeout => setTimeout(() => stall.abort(new Failure('network', 'stalled')), STALL_MS)
+  let timer = watch()
+  const fh = await open(to, 'wx')
+  try {
+    const h = createHash('sha256')
+    let size = 0
+    let shown = 0
+    try {
+      const r = await fetch(url, { signal: AbortSignal.any([cancel, stall.signal]) })
+      if (!r.ok || !r.body) throw new Failure('network', `HTTP ${r.status}`)
+      for await (const c of r.body as unknown as AsyncIterable<Uint8Array>) {
+        clearTimeout(timer)
+        timer = watch()
+        if ((size += c.length) > m.size) throw new Failure('checksum', 'larger than declared')
+        h.update(c)
+        await fh.writeFile(c)
+        if (performance.now() - shown > 250) {
+          shown = performance.now()
+          onProgress(size / m.size)
+        }
+      }
+    } catch (e) {
+      throw e instanceof Failure || full(e) ? e : new Failure('network', (e as Error).message)
+    }
+    // A connection that ends early must be reported as such, not as a damaged package.
+    if (size < m.size) throw new Failure('network', 'incomplete')
+    if (h.digest('hex') !== m.sha256) throw new Failure('checksum')
+    await fh.sync()
+  } finally {
+    clearTimeout(timer)
+    await fh.close()
   }
 }
 
@@ -375,18 +425,6 @@ export class EngineManager {
 
   // ---- update -------------------------------------------------------------
 
-  private async get(url: string, max: number): Promise<Buffer> {
-    const r = await this.opt.fetch(url, { headers: { accept: 'application/octet-stream' }, signal: AbortSignal.timeout(QUERY_MS) }).catch((e: Error) => {
-      throw new Failure('network', e.message)
-    })
-    // A release without this file is incomplete; any other status is a problem of the server.
-    if (r.status === 404) throw new Failure('manifest', 'file missing in the release')
-    if (!r.ok) throw new Failure('network', `HTTP ${r.status}`)
-    const data = Buffer.from(await r.arrayBuffer())
-    if (data.length > max) throw new Failure('manifest', 'too large')
-    return data
-  }
-
   /**
    * Looks for the newest engine that runs in this application. All newer versions are considered, because any number of
    * them may require a later application. A defective release must not hide the intact ones before it.
@@ -433,8 +471,8 @@ export class EngineManager {
   /** Loads and verifies the description of a published version. */
   private async describe(version: string): Promise<Offer> {
     const base = `${this.opt.assets}${ENGINE_TAG}${version}/`
-    const raw = await this.get(base + MANIFEST, SMALL)
-    const signature = (await this.get(base + SIGNATURE, 1000)).toString('utf8')
+    const raw = await getSmall(this.opt.fetch, base + MANIFEST, SMALL)
+    const signature = (await getSmall(this.opt.fetch, base + SIGNATURE, 1000)).toString('utf8')
     if (!signedBy(raw, signature, this.opt.keys)) throw new Failure('signature')
     let manifest: EngineManifest
     try {
@@ -472,7 +510,7 @@ export class EngineManager {
       const fs = await statfs(staging)
       if (fs.bavail * fs.bsize < m.size + m.files.reduce((a, f) => a + f.size, 0) + SPARE_BYTES) throw new Failure('disk-full')
       const zip = join(staging, 'package.zip')
-      await this.download(`${this.opt.assets}${ENGINE_TAG}${m.engineVersion}/${m.assetName}`, zip, m, ac.signal, (progress) => this.show({ state: 'downloading', progress, ...shown }))
+      await download(this.opt.fetch, `${this.opt.assets}${ENGINE_TAG}${m.engineVersion}/${m.assetName}`, zip, m, ac.signal, (progress) => this.show({ state: 'downloading', progress, ...shown }))
       this.show({ state: 'verifying', ...shown })
       const dir = join(staging, m.engineVersion)
       await extract(zip, dir, m.files)
@@ -498,42 +536,6 @@ export class EngineManager {
     } finally {
       this.abort = null
       await rm(staging, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }).catch(() => {})
-    }
-  }
-
-  private async download(url: string, to: string, m: EngineManifest, cancel: AbortSignal, onProgress: (p: number) => void): Promise<void> {
-    const stall = new AbortController()
-    const watch = (): NodeJS.Timeout => setTimeout(() => stall.abort(new Failure('network', 'stalled')), STALL_MS)
-    let timer = watch()
-    const fh = await open(to, 'wx')
-    try {
-      const h = createHash('sha256')
-      let size = 0
-      let shown = 0
-      try {
-        const r = await this.opt.fetch(url, { signal: AbortSignal.any([cancel, stall.signal]) })
-        if (!r.ok || !r.body) throw new Failure('network', `HTTP ${r.status}`)
-        for await (const c of r.body as unknown as AsyncIterable<Uint8Array>) {
-          clearTimeout(timer)
-          timer = watch()
-          if ((size += c.length) > m.size) throw new Failure('checksum', 'larger than declared')
-          h.update(c)
-          await fh.writeFile(c)
-          if (performance.now() - shown > 250) {
-            shown = performance.now()
-            onProgress(size / m.size)
-          }
-        }
-      } catch (e) {
-        throw e instanceof Failure || full(e) ? e : new Failure('network', (e as Error).message)
-      }
-      // A connection that ends early must be reported as such, not as a damaged package.
-      if (size < m.size) throw new Failure('network', 'incomplete')
-      if (h.digest('hex') !== m.sha256) throw new Failure('checksum')
-      await fh.sync()
-    } finally {
-      clearTimeout(timer)
-      await fh.close()
     }
   }
 

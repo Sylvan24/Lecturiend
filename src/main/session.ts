@@ -4,13 +4,15 @@ import os from 'node:os'
 import { basename, extname, join } from 'node:path'
 import type { Placement } from '../shared/acceleration'
 import type { Completion } from '../shared/api'
+import { deviceOn, supports } from '../shared/cards'
 import { model, TIERS, pickJudge, pickRefiner, pickWording } from '../shared/catalog'
 import { conditionsOf, planSession, type Plan } from '../shared/plan'
-import type { AudioConfig, EngineCommand, EngineEvent, EngineStart, EngineState, InputStatus, Segment, Settings, Speaker, TierId } from '../shared/types'
+import type { AudioConfig, Device, EngineCommand, EngineEvent, EngineStart, EngineState, InputStatus, Segment, Settings, Speaker, TierId } from '../shared/types'
 import type { RecorderEvent } from '../engine/recorder'
 import type { RecorderCommand } from '../recorder'
 import { decodeMedia, type Decoding } from './decode'
 import { cardOf, detectHardware, freeVramMiB } from './hardware'
+import type { CudaManager } from './cuda'
 import { damagedModels, isInstalled, missingFor, modelPath } from './models'
 import type { EngineManager } from './engines'
 import type { ProfileManager } from './profile'
@@ -59,7 +61,7 @@ export async function resolveTier(s: Settings): Promise<TierId> {
 async function plan(s: Settings, models: string, batch: boolean): Promise<Plan> {
   const card = cardOf(await detectHardware())
   const tiers = Object.keys(TIERS) as TierId[]
-  const measured = { card: card && { totalBytes: card.memoryTotal, freeMiB: await freeVramMiB() }, ramFreeBytes: os.freemem() }
+  const measured = { card: card && { totalBytes: card.memoryTotal, freeMiB: await freeVramMiB(card) }, ramFreeBytes: os.freemem() }
   return planSession(
     conditionsOf(measured, s.srcLang, {
       chosen: s.tier === 'auto' ? null : s.tier,
@@ -68,6 +70,13 @@ async function plan(s: Settings, models: string, batch: boolean): Promise<Plan> 
       slow: tiers.filter((t) => (s.slowUntil[t] ?? 0) > Date.now())
     })
   )
+}
+
+/** The same plan with Vulkan, which every engine supports. */
+function withoutCuda(s: EngineSetup): EngineSetup {
+  const other = (d: Device | null): Device | null => d && { ...d, backend: 'vulkan' }
+  const { stream, refine, mt } = s.devices
+  return { ...s, cuda: null, devices: { stream: other(stream), refine: other(refine), mt: other(mt) } }
 }
 
 /** Development builds can read a WAV file in real time instead of a device, for UI tests. */
@@ -140,6 +149,7 @@ export class SessionRunner {
   constructor(
     private readonly store: () => Store,
     private readonly engines: Pick<EngineManager, 'ready' | 'runtime' | 'demote' | 'prove'>,
+    private readonly cuda: Pick<CudaManager, 'ready' | 'active' | 'disable' | 'prove'>,
     private readonly profile: Pick<ProfileManager, 'threads' | 'unsuitable' | 'ready'>,
     private readonly push: {
       engine(e: EngineEvent): void
@@ -422,12 +432,15 @@ export class SessionRunner {
     const dirs = ensureDataDirs(s.dataDir)
     // A new engine is tested when the application starts.
     await this.engines.ready
+    await this.cuda.ready
     await this.profile.ready
     const p = (this.plan = await plan(s, dirs.models, batch))
     const { tier } = p
     if (missingFor(dirs.models, tier).length) return null
     const { models, gpu, liveTranslation } = TIERS[tier]
-    const card = gpu ? (cardOf(await detectHardware())?.uuid ?? null) : null
+    const found = gpu ? cardOf(await detectHardware()) : null
+    const cuda = found && supports(found, 'cuda') ? this.cuda.active : null
+    const card = deviceOn(found, cuda ? 'cuda' : 'vulkan')
     const installed = (id: string): boolean => isInstalled(dirs.models, model(id))
     const refiner = pickRefiner(tier, batch, installed, s.srcLang)
     const wording = batch ? pickWording(tier, installed, s.srcLang) : p.judge ? pickJudge(installed, s.srcLang) : undefined
@@ -444,7 +457,8 @@ export class SessionRunner {
         diar: s.speakers && isInstalled(dirs.models, model(models.diar)) ? modelPath(dirs.models, models.diar) : null,
         voice: isInstalled(dirs.models, model(models.voice)) ? modelPath(dirs.models, models.voice) : null
       },
-      devices: { stream: card, refine: card, mt: card },
+      devices: { stream: p.streamOnProcessor ? null : card, refine: card, mt: card },
+      cuda,
       srcLang: s.srcLang,
       tgtLang: s.tgtLang,
       terms: this.store().activeTerms(s.srcLang),
@@ -608,7 +622,9 @@ export class SessionRunner {
     if (this.spare) this.engine = this.spare.proc
     else {
       const { speech, version } = this.engines.runtime
-      const env = { ...process.env, ...(speech ? { TRANSCRIBE_LIBRARY: speech } : {}) }
+      const { cuda } = this.setup!
+      // The library is loaded only if a model uses it, because the start of CUDA takes time and memory.
+      const env = { ...process.env, ...(speech && { TRANSCRIBE_LIBRARY: speech }), ...(cuda && { GGML_BACKEND_PATH: cuda.speech }) }
       const proc = utilityProcess.fork(join(import.meta.dirname, 'engine.js'), [], { serviceName: 'Lecturiend Engine', env, stdio: ['ignore', 'ignore', 'pipe'] })
       log('engine', `started, version ${version}`)
       this.engine = proc
@@ -772,7 +788,12 @@ export class SessionRunner {
       this.setupKey = null
       this.translatorFailed = false
       // An engine that has never completed a session is replaced before the plan is reduced.
-      if (this.engines.demote()) this.setup = { ...this.setup!, llamaServerPath: this.serverPath }
+      if (this.engines.demote()) this.setup = { ...withoutCuda(this.setup!), llamaServerPath: this.serverPath }
+      else if (this.setup!.cuda) {
+        this.cuda.disable()
+        this.setup = withoutCuda(this.setup!)
+        this.emit({ type: 'notice', code: 'cuda-fallback' })
+      }
       else if (mt && devices.mt) this.setup = { ...this.setup!, devices: { ...devices, mt: null } }
       else if (mt && models.mt) {
         // Continue without translation rather than without captions.
@@ -837,7 +858,10 @@ export class SessionRunner {
     }
     if (powerSaveBlocker.isStarted(this.blocker)) powerSaveBlocker.stop(this.blocker)
     const completing = this.completing
-    if (complete && !this.unsaved) this.engines.prove()
+    if (complete && !this.unsaved) {
+      this.engines.prove()
+      if (this.setup?.cuda) this.cuda.prove()
+    }
     this.push.work('end')
     this.push.placement(null)
     this.sessionId = this.setup = null

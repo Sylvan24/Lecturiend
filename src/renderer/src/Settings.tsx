@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { TIERS } from '../../shared/catalog'
 import type { RuntimeProfile } from '../../shared/runtime'
 import type { HardwareInfo, ModelStatus, Person, TierId } from '../../shared/types'
-import { EngineSettings } from './engine'
+import { CudaSettings, EngineSettings } from './engine'
 import { AppVersion } from './update'
 import type { Key } from './i18n'
 import { api, gb, patch, setSettings, useStore, useT } from './store'
@@ -174,6 +174,7 @@ export function SettingsView() {
         </select>
       </Row>
       <Hardware running={running} />
+      <CudaSettings />
       {missing.length > 0 && <DownloadPanel missing={missing} />}
       <table className="models">
         <tbody>

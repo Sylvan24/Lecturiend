@@ -7,11 +7,14 @@ import { promisify } from 'node:util'
 import trusted from '../../engine-keys.json'
 import supplied from '../../engine.json'
 import { ENGINE_API, type EngineStatus } from '../shared/engine'
+import type { CudaDriver, CudaLibraries, CudaStatus } from '../shared/cuda'
 import type { AppUpdate } from '../shared/update'
+import { cardsOf, supports, translatorDevice } from '../shared/cards'
 import { model, TIERS } from '../shared/catalog'
-import { Translator } from '../engine/translator'
+import { Translator, type TranslatorDevice } from '../engine/translator'
+import { CudaManager } from './cuda'
 import { EngineManager, type Runtime } from './engines'
-import { cardOf, detectHardware, freeVramMiB, probeLibrary } from './hardware'
+import { freeVramMiB, probeLibrary } from './hardware'
 import { log } from './log'
 import { isInstalled, modelPath } from './models'
 import { bin } from './paths'
@@ -51,18 +54,25 @@ async function testEngine(r: Runtime, complete: boolean): Promise<void> {
   const models = join(dataDir, 'models')
   const has = (id: string): boolean => isInstalled(models, model(id))
   const vad = complete && has('vad') ? modelPath(models, 'vad') : undefined
-  if (!(await probeLibrary(r.speech, vad)).length) throw new Error('the speech library found no device')
+  const devices = await probeLibrary({ library: r.speech, model: vad })
+  if (!devices.length) throw new Error('the speech library found no device')
   const mt = complete ? ['mt-s', 'mt-m', 'mt-l'].find(has) : undefined
   if (!mt) return
   const path = modelPath(models, mt)
-  const card = tier === 'auto' || TIERS[tier].gpu ? cardOf(await detectHardware()) : null
+  // The selected hardware is not known before the engine has been selected, so it is not queried here.
+  const card = tier === 'auto' || TIERS[tier].gpu ? cardsOf(devices).find((g) => !g.integrated) ?? null : null
   // Without sufficient free memory, a failure on the graphics card would not be caused by the engine.
-  const fits = card !== null && ((await freeVramMiB()) ?? 0) * 1048576 > statSync(path).size * MODEL_FACTOR
+  const fits = card !== null && ((await freeVramMiB(card)) ?? 0) * 1048576 > statSync(path).size * MODEL_FACTOR
+  await translateOnce(r.llama, path, fits ? translatorDevice(card, 'vulkan', null) : null)
+}
+
+/** Translates one sentence and returns the interface that the program has used for it. */
+async function translateOnce(llama: string, path: string, device: TranslatorDevice | null): Promise<string | null> {
   const translator = new Translator({
     helperPath: bin('bin', 'lecturiend-helper.exe'),
-    serverPath: join(r.llama, 'llama-server.exe'),
+    serverPath: join(llama, 'llama-server.exe'),
     modelPath: path,
-    device: fits ? card.device : null,
+    device,
     // The purpose is a correct result, not speed.
     threads: { write: 2, read: 2 },
     srcLang: 'en',
@@ -76,10 +86,25 @@ async function testEngine(r: Runtime, complete: boolean): Promise<void> {
   try {
     const answer = translator.start().then(() => translator.translate({ text: 'The weather is nice today.', background: '', terms: [] }))
     if (!/\p{Script=Han}{2}/u.test(await Promise.race([answer, late]))) throw new Error('the translation test returned an invalid result')
+    return translator.via
   } finally {
     clearTimeout(timer)
     translator.stop()
   }
+}
+
+/** Computes with both CUDA libraries, each together with the installed models of the user. */
+async function testCuda(l: CudaLibraries, r: Runtime): Promise<void> {
+  const models = join(getSettings().dataDir, 'models')
+  const has = (id: string): boolean => isInstalled(models, model(id))
+  const devices = await probeLibrary({ library: r.speech, cuda: l.speech, ...(has('vad') && { model: modelPath(models, 'vad'), kind: 'cuda' }) })
+  const card = cardsOf(devices).find((g) => !g.integrated && supports(g, 'cuda'))
+  if (!card) throw new Error('the speech library found no CUDA device')
+  const mt = ['mt-s', 'mt-m', 'mt-l'].find(has)
+  // Without a model or sufficient free memory, the first session is the test. It falls back to Vulkan if it fails.
+  if (!mt || card.memoryFree < statSync(modelPath(models, mt)).size * MODEL_FACTOR) return
+  const via = await translateOnce(r.llama, modelPath(models, mt), translatorDevice(card, 'cuda', l.llama))
+  if (via !== 'cuda') throw new Error(`the translation program uses ${via}`)
 }
 
 const localDir = (name: string): string =>
@@ -140,3 +165,18 @@ export function createEngines(onChange: (s: EngineStatus) => void, onRollback: (
     onRollback
   })
 }
+
+export const createCuda = (engine: () => Runtime, onChange: (s: CudaStatus) => void): CudaManager =>
+  new CudaManager({
+    dir: localDir('cuda'),
+    platform: process.platform,
+    architecture: process.arch,
+    keys: test ? [test.key] : trusted,
+    assets: ASSETS,
+    fetch: (url, init) => net.fetch(url, init),
+    engine: () => ({ version: engine().version, llama: engine().llama, speech: engine().speech ? dirname(engine().speech!) : speechFolder }),
+    driver: async () => JSON.parse(await helper(['cuda'])) as CudaDriver,
+    test: (l) => testCuda(l, engine()),
+    log: (e) => log('cuda', e),
+    onChange
+  })

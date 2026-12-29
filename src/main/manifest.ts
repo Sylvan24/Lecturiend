@@ -141,6 +141,66 @@ export function parseAppManifest(data: Buffer): AppManifest {
   return m
 }
 
+/**
+ * Description of the optional CUDA libraries. ggml has no stable binary interface, so they work only with the ggml
+ * libraries for which they were built. `requires` names those by checksum; any engine that contains them is suitable.
+ */
+export interface CudaManifest {
+  kind: 'lecturiend-cuda'
+  version: string
+  /** Version of the layout of the package and of the way it is loaded. */
+  interfaceVersion: number
+  platform: string
+  architecture: string
+  requires: { path: string; sha256: string }[]
+  /** Oldest suitable driver, as the CUDA version reported by cuDriverGetVersion, such as 13000. */
+  minimumDriver: number
+  /** Compute capabilities for which compiled code is included. Each also covers later ones of the same major version. */
+  capabilities: string[]
+  assetName: string
+  size: number
+  sha256: string
+  files: EngineFile[]
+  publishedAt: string
+  signature: { algorithm: string; keyId: string }
+}
+
+export const CUDA_INTERFACE = 1
+export const CUDA_MANIFEST = 'cuda-manifest.json'
+export const CUDA_SIGNATURE = 'cuda-manifest.sig'
+export const CUDA_LIBRARIES = { speech: 'speech/ggml-cuda.dll', llama: 'llama/ggml-cuda.dll' }
+
+/** The bytes covered by the signature. As for the application, the prefix restricts it to this purpose. */
+export const cudaPayload = (raw: Buffer): Buffer => Buffer.concat([Buffer.from('lecturiend-cuda-v1\0'), raw])
+
+/** Validates the structure of the description of the CUDA libraries. Throws on any deviation. */
+export function parseCudaManifest(data: Buffer): CudaManifest {
+  const m = JSON.parse(data.toString('utf8')) as CudaManifest
+  const files = Array.isArray(m?.files) ? m.files : []
+  const names = files.map((f) => String(f?.path).toLowerCase())
+  const valid =
+    m?.kind === 'lecturiend-cuda' &&
+    VERSION.test(m.version) &&
+    Number.isSafeInteger(m.interfaceVersion) &&
+    text(m.platform) &&
+    text(m.architecture) &&
+    Array.isArray(m.requires) && m.requires.length > 0 && m.requires.length <= 20 &&
+    m.requires.every((r) => typeof r?.path === 'string' && safePath(r.path) && SHA.test(r.sha256)) &&
+    Number.isSafeInteger(m.minimumDriver) && m.minimumDriver > 0 &&
+    list(m.capabilities) && m.capabilities.every((c) => /^\d{1,2}\.\d$/.test(c)) &&
+    PART.test(m.assetName) && m.assetName.endsWith('.zip') && safePath(m.assetName) &&
+    bytes(m.size, MAX_ASSET) &&
+    SHA.test(m.sha256) &&
+    m.signature?.algorithm === 'ed25519' &&
+    files.length > 0 && files.length <= MAX_FILES &&
+    files.every((f) => typeof f?.path === 'string' && safePath(f.path) && bytes(f.size, MAX_CONTENT) && SHA.test(f.sha256)) &&
+    new Set(names).size === names.length &&
+    files.reduce((a, f) => a + f.size, 0) <= MAX_CONTENT &&
+    Object.values(CUDA_LIBRARIES).every((r) => names.includes(r))
+  if (!valid) throw new Error('invalid manifest')
+  return m
+}
+
 /** Whether one of the trusted keys has signed exactly these bytes. */
 export function signedBy(data: Buffer, signature: string, keys: string[]): boolean {
   const s = Buffer.from(signature.trim(), 'base64')

@@ -1,4 +1,7 @@
-import type { Threads } from './types'
+import { TIERS } from './catalog'
+import { supports } from './cards'
+import type { CudaDriver } from './cuda'
+import type { Backend, HardwareInfo, Threads, TierId } from './types'
 
 /** Processor, memory, power supply and drivers as reported by `lecturiend-helper system`. Unknown values are missing. */
 export interface SystemInfo {
@@ -84,6 +87,40 @@ export function threadBudget(t: Topology, b: Bandwidth | null): Threads {
   return { stream: share, refine: share, write, read, speakers: Math.min(2, share) }
 }
 
+/** The dedicated graphics card and how the models use it. The placement in a session also depends on the memory that is free then. */
+export interface GraphicsProfile {
+  name: string
+  memoryMiB: number
+  interfaces: Backend[]
+  /** Interface for all models. With the same models, CUDA was faster and needed less energy than Vulkan or a division between both processors. */
+  preferred: Backend
+  /** Of NVIDIA cards, for example "8.9". */
+  capability: string | null
+  /** CUDA version of the driver, such as 13000. */
+  driver: number | null
+  tier: TierId
+  /** Memory that has to be free for all models of this tier, live and for files. */
+  liveMiB: number
+  fileMiB: number
+}
+
+export function graphicsProfile(h: HardwareInfo, d: CudaDriver, cudaActive: boolean): GraphicsProfile | null {
+  const card = h.gpus.find((g) => !g.integrated)
+  if (!card) return null
+  const { liveVramMiB, fileVramMiB } = TIERS[h.recommended]
+  return {
+    name: card.name,
+    memoryMiB: Math.round(card.memoryTotal / 2 ** 20),
+    interfaces: card.interfaces.map((i) => i.backend),
+    preferred: cudaActive && supports(card, 'cuda') ? 'cuda' : card.interfaces[0].backend,
+    capability: d.devices.find((c) => c.uuid === card.id)?.capability ?? null,
+    driver: d.driver,
+    tier: h.recommended,
+    liveMiB: liveVramMiB,
+    fileMiB: fileVramMiB
+  }
+}
+
 export const PROFILE_FORMAT = 1
 
 /** Runtime configuration of this computer. Contains no serial numbers, user names or other identifiers. */
@@ -101,6 +138,8 @@ export interface RuntimeProfile {
   bandwidth: Bandwidth | null
   /** Threads of the models on the processor. */
   threads: Threads
+  /** Null without a dedicated card; missing until the cards have been examined. */
+  graphics?: GraphicsProfile | null
   /** A session could not keep up with this configuration, so a cautious one is used. */
   unsuitable: boolean
 }

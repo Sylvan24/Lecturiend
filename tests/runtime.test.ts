@@ -4,7 +4,9 @@ import { join } from 'node:path'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { ProfileManager, type ProfileOptions } from '../src/main/profile'
 import { accelerationLabel, accelerationOf, instructionSet, type Placement } from '../src/shared/acceleration'
-import { basisOf, cacheGroups, createProfile, saturation, threadBudget, topologyOf, usableProfile, type SystemInfo } from '../src/shared/runtime'
+import type { CudaDriver } from '../src/shared/cuda'
+import type { GpuInfo, HardwareInfo } from '../src/shared/types'
+import { basisOf, cacheGroups, createProfile, graphicsProfile, saturation, threadBudget, topologyOf, usableProfile, type SystemInfo } from '../src/shared/runtime'
 
 type Core = NonNullable<SystemInfo['cores']>[number]
 const cores = (n: number, c: Partial<Core> = {}): Core[] => Array.from({ length: n }, () => ({ kind: 0, threads: 1, usable: 1, l2: 1, l3: 1, ...c }))
@@ -96,6 +98,19 @@ describe('stored configuration', () => {
     // The first start never waits for a measurement.
     expect(calls).toEqual(['system', 'system'])
   })
+  it('records the graphics card without its identification', async () => {
+    const card: GpuInfo = { name: 'Card', id: 'GPU-1', pci: '01:00.0', memoryTotal: 8 * GB, memoryFree: GB, integrated: false, interfaces: [{ backend: 'cuda', device: 'CUDA0' }, { backend: 'vulkan', device: 'Vulkan0' }] }
+    const h: HardwareInfo = { native: true, cpu: '', cores: 16, ramTotal: 0, gpus: [card], recommended: 'balanced' }
+    const driver: CudaDriver = { driver: 13050, devices: [{ name: 'Card', uuid: 'GPU-1', pci: '01:00.0', capability: '8.9', memory: 8 * GB, integrated: false }] }
+    expect(graphicsProfile({ ...h, gpus: [{ ...card, integrated: true }] }, driver, true)).toBeNull()
+    expect(graphicsProfile({ ...h, gpus: [{ ...card, interfaces: card.interfaces.slice(1) }] }, driver, false)).toMatchObject({ preferred: 'vulkan', capability: '8.9' })
+    const p = await start()
+    await p.setGraphics(graphicsProfile(h, driver, true))
+    expect(JSON.parse(readFileSync(file(), 'utf8')).graphics).toEqual({
+      name: 'Card', memoryMiB: 8192, interfaces: ['cuda', 'vulkan'], preferred: 'cuda', capability: '8.9', driver: 13050, tier: 'balanced', liveMiB: 5600, fileMiB: 6400
+    })
+    expect(JSON.stringify(p.current)).not.toContain('GPU-1')
+  })
   it('contains neither momentary values nor identifiers', async () => {
     const text = JSON.stringify((await start()).current)
     expect(text).not.toMatch(/free|source|serial|uuid|user/i)
@@ -166,7 +181,15 @@ describe('hardware in use', () => {
     const all = accelerationOf('1.2.0', place({ stream: card, refine: card, translate: { ...card, reading: 2 } }), { speech: cpu, translate: cpu }, own)
     expect(all.models.every((m) => m.via === 'Vulkan' && !m.kernels)).toBe(true)
     expect(accelerationLabel(all)).toBe('GPU · Vulkan')
-    expect(accelerationLabel(accelerationOf('1.2.0', place({ stream: card }), { speech: cpu, translate: cpu }, own))).toBe('GPU + CPU')
+    expect(accelerationLabel(accelerationOf('1.2.0', place({ stream: card }), { speech: cpu, translate: cpu }, own))).toBe('CPU + Vulkan')
+    // The library for CUDA may be loaded without being used, so the report of the model decides.
+    const both = [...cpu, 'ggml-cuda.dll']
+    const via = (stream: 'cuda' | 'vulkan', mt: 'cuda' | 'vulkan') =>
+      accelerationOf('1.3.0', place({ stream: { ...card, via: stream }, refine: { ...card, via: stream }, translate: { ...card, via: mt, reading: 2 } }), { speech: both, translate: both }, own)
+    expect(accelerationLabel(via('cuda', 'cuda'))).toBe('GPU · CUDA')
+    expect(accelerationLabel(via('vulkan', 'vulkan'))).toBe('GPU · Vulkan')
+    expect(accelerationLabel(via('vulkan', 'cuda'))).toBe('GPU · Vulkan + CUDA')
+    expect(accelerationLabel(accelerationOf('1.3.0', place({ translate: { ...card, via: 'cuda', reading: 2 } }), { speech: both, translate: both }, own))).toBe('CPU + CUDA')
     // The process of llama-server is not examined.
     expect(accelerationOf('1.2.0', place(), { speech: cpu, translate: [] }, own).models[2].via).toBeNull()
     expect(instructionSet(['ggml-cpu-future.dll'])).toBeNull()

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { basisOf, createProfile, usableProfile, type Bandwidth, type RuntimeProfile, type SystemInfo } from '../shared/runtime'
+import { basisOf, createProfile, usableProfile, type Bandwidth, type GraphicsProfile, type RuntimeProfile, type SystemInfo } from '../shared/runtime'
 import type { Threads } from '../shared/types'
 
 export interface ProfileOptions {
@@ -33,6 +33,7 @@ const MEASURE_THREADS = 8
 export class ProfileManager {
   private profile: RuntimeProfile | null = null
   private system: SystemInfo | null = null
+  private graphics: GraphicsProfile | null | undefined
   private timer: NodeJS.Timeout | undefined
   ready: Promise<void> = Promise.resolve()
 
@@ -87,7 +88,7 @@ export class ProfileManager {
   }
 
   private async save(p: RuntimeProfile): Promise<void> {
-    this.profile = p
+    this.profile = p = { ...p, ...(this.graphics !== undefined && { graphics: this.graphics }) }
     try {
       await mkdir(this.opt.dir, { recursive: true })
       const tmp = this.file + '.tmp'
@@ -115,6 +116,13 @@ export class ProfileManager {
     } catch (e) {
       this.opt.log(e)
     }
+  }
+
+  /** Records the graphics card after it has been examined. */
+  async setGraphics(g: GraphicsProfile | null): Promise<void> {
+    await this.ready
+    this.graphics = g
+    if (JSON.stringify(this.current.graphics) !== JSON.stringify(g)) await this.save(this.current)
   }
 
   /** A lecture on the processor could not keep up. */

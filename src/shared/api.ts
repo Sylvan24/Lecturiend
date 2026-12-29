@@ -3,6 +3,7 @@ import type {
   HardwareInfo, InputStatus, ModelStatus, Person, Segment, SessionInfo, Settings, Speaker, TierId
 } from './types'
 import type { Acceleration } from './acceleration'
+import type { CudaStatus } from './cuda'
 import type { EngineStatus } from './engine'
 import type { PowerReading } from './power'
 import type { RuntimeProfile } from './runtime'
@@ -30,6 +31,7 @@ export interface RuntimeSnapshot {
   capturing: boolean
   input: InputStatus | null
   engineInUse: EngineStatus
+  cuda: CudaStatus
   update: AppUpdate
   /** Hardware in use by the loaded models, or null without an engine. */
   acceleration: Acceleration | null
@@ -125,6 +127,14 @@ export interface Api {
   applyEngine(): Promise<boolean>
   /** Returns to the preceding engine. Returns false during a session. */
   rollbackEngine(): Promise<boolean>
+  /** Looks for the CUDA component of the engine in use. */
+  checkCuda(): Promise<void>
+  installCuda(): Promise<void>
+  cancelCuda(): Promise<void>
+  /** Tests a component that was turned off after failures and uses it again. Returns false if it does not work. */
+  retryCuda(): Promise<boolean>
+  /** Returns false during a session. */
+  removeCuda(): Promise<boolean>
 }
 
 export const API_METHODS = [
@@ -133,7 +143,7 @@ export const API_METHODS = [
   'deleteSession', 'editSegment', 'redoSession', 'cancelRedo', 'swapPrevious', 'speakers', 'saveSpeaker', 'mergeSpeakers', 'enrolSpeaker', 'people', 'savePerson',
   'deletePerson', 'exportSession', 'glossaries', 'saveGlossary', 'deleteGlossary', 'termPacks', 'downloadPack', 'enablePack', 'removePack', 'importTerms',
   'translateTerms', 'toggleOverlay', 'openLink', 'revealFile', 'openLogs', 'openLicenses', 'gaps', 'restoreOriginal', 'checkUpdate', 'downloadUpdate', 'cancelUpdate', 'installUpdate',
-  'checkEngine', 'installEngine', 'cancelEngine', 'applyEngine', 'rollbackEngine'
+  'checkEngine', 'installEngine', 'cancelEngine', 'applyEngine', 'rollbackEngine', 'checkCuda', 'installCuda', 'cancelCuda', 'retryCuda', 'removeCuda'
 ] as const satisfies readonly (keyof Api)[]
 
 /** Recordings being transcribed. */
@@ -162,6 +172,7 @@ export interface PushEvents {
   /** Download of a term list, from 0 to 1. */
   pack: { id: string; done: number }
   engines: EngineStatus
+  cuda: CudaStatus
   update: AppUpdate
   acceleration: Acceleration | null
   /** Present power consumption, or null while it is not measured. */
