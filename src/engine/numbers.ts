@@ -75,13 +75,20 @@ const toChinese = (v: number): string => scaled(v, [[1e12, '万亿'], [1e8, '亿
 const EN_UNITS: Record<string, number> = { thousand: 1e3, million: 1e6, billion: 1e9, trillion: 1e12 }
 const EN_LARGE = /(?<![\d.,])(\d[\d,]*(?:\.\d+)?)[\s-](thousand|million|billion|trillion)(?![\p{L}\p{N}])/giu
 
-/** Conversions of all large numbers in the text. */
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const ZH_DATE = /(?<![\d零〇一二三四五六七八九十])(\d{1,2}|[一二三四五六七八九十]{1,2})月(\d{1,2}|[一二三四五六七八九十]{1,3})[日号]/gu
+
+/** Conversions of all large numbers in the text, and of Chinese dates, whose month small models occasionally confuse. */
 export function numberTerms(text: string, tgtLang: string): GlossaryTerm[] {
   const out = new Map<string, GlossaryTerm>()
   if (tgtLang === 'en') {
     for (const [src] of text.matchAll(ZH_LARGE)) {
       const v = chineseValue(src)
       if (v !== null && v >= 1e4) out.set(src, { src, tgt: toEnglish(v) })
+    }
+    for (const [src, month, day] of text.matchAll(ZH_DATE)) {
+      const [m, d] = [small(month), small(day)]
+      if (m && d && m <= 12 && d <= 31) out.set(src, { src, tgt: `${MONTHS[m - 1]} ${d}` })
     }
   } else if (tgtLang === 'zh') {
     for (const [src, number, unit] of text.matchAll(EN_LARGE)) {

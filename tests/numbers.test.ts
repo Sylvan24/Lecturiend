@@ -12,6 +12,11 @@ describe('large numbers', () => {
     ['1750亿', '175 billion'], ['三万零五十', '30,050'], ['一亿二', '120 million'], ['1亿2000万', '120 million'], ['十四亿一千一百七十八万', '1,411,780,000']
   ])('%s', (text, expected) => expect(en(text)).toEqual([expected]))
 
+  it.each([
+    ['作业三月十四号截止', 'March 14'], ['十二月三十一日', 'December 31'], ['2026年11月2日', 'November 2'], ['十月二十号', 'October 20']
+  ])('%s', (text, expected) => expect(en(text)).toEqual([expected]))
+  it.each(['三月份', '三个月', '十三月五号', '二月四十号', '三月十四'])('does not treat %s as a date', (text) => expect(en(text)).toEqual([]))
+
   it.each(['千万不要返回指针', '万一失败了', '概率不到万分之一', '一万分之三', '几千万人', '数亿年', '好几万', '几十万', '第三章', '三千五百', '第一万次', '百万富翁', '2024年', '上万人'])(
     'does not touch %s', (text) => expect(en(text)).toEqual([])
   )
