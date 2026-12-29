@@ -9,15 +9,22 @@ const cpu = { vramTotalMiB: 0, vramFreeMiB: null }
 
 describe('session plan', () => {
   it('selects the full tier if the GPU memory is free', () => expect(run({})).toEqual(['balanced', true, false, null]))
-  it('disables the second pass if other programs use GPU memory', () => expect(run({ vramFreeMiB: 6000 })).toEqual(['balanced', false, false, 'low-vram']))
+  it('disables the second pass if other programs use GPU memory', () => expect(run({ vramFreeMiB: 4500 })).toEqual(['balanced', false, false, 'low-vram']))
   it('selects a smaller installed tier if memory is insufficient', () => {
-    expect(run({ vramFreeMiB: 4000, installed: ['balanced', 'light'] })).toEqual(['light', false, false, 'low-vram'])
+    expect(run({ vramFreeMiB: 4400, installed: ['balanced', 'light'] })).toEqual(['light', true, false, 'low-vram'])
+    expect(run({ vramFreeMiB: 3000, installed: ['balanced', 'light'] })).toEqual(['balanced', false, false, 'low-vram'])
     expect(run({ vramFreeMiB: 1000 })).toEqual(['cpu', true, false, 'low-vram'])
   })
   it('keeps the tier if no smaller one is installed', () => expect(run({ vramFreeMiB: 1000, installed: ['balanced'] })).toEqual(['balanced', false, false, 'low-vram']))
   it('avoids a tier that was too slow', () => expect(run({ slow: ['balanced'] })).toEqual(['balanced', false, false, 'was-slow']))
-  it('runs a 4 GB card without the second pass and without a notice', () =>
-    expect(run({ vramTotalMiB: 4096, vramFreeMiB: 3700, installed: ['light'] })).toEqual(['light', false, false, null]))
+  it('moves only the streaming model to the processor if a card is slightly too small', () => {
+    const at = (vramFreeMiB: number, more: Partial<Conditions> = {}): Plan => planSession({ ...base, vramTotalMiB: 4096, vramFreeMiB, installed: ['light'], ...more })
+    expect(at(3700)).toMatchObject({ tier: 'light', refine: true, streamOnProcessor: true, reason: null })
+    expect(at(3200)).toMatchObject({ tier: 'light', refine: false, streamOnProcessor: false })
+    expect(at(3700, { slow: ['light'] })).toMatchObject({ refine: false, streamOnProcessor: false })
+    expect(planSession(base).streamOnProcessor).toBe(false)
+    expect(at(5700, { vramTotalMiB: 8192, batch: true, installed: ['balanced'] })).toMatchObject({ streamOnProcessor: false, translateLater: true })
+  })
   it('respects a manual choice', () => expect(run({ chosen: 'balanced', vramFreeMiB: 100, slow: ['balanced'] })).toEqual(['balanced', true, false, null]))
   it('defers translation if memory is insufficient', () => {
     expect(run({ ...cpu, ramFreeMiB: 3000 })).toEqual(['cpu', false, true, 'low-memory'])
@@ -51,8 +58,8 @@ describe('session plan from raw measurements', () => {
     for (const bad of [NaN, -1, Infinity]) expect(from({ card: card(12, bad) }).tier).toBe('balanced')
   })
   it('does not assume that a card with unknown free memory is empty', () => {
-    expect(show(from({ card: card(6, null) }))).toEqual(['light', false, false, null])
-    expect(show(from({ card: card(4, null) }))).toEqual(['light', false, false, null])
+    expect(show(from({ card: card(6, null) }))).toEqual(['light', true, false, null])
+    expect(from({ card: card(4, null) })).toMatchObject({ tier: 'light', refine: true, streamOnProcessor: true, reason: null })
     expect(show(from({ card: card(4, null) }, 'zh', { batch: true }))).toEqual(['light', true, true, null])
   })
   it('treats exhausted memory as exhausted', () => {
@@ -63,8 +70,9 @@ describe('session plan from raw measurements', () => {
     for (const free of [null, 0, 500, 11000]) expect(from({ card: card(12, free) }, 'zh', { chosen: 'balanced' }).tier).toBe('balanced')
   })
   it('reserves memory for the larger Chinese model only where it is used', () => {
-    expect(from({ card: card(12, 6500) }, 'en').refine).toBe(true)
-    expect(show(from({ card: card(12, 6500) }, 'zh'))).toEqual(['balanced', false, false, 'low-vram'])
+    expect(from({ card: card(12, 5700) }, 'en').streamOnProcessor).toBe(false)
+    expect(from({ card: card(12, 5800) }, 'zh').streamOnProcessor).toBe(true)
+    expect(show(from({ card: card(12, 5700) }, 'zh', { installed: ['balanced'] }))).toEqual(['balanced', false, false, 'low-vram'])
     // Without the second pass, both languages use the same models.
     expect(show(from({ card: card(4, 3500) }, 'zh'))).toEqual(['light', false, false, null])
   })

@@ -145,9 +145,11 @@ export interface Tier {
   models: { vad: string; stream: string; refine: string; mt: string; diar: string; voice: string }
   gpu: boolean
   liveTranslation: boolean
-  /** Required dedicated video memory in MiB, including working buffers. */
-  minVramMiB: number
-  /** Required video memory without the second recognition pass. */
+  /** Free video memory in MiB for a live session, as measured with a reserve of about 0.4 GB. */
+  liveVramMiB: number
+  /** The same for files, which are processed in groups of segments and always with the accurate second-pass model. */
+  fileVramMiB: number
+  /** Live without the second recognition pass. */
   leanVramMiB: number
 }
 
@@ -157,23 +159,26 @@ export const TIERS: Record<TierId, Tier> = {
     models: { vad: 'vad', stream: 'stream', refine: 'refine', mt: 'mt-l', diar: 'diar', voice: 'voice' },
     gpu: true,
     liveTranslation: true,
-    minVramMiB: 9600,
-    leanVramMiB: 7800
+    liveVramMiB: 9000,
+    fileVramMiB: 9800,
+    leanVramMiB: 7300
   },
   balanced: {
     id: 'balanced',
     models: { vad: 'vad', stream: 'stream', refine: 'refine', mt: 'mt-m', diar: 'diar', voice: 'voice' },
     gpu: true,
     liveTranslation: true,
-    minVramMiB: 6200,
-    leanVramMiB: 4400
+    liveVramMiB: 5600,
+    fileVramMiB: 6400,
+    leanVramMiB: 3900
   },
   light: {
     id: 'light',
     models: { vad: 'vad', stream: 'stream', refine: 'refine-n', mt: 'mt-s', diar: 'diar', voice: 'voice' },
     gpu: true,
     liveTranslation: true,
-    minVramMiB: 5500,
+    liveVramMiB: 4000,
+    fileVramMiB: 5900,
     leanVramMiB: 3400
   },
   cpu: {
@@ -181,7 +186,8 @@ export const TIERS: Record<TierId, Tier> = {
     models: { vad: 'vad', stream: 'stream', refine: 'refine-n', mt: 'mt-s', diar: 'diar', voice: 'voice' },
     gpu: false,
     liveTranslation: true,
-    minVramMiB: 0,
+    liveVramMiB: 0,
+    fileVramMiB: 0,
     leanVramMiB: 0
   }
 }
@@ -233,12 +239,14 @@ export const tierModels = (t: TierId, srcLang = 'en'): ModelSpec[] =>
  * cards.
  */
 const AUTO_QUALITY_MIB = 15000
+/** Total memory. With less, too little of it would remain for other programs. */
+const AUTO_BALANCED_MIB = 6200
 
 /** Selects a tier based on the largest dedicated GPU. Integrated GPUs share slow system memory and use the CPU tier. */
 export function recommendTier(dedicatedVramMiB: number): TierId {
   for (const id of ['quality', 'balanced', 'light'] as const) {
-    // A 4 GB card runs the light tier without the second pass, which is still much faster than a processor.
-    const need = { quality: AUTO_QUALITY_MIB, balanced: TIERS.balanced.minVramMiB, light: TIERS.light.leanVramMiB }[id]
+    // The light tier fits on a 4 GB card, which is much faster than a processor even without the second pass.
+    const need = { quality: AUTO_QUALITY_MIB, balanced: AUTO_BALANCED_MIB, light: TIERS.light.leanVramMiB }[id]
     if (dedicatedVramMiB >= need) return id
   }
   return 'cpu'
