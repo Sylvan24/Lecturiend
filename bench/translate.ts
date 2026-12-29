@@ -2,7 +2,7 @@
  * Checks the final translation of typical lecture sentences: numbers, negation, conditions, terms, formulas, code, names and
  * colloquial speech. Unlike BLEU and chrF, this finds errors that change the meaning of a sentence.
  *
- * Usage: node bench/run.mjs translate --pair en-zh --model model.gguf [--llama folder] [--device cpu|gpu] [--threads 5,6]
+ * Usage: node bench/run.mjs translate --pair en-zh --model model.gguf [--llama folder] [--device cpu|vulkan|cuda] [--threads 5,6]
  *        [--set lectures.json] [--full] [--no-context] [--no-terms] [--show] [--parallel ref.json --count 100]
  *
  * --full repeats the instruction with every sentence, as on graphics cards. bench/lectures.json contains short lectures that were written for this purpose. Every sentence has patterns that a correct
@@ -14,13 +14,14 @@ import { basename, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { getAvailableBackendsAsync, initialize } from 'transcribe-cpp'
 import { numberTerms } from '../src/engine/numbers'
+import { deviceOf } from '../src/engine/recognizer'
 import { isLooping, matchTerms, stripFillers } from '../src/engine/text'
 import { Translator, type Turn } from '../src/engine/translator'
 import type { GlossaryTerm } from '../src/shared/types'
 
 const { values: a } = parseArgs({
   options: {
-    pair: { type: 'string', default: 'en-zh' }, model: { type: 'string' }, llama: { type: 'string', default: 'resources/llama' }, device: { type: 'string', default: 'cpu' },
+    pair: { type: 'string', default: 'en-zh' }, model: { type: 'string' }, cuda: { type: 'string' }, llama: { type: 'string', default: 'resources/llama' }, device: { type: 'string', default: 'cpu' },
     threads: { type: 'string', default: '5,6' }, 'no-context': { type: 'boolean', default: false }, 'no-terms': { type: 'boolean', default: false },
     set: { type: 'string', default: 'bench/lectures.json' }, full: { type: 'boolean', default: false }, show: { type: 'boolean', default: false }, parallel: { type: 'string' }, count: { type: 'string', default: '100' }
   }
@@ -31,9 +32,9 @@ const lectures = (JSON.parse(readFileSync(a.set!, 'utf8')) as Record<string, { t
 const [write, read] = a.threads!.split(',').map(Number)
 
 await initialize()
-const gpu = a.device === 'gpu' ? ((await getAvailableBackendsAsync()).find((d) => d.deviceType === 'gpu') ?? null) : null
+const gpu = a.device === 'cpu' ? null : ((await getAvailableBackendsAsync()).find((d) => d.kind === a.device) ?? null)
 const mt = new Translator({
-  helperPath: join(a.llama!, 'lecturiend-translate.exe'), serverPath: join(a.llama!, 'llama-server.exe'), modelPath: a.model!, device: gpu?.name ?? null,
+  helperPath: join(a.llama!, 'lecturiend-translate.exe'), serverPath: join(a.llama!, 'llama-server.exe'), modelPath: a.model!, device: deviceOf(gpu, a.cuda ?? null),
   threads: { write, read }, srcLang: from, tgtLang: to, terse: !a.full, strict: true,
   onRestart: (d) => console.error(d), onFatal: (d) => (console.error(d), process.exit(1))
 })

@@ -8,14 +8,25 @@ import {
 } from 'transcribe-cpp'
 import type { ModelUse } from '../shared/acceleration'
 import { language } from '../shared/languages'
+import type { Backend, Device } from '../shared/types'
 import type { Tok } from './segmenter'
 import { widePunctuation } from './text'
+import type { TranslatorDevice } from './translator'
 
-export async function findGpu(uuid: string | null): Promise<BackendInfo | null> {
-  if (!uuid) return null
-  const all = await getAvailableBackendsAsync()
-  return all.find((d) => d.deviceUuid === uuid) ?? all.find((d) => d.deviceType === 'gpu') ?? null
+/**
+ * Finds a device in the speech library. The interface may be missing after a failed start of its driver; the same card is
+ * then used through another one, and any other card only if the intended one has disappeared.
+ */
+export async function findGpu(device: Device | null): Promise<BackendInfo | null> {
+  if (!device) return null
+  const all = (await getAvailableBackendsAsync()).filter((d) => d.deviceType === 'gpu' || d.deviceType === 'igpu')
+  const same = all.filter((d) => (d.deviceUuid ?? d.deviceId) === device.card)
+  return same.find((d) => d.kind === device.backend) ?? same[0] ?? all.find((d) => d.deviceType === 'gpu') ?? null
 }
+
+/** The translator identifies the card by its address, because its library numbers the devices separately. */
+export const deviceOf = (gpu: BackendInfo | null, library: string | null): TranslatorDevice | null =>
+  gpu && { name: gpu.name, backend: backendOf(gpu.kind) ?? 'vulkan', pci: gpu.deviceId, library }
 
 /**
  * CPU threads for models on the GPU, where only small operations run on the CPU. The library default uses many
@@ -24,10 +35,12 @@ export async function findGpu(uuid: string | null): Promise<BackendInfo | null> 
  */
 export const GPU_HOST_THREADS = 2
 
+export const backendOf = (kind: string | null): Backend | null => (kind === 'cuda' || kind === 'vulkan' ? kind : null)
+
 /** Device on which the library has actually placed the model. */
 const useOf = (model: TranscribeModel, threads: number): ModelUse => {
-  const { deviceType, description } = model.device
-  return { card: deviceType === 'cpu' ? null : description, threads }
+  const { deviceType, description, kind } = model.device
+  return deviceType === 'cpu' ? { card: null, threads } : { card: description, via: backendOf(kind), threads }
 }
 
 export const cpuDevice = async (): Promise<BackendInfo | undefined> =>

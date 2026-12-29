@@ -31,8 +31,10 @@ export class Meter {
   private readonly samples: PowerSample[] = []
   private constructor(private readonly child: ChildProcess) {}
 
-  static async open(helper: string): Promise<Meter> {
+  /** @param card also reads the graphics card, which would wake one that is switched off */
+  static async open(helper: string, card: boolean): Promise<Meter> {
     const child = spawn(helper, ['energy', '1000'], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
+    if (card) child.stdin!.write('g 1\n')
     const m = new Meter(child)
     let rest = ''
     child.stdout!.on('data', (d: Buffer) => {
@@ -62,8 +64,8 @@ export class Meter {
   }
 
   /** Measures an idle interval, which begins after work that is just ending. */
-  async idle(ms = 6000): Promise<Interval> {
-    await new Promise((r) => setTimeout(r, 2000))
+  async idle(ms = 4000, settle = 2000): Promise<Interval> {
+    await new Promise((r) => setTimeout(r, settle))
     const a = this.mark()
     await new Promise((r) => setTimeout(r, ms))
     return this.between(a, this.mark())

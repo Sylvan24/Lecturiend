@@ -1,7 +1,11 @@
+import type { Backend } from './types'
+
 /** One model as loaded by the engine. */
 export interface ModelUse {
   /** Description of the graphics card on which the model was loaded, or null for the processor. */
   card: string | null
+  /** Interface to the card as reported by the library that loaded the model. Engines before 1.3.0 do not report it. */
+  via?: Backend | null
   threads: number
 }
 
@@ -45,6 +49,9 @@ export function instructionSet(modules: string[]): string | null {
   return name ? (VARIANTS[/^ggml-cpu-(\w+)\.dll$/i.exec(name)?.[1].toLowerCase() ?? ''] ?? null) : null
 }
 
+const INTERFACES: Record<Backend, string> = { cuda: 'CUDA', vulkan: 'Vulkan' }
+
+/** Only for engines that do not report the interface of a model. They can use a single one, so the loaded library identifies it. */
 const graphicsInterface = (modules: string[]): string | null =>
   modules.some((m) => /^ggml-cuda/i.test(m)) ? 'CUDA' : modules.some((m) => /^ggml-vulkan/i.test(m)) ? 'Vulkan' : null
 
@@ -64,7 +71,7 @@ export function accelerationOf(engine: string, p: Placement, loaded: { speech: s
     models.push({
       role,
       card: use.card,
-      via: use.card ? graphicsInterface(loaded[part]) : instructionSet(loaded[part]),
+      via: use.card ? (use.via ? INTERFACES[use.via] : graphicsInterface(loaded[part])) : instructionSet(loaded[part]),
       kernels: !use.card && library !== null && own[part].includes(library.toLowerCase()),
       threads: use.threads,
       ...('reading' in use && !use.card && use.reading !== use.threads && { reading: use.reading as number })
@@ -73,10 +80,12 @@ export function accelerationOf(engine: string, p: Placement, loaded: { speech: s
   return { engine, models }
 }
 
-/** Short text for the title bar: "CPU · AVX-VNNI", "GPU · Vulkan", or "GPU + CPU" if the models run on both. */
+/** Short text for the title bar: "CPU · AVX-VNNI", "GPU · CUDA", or "CPU + CUDA" if the models run on both. */
 export function accelerationLabel(a: Acceleration): string {
   const cards = a.models.filter((m) => m.card)
-  if (cards.length && cards.length < a.models.length) return 'GPU + CPU'
-  const via = [...new Set(a.models.map((m) => m.via))]
-  return [cards.length ? 'GPU' : 'CPU', via.length === 1 ? via[0] : null].filter(Boolean).join(' · ')
+  const all = [...new Set((cards.length ? cards : a.models).map((m) => m.via))].filter((v) => v !== null)
+  // Two interfaces are both named; two instruction sets would be misleading in a short text.
+  const via = cards.length || all.length === 1 ? all.join(' + ') : null
+  if (cards.length && cards.length < a.models.length) return `CPU + ${via || 'GPU'}`
+  return [cards.length ? 'GPU' : 'CPU', via].filter(Boolean).join(' · ')
 }

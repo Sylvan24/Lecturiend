@@ -1,4 +1,5 @@
 import type { Placement } from './acceleration'
+import type { CudaLibraries } from './cuda'
 
 export type Theme = 'system' | 'light' | 'dark'
 export type UiLang = 'zh' | 'en'
@@ -58,11 +59,12 @@ export interface Settings {
 
 export interface GpuInfo {
   name: string
-  /** Device name used by the inference libraries, such as "Vulkan0". */
-  device: string
+  /** Identity of the physical card: its UUID or, if unknown, its PCI address. The same for all interfaces. */
+  id: string
   /** PCI address, which identifies the card across libraries. */
   pci: string | null
-  uuid: string | null
+  /** Interfaces through which the speech library can use the card, with its device name there, such as "Vulkan0". */
+  interfaces: { backend: Backend; device: string }[]
   memoryTotal: number
   memoryFree: number
   integrated: boolean
@@ -214,6 +216,7 @@ export type ErrorCode =
   | 'recording-only'
   | 'recorder-restart'
   | 'cpu-fallback'
+  | 'cuda-fallback'
   | 'low-vram'
   | 'low-memory'
   | 'record-first'
@@ -236,12 +239,21 @@ export type ErrorCode =
   | 'backup-failed'
   | 'action-failed'
 
-/** Execution device per model: the ID of a graphics adapter, or null for the processor. */
+/** Interface through which the models use a graphics card. */
+export type Backend = 'cuda' | 'vulkan'
+
+/** A physical graphics card and the interface to use. One card is listed once per interface, always with the same ID. */
+export interface Device {
+  card: string
+  backend: Backend
+}
+
+/** Execution device per model, or null for the processor. */
 export interface Devices {
   /** Streaming recognition and speaker tracking. */
-  stream: string | null
-  refine: string | null
-  mt: string | null
+  stream: Device | null
+  refine: Device | null
+  mt: Device | null
 }
 
 /** Processor threads of the models. On a graphics card, only `GPU_HOST_THREADS` are used. */
@@ -263,6 +275,8 @@ export interface EngineStart {
   llamaServerPath: string
   models: { vad: string; stream: string; refine: string | null; mt: string | null; diar: string | null; voice: string | null; /** Files: supplies the words, aligned to the timestamps of `refine`. Live: consulted where `refine` and `stream` disagree. */ wording?: string | null }
   devices: Devices
+  /** Libraries for CUDA, or null if no model uses it. The one for speech recognition is loaded by the engine process itself. */
+  cuda: CudaLibraries | null
   srcLang: string
   tgtLang: string
   terms: GlossaryTerm[]

@@ -6,9 +6,9 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { getAvailableBackendsAsync, initialize, TranscribeModel } from 'transcribe-cpp'
-const [file, wav, refFile, out, right = '-', dev = 'gpu'] = process.argv.slice(2)
+const [file, wav, refFile, out, right = '-', dev = 'vulkan'] = process.argv.slice(2)
 await initialize()
-const device = (await getAvailableBackendsAsync()).find((d) => d.deviceType === dev)
+const device = (await getAvailableBackendsAsync()).find((d) => d.kind === dev)
 const model = await TranscribeModel.load(file, { device })
 const s = model.createSession({ nThreads: dev === 'cpu' ? 8 : 2 })
 const b = readFileSync(wav)

@@ -3,6 +3,7 @@
  *
  * list                             Prints capture and loopback devices as JSON.
  * gpus                             Prints graphics adapters with PCI address and system-wide memory usage as JSON.
+ * cuda                             Prints the CUDA version of the graphics driver and its cards as JSON. Needs no other component.
  * capture <mic|loopback> [id]      Streams 16 kHz mono s16le PCM to stdout and JSON status lines to stderr.
  *                                  Exits when stdin closes, so it cannot outlive the application.
  * decode <in> <out.wav>            Converts the first audio track of any media file supported by Windows to a 16 kHz
@@ -394,6 +395,8 @@ static int list_gpus(void) {
     return 0;
 }
 
+#include "cuda.h"
+
 /* ---- energy ---------------------------------------------------------------------------------------------------- */
 
 static volatile LONG g_interval = 1000;
@@ -434,7 +437,6 @@ typedef struct {
     int (*shutdown)(void);
     int (*by_uuid)(const char *, void **);
     int (*by_index)(unsigned, void **);
-    int (*energy)(void *, unsigned long long *);
     int (*power)(void *, unsigned *);
     void *device;
 } nvml_t;
@@ -447,7 +449,6 @@ static int nvml_open(nvml_t *n, const char *uuid) {
         n->shutdown = (void *)GetProcAddress(n->lib, "nvmlShutdown");
         n->by_uuid = (void *)GetProcAddress(n->lib, "nvmlDeviceGetHandleByUUID");
         n->by_index = (void *)GetProcAddress(n->lib, "nvmlDeviceGetHandleByIndex_v2");
-        n->energy = (void *)GetProcAddress(n->lib, "nvmlDeviceGetTotalEnergyConsumption");
         n->power = (void *)GetProcAddress(n->lib, "nvmlDeviceGetPowerUsage");
     }
     if (!n->init || !n->shutdown || !n->by_uuid || !n->by_index || n->init()) return 0;
@@ -580,6 +581,7 @@ static int energy(const wchar_t *interval, const wchar_t *gpu) {
     const int pdh = PdhOpenQueryW(NULL, 0, &query) == ERROR_SUCCESS && PdhAddEnglishCounterW(query, L"\\Energy Meter(*)\\Energy", 0, &counter) == ERROR_SUCCESS;
     nvml_t nvml = {0};
     int failed = 0;
+    double card_joules = 0, card_at = 0;
     LARGE_INTEGER freq, now;
     QueryPerformanceFrequency(&freq);
     printf("{\"cardMaySleep\":%s}\n", card_may_sleep() ? "true" : "false");
@@ -588,20 +590,24 @@ static int energy(const wchar_t *interval, const wchar_t *gpu) {
     while (!g_stop) {
         if (g_read_gpu && !nvml.device && !failed) failed = !nvml_open(&nvml, uuid);
         if (!g_read_gpu) { nvml_close(&nvml); failed = 0; }
-        double joules = -1, watts = -1;
-        unsigned long long mj;
+        double watts = -1;
         unsigned mw;
         if (nvml.device) {
-            if (nvml.energy && nvml.energy(nvml.device, &mj) == 0) joules = mj / 1e3;
-            /* Older cards report only the present power. */
-            else if (nvml.power && nvml.power(nvml.device, &mw) == 0) watts = mw / 1e3;
+            if (nvml.power && nvml.power(nvml.device, &mw) == 0) watts = mw / 1e3;
             else { nvml_close(&nvml); failed = 1; }
         }
         const double cpu = pdh ? package_energy(query, counter) : -1;
         QueryPerformanceCounter(&now);
-        printf("{\"t\":%.1f", (double)now.QuadPart * 1e3 / (double)freq.QuadPart);
+        const double t = (double)now.QuadPart / (double)freq.QuadPart;
+        /* The driver averages the power over one second. Its energy counter is not used: on some drivers each query adds to
+         * it, so that the result depends on the interval. */
+        if (watts >= 0) {
+            if (card_at > 0) card_joules += watts * (t - card_at);
+            card_at = t;
+        } else card_at = 0;
+        printf("{\"t\":%.1f", t * 1e3);
         json_number("cpu", cpu);
-        json_number("gpu", joules);
+        json_number("gpu", watts < 0 ? -1 : card_joules);
         json_number("gpuW", watts);
         json_number("battery", battery_watts());
         json_number("busy", busy_seconds());
@@ -822,6 +828,7 @@ int main(void) {
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argc >= 2 && wcscmp(argv[1], L"list") == 0) return list_devices();
     if (argc >= 2 && wcscmp(argv[1], L"gpus") == 0) return list_gpus();
+    if (argc >= 2 && wcscmp(argv[1], L"cuda") == 0) return list_cuda();
     if (argc >= 2 && wcscmp(argv[1], L"system") == 0) return describe_system();
     if (argc >= 3 && wcscmp(argv[1], L"modules") == 0) return list_modules(argc - 2, argv + 2);
     if (argc >= 3 && wcscmp(argv[1], L"bandwidth") == 0) return measure_bandwidth(_wtoi(argv[2]));

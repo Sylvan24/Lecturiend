@@ -12,7 +12,7 @@ import { BatchEngine } from '../src/engine/batch'
 import { Engine } from '../src/engine/engine'
 import { Recorder } from '../src/engine/recorder'
 import { model, TIERS } from '../src/shared/catalog'
-import type { EngineEvent, TierId } from '../src/shared/types'
+import type { Backend, Device, EngineEvent, TierId } from '../src/shared/types'
 import { evaluate, Meter, type Interval } from './meter'
 
 const { values: a } = parseArgs({
@@ -39,23 +39,25 @@ const { values: a } = parseArgs({
     /** Transcribes the finished recording like a file import; ignores --speed. */
     batch: { type: 'boolean', default: false },
     nospeakers: { type: 'boolean', default: false },
-    /** gpu, igpu or cpu for all stages, or a list for streaming, refinement and translation, such as igpu,igpu,cpu. */
+    /** cuda, vulkan or cpu for all stages, or a list for streaming, refinement and translation, such as cpu,cuda,cuda. */
     device: { type: 'string', default: '' },
+    /** ggml library with which the translator uses CUDA. The one for speech is given by GGML_BACKEND_PATH. */
+    cuda: { type: 'string', default: '' },
     /** Threads for streaming, second pass, writing and reading, such as 4,4,4,6. */
     threads: { type: 'string', default: '' },
-    /** Measures energy: idle intervals of 6 s before and after the run are subtracted. */
+    /** Measures energy: idle intervals before loading and after the end are subtracted. */
     energy: { type: 'boolean', default: false }
   }
 })
 const tier = TIERS[a.tier as TierId]
-const place = (a.device || (tier.gpu ? 'gpu' : 'cpu')).split(',')
+const place = (a.device || (tier.gpu ? 'vulkan' : 'cpu')).split(',')
 while (place.length < 3) place.push(place[0])
 const backends = await getAvailableBackendsAsync()
-const at = (type: string): string | null => {
-  if (type === 'cpu') return null
-  const d = backends.find((x) => x.deviceType === type)
-  if (!d?.deviceUuid) throw new Error(`no device of type ${type}`)
-  return d.deviceUuid
+const at = (kind: string): Device | null => {
+  if (kind === 'cpu') return null
+  const d = backends.find((x) => x.kind === kind && x.deviceType === 'gpu')
+  if (!d?.deviceUuid) throw new Error(`no graphics card with ${kind}`)
+  return { card: d.deviceUuid, backend: kind as Backend }
 }
 const path = (id: string | null): string | null => (id ? resolve(join(a.models!, model(id).file)) : null)
 const events: { at: number; e: EngineEvent }[] = []
@@ -85,6 +87,9 @@ const [stream, refine, write, read] = a.threads ? a.threads.split(',').map(Numbe
 const threads = { stream, refine, write, read, speakers: Math.min(2, stream) }
 const recorder = new Recorder(helperPath, audio, (e) => e.type === 'ended' && done())
 await recorder.open(wavPath)
+// Taken before the models are loaded: a card with loaded models requires more power even without any computation.
+const meter = a.energy ? await Meter.open(helperPath, place.some((k) => k !== 'cpu')) : null
+const before = await meter?.idle()
 const loadStart = performance.now()
 await engine.start({
   helperPath,
@@ -100,6 +105,7 @@ await engine.start({
     voice: path('voice')
   },
   devices: { stream: at(place[0]), refine: at(place[1]), mt: at(place[2]) },
+  cuda: a.cuda ? { speech: process.env.GGML_BACKEND_PATH ?? '', llama: resolve(a.cuda) } : null,
   srcLang: a.src!,
   tgtLang: a.tgt!,
   terms: a.terms ? a.terms.split('|').map((x) => ({ src: x.split('=')[0], tgt: x.split('=')[1] ?? '' })) : [],
@@ -114,8 +120,6 @@ await engine.start({
   voices: []
 })
 const loadMs = performance.now() - loadStart
-const meter = a.energy ? await Meter.open(helperPath) : null
-const before = await meter?.idle()
 const m0 = meter?.mark()
 t0 = performance.now()
 if (!a.batch) recorder.resume()
@@ -125,7 +129,8 @@ await engine.finish()
 const work = engine.work
 const took = (performance.now() - t0) / 1000
 const m1 = meter?.mark()
-const after = await meter?.idle()
+// The clock rates of a card fall several seconds after its last work.
+const after = await meter?.idle(4000, place.some((k) => k !== 'cpu') ? 8000 : 2000)
 const energy = before && after ? evaluate(before, meter!.between(m0!, m1!), after) : null
 meter?.close()
 rmSync(wavPath, { force: true })

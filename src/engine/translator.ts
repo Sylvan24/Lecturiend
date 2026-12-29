@@ -4,15 +4,25 @@ import { existsSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { language } from '../shared/languages'
-import type { GlossaryTerm, Threads } from '../shared/types'
+import type { Backend, GlossaryTerm, Threads } from '../shared/types'
 import { isLooping } from './text'
+
+export interface TranslatorDevice {
+  /** ggml device name such as "Vulkan0". The numbers may differ between libraries, so the address has priority. */
+  name: string
+  backend: Backend
+  /** PCI address such as "0000:01:00.0", which is the same in all libraries. */
+  pci: string | null
+  /** Path of the ggml library for CUDA, which is not part of the engine. */
+  library?: string | null
+}
 
 export interface TranslatorOptions {
   helperPath: string
   serverPath: string
   modelPath: string
-  /** ggml device name such as "Vulkan0", or null for the processor. */
-  device: string | null
+  /** Graphics card, or null for the processor. */
+  device: TranslatorDevice | null
   /** Threads for writing single tokens and for reading a prompt. */
   threads: Pick<Threads, 'write' | 'read'>
   /** Number of conversations that can be translated in parallel. */
@@ -56,6 +66,18 @@ export interface TranslateRequest {
   signal?: AbortSignal
 }
 
+/** The engine process may use a CUDA library for speech, which must never be loaded into the translator. */
+function environment(device: TranslatorDevice | null, variable: 'LECTURIEND_BACKEND' | 'GGML_BACKEND_PATH'): NodeJS.ProcessEnv {
+  const { GGML_BACKEND_PATH: _speech, ...env } = process.env
+  if (!device) return env
+  const library = device.backend === 'cuda' ? device.library : null
+  return {
+    ...env,
+    LECTURIEND_DEVICE: `${device.backend} ${device.pci ?? ''}`.trim(),
+    ...(library && { [variable]: library })
+  }
+}
+
 /** Text before a question, between question and answer, and between an answer and the next question. */
 export interface Template {
   head: string
@@ -75,8 +97,10 @@ interface Ask {
 }
 
 /** A process that hosts the translation model. */
-interface Backend {
+interface Host {
   readonly pid: number | null
+  /** Interface that the process reports to be using: "cpu", "cuda" or "vulkan". Null if it does not report one. */
+  readonly via: string | null
   start(onExit: (code: number | null) => void): Promise<Template>
   complete(a: Ask): Promise<string>
   stop(): void
@@ -159,7 +183,8 @@ export interface TranslatorWork {
  * Incremental translation backend (native/lecturiend_translate.cpp), which verifies an earlier translation instead of
  * generating it again.
  */
-class NativeBackend implements Backend {
+class NativeBackend implements Host {
+  via: string | null = null
   private child: ChildProcess | null = null
   private buf = Buffer.alloc(0)
   private id = 0
@@ -178,7 +203,7 @@ class NativeBackend implements Backend {
   start(onExit: (code: number | null) => void): Promise<Template> {
     const { modelPath, device, threads } = this.opt
     // The process exits when its input closes, so it cannot outlive the engine.
-    const child = spawn(this.exe, [modelPath, device ?? 'cpu', '4096', `${threads.write},${threads.read}`], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(this.exe, [modelPath, device?.name ?? 'cpu', '4096', `${threads.write},${threads.read}`], { env: environment(device, 'LECTURIEND_BACKEND'), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     this.child = child
     let log = ''
     child.stderr.on('data', (d: Buffer) => (log = (log + d.toString()).slice(-4000)))
@@ -212,6 +237,8 @@ class NativeBackend implements Backend {
           if (kind === 'OK') {
             clearTimeout(timer)
             const t = templateOf(text)
+            // Engines before 1.3.0 print only the size.
+            this.via = rest.length > 1 ? rest[0] : null
             if (t) resolve(t)
             else {
               reject(new Error('unexpected chat template'))
@@ -260,7 +287,8 @@ class NativeBackend implements Backend {
  * llama-server as a supervised child process on the loopback interface. It serves parallel conversations and acts as
  * the fallback backend.
  */
-class ServerBackend implements Backend {
+class ServerBackend implements Host {
+  readonly via = null
   private child: ChildProcess | null = null
   private base = ''
   private readonly key = randomBytes(16).toString('hex')
@@ -287,9 +315,9 @@ class ServerBackend implements Backend {
       '--no-ui',
       // The default prompt cache in main memory grows by about 90 MB per minute, up to 8 GB.
       '--cache-ram', '0',
-      ...(device ? ['-dev', device, '-ngl', '99'] : ['-dev', 'none', '-ngl', '0'])
+      ...(device ? ['-dev', device.name, '-ngl', '99'] : ['-dev', 'none', '-ngl', '0'])
     ]
-    const child = spawn(this.opt.helperPath, args, { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] })
+    const child = spawn(this.opt.helperPath, args, { env: environment(device, 'GGML_BACKEND_PATH'), windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] })
     this.child = child
     let log = ''
     child.stderr?.on('data', (d: Buffer) => (log = (log + d.toString()).slice(-4000)))
@@ -358,7 +386,7 @@ class ServerBackend implements Backend {
 
 /** Translates sentences in sequence, using the preceding ones as context. */
 export class Translator {
-  private backend: Backend | null = null
+  private backend: Host | null = null
   private closed = false
   /** The backend failed repeatedly and will not be restarted. */
   failed = false
@@ -380,6 +408,10 @@ export class Translator {
     return this.backend?.pid ?? null
   }
 
+  get via(): string | null {
+    return this.backend?.via ?? null
+  }
+
   start(): Promise<void> {
     this.ready = this.launch()
     return this.ready
@@ -389,7 +421,7 @@ export class Translator {
    * Waits for a response or terminates an unresponsive backend. The request is then repeated on its successor, as
    * after any other failure.
    */
-  private async answer(b: Backend, a: Ask): Promise<string> {
+  private async answer(b: Host, a: Ask): Promise<string> {
     let timer: NodeJS.Timeout | undefined
     const late = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {

@@ -12,7 +12,13 @@
 //
 //        lecturiend-translate --version    prints the engine version as JSON
 //
-// Prints "OK <bytes>\n<chat template>" once the model is loaded.
+//        The device is a name such as "Vulkan0". Two environment variables select a graphics card more precisely, because the
+//        numbers of the devices differ between libraries and interfaces:
+//          LECTURIEND_DEVICE   "<interface> <PCI address>", such as "cuda 0000:01:00.0"
+//          LECTURIEND_BACKEND  path of an additional ggml library that is not beside this program
+//
+// Prints "OK <interface> <bytes>\n<chat template>" once the model is loaded. The interface is the one in use: cpu, cuda or
+// vulkan.
 //
 // Requests (stdin):
 //   Q <id> <max tokens> <max characters|0> <flags> <slack> <prompt bytes> <draft bytes>\n<prompt><draft>
@@ -114,13 +120,59 @@ Tokens tokenize(const llama_vocab * v, const std::string & s, bool special) {
     return t;
 }
 
+std::string interface_of(ggml_backend_dev_t dev) {
+    std::string name = ggml_backend_reg_name(ggml_backend_dev_backend_reg(dev));
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char) tolower(c); });
+    return name;
+}
+
+// Returns the card with this PCI address, preferably through the requested interface and otherwise through any other one.
+// `exact` accepts only the requested interface.
+ggml_backend_dev_t find_card(const std::string & wanted, const std::string & pci, bool exact) {
+    ggml_backend_dev_t other = nullptr;
+    for (size_t i = 0; i < ggml_backend_dev_count(); i++) {
+        ggml_backend_dev_t dev = ggml_backend_dev_get(i);
+        if (ggml_backend_dev_type(dev) != GGML_BACKEND_DEVICE_TYPE_GPU && ggml_backend_dev_type(dev) != GGML_BACKEND_DEVICE_TYPE_IGPU) continue;
+        ggml_backend_dev_props props;
+        ggml_backend_dev_get_props(dev, &props);
+        if (pci.empty() || !props.device_id || pci != props.device_id) continue;
+        if (interface_of(dev) == wanted) return dev;
+        other = dev;
+    }
+    return exact ? nullptr : other;
+}
+
+// Loads the libraries and selects the device. `name` is the fallback if no environment variable identifies the card.
+bool find_device(const std::string & name, ggml_backend_dev_t & dev) {
+    dev = nullptr;
+    // Without this, the Vulkan library loads the drivers of all graphics cards, which takes 0.2 s and 40 MB and can wake a
+    // card that Windows has switched off.
+    const auto without_vulkan = [] { SetEnvironmentVariableA("VK_LOADER_DRIVERS_DISABLE", "*"); };
+    if (name == "cpu") {
+        without_vulkan();
+        ggml_backend_load_all();
+        return true;
+    }
+    const char * d = getenv("LECTURIEND_DEVICE"), * library = getenv("LECTURIEND_BACKEND");
+    const std::string card = d ? d : "";
+    const size_t space = card.find(' ');
+    const std::string wanted = card.substr(0, space), pci = space == std::string::npos ? "" : card.substr(space + 1);
+    // Loaded first: if it provides the card, the drivers of the other interface are not needed.
+    if (library && *library && ggml_backend_load(library)) dev = find_card(wanted, pci, true);
+    if (dev) without_vulkan();
+    ggml_backend_load_all();
+    if (!dev) dev = find_card(wanted, pci, false);
+    if (!dev) dev = ggml_backend_dev_by_name(name.c_str());
+    return dev != nullptr;
+}
+
 class Translator {
   public:
-    bool load(const char * path, const std::string & device, int n_ctx, int threads, int threads_batch) {
+    // Without a device, the model runs on the processor.
+    bool load(const char * path, ggml_backend_dev_t device, int n_ctx, int threads, int threads_batch) {
         llama_model_params mp = llama_model_default_params();
-        ggml_backend_dev_t devices[2] = { nullptr, nullptr };
-        gpu_ = device != "cpu";
-        if (gpu_ && !(devices[0] = ggml_backend_dev_by_name(device.c_str()))) return false;
+        ggml_backend_dev_t devices[2] = { device, nullptr };
+        gpu_ = device != nullptr;
         mp.devices = devices;
         mp.n_gpu_layers = gpu_ ? 99 : 0;
         mp.progress_callback = [](float, void *) { return true; };
@@ -341,20 +393,21 @@ int main(int argc, char ** argv) {
     // After each step the OpenMP workers spin while waiting for the next one, 200 ms by default. Requests are short
     // and pauses are long here, so most of that time would be wasted energy.
     if (!getenv("KMP_BLOCKTIME")) _putenv_s("KMP_BLOCKTIME", "1");
-    // Without this, the Vulkan backend loads the drivers of all graphics cards, which takes 0.2 s and 40 MB and can wake a
-    // card that Windows has switched off.
-    if (arg[2] == "cpu") SetEnvironmentVariableA("VK_LOADER_DRIVERS_DISABLE", "*");
-    ggml_backend_load_all();
+    ggml_backend_dev_t device;
+    if (!find_device(arg[2], device)) {
+        fprintf(stderr, "device %s not found\n", arg[2].c_str());
+        return 1;
+    }
     llama_backend_init();
     static Translator t;
     const size_t comma = arg[4].find(',');
     const int single = std::max(1, atoi(arg[4].c_str()));
-    if (!t.load(arg[1].c_str(), arg[2], atoi(arg[3].c_str()), single, comma == std::string::npos ? single : std::max(1, atoi(arg[4].c_str() + comma + 1)))) {
+    if (!t.load(arg[1].c_str(), device, atoi(arg[3].c_str()), single, comma == std::string::npos ? single : std::max(1, atoi(arg[4].c_str() + comma + 1)))) {
         fprintf(stderr, "cannot load the model\n");
         return 1;
     }
     const std::string chat = t.chat_template();
-    write_all("OK " + std::to_string(chat.size()) + "\n" + chat);
+    write_all("OK " + (device ? interface_of(device) : "cpu") + " " + std::to_string(chat.size()) + "\n" + chat);
     std::thread(read_requests).detach();
     for (;;) {
         Request r;

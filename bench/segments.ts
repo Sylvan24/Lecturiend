@@ -12,7 +12,7 @@ import { findGpu, Refiner, StreamRecognizer, Vad } from '../src/engine/recognize
 import { Engine } from '../src/engine/engine'
 import { RecordingReader, toFloat } from '../src/engine/recording'
 import type { Cut } from '../src/engine/segmenter'
-import type { EngineStart } from '../src/shared/types'
+import type { Backend, EngineStart } from '../src/shared/types'
 
 const { values: a } = parseArgs({
   options: {
@@ -27,7 +27,7 @@ class Replay extends Engine {
   readonly found: { text: string; reason: string; end: number; at: number; silence: number; word: number }[] = []
   async run(): Promise<void> {
     await initialize()
-    const gpu = a.device === 'gpu' ? await findGpu('any') : null
+    const gpu = a.device === 'cpu' ? null : await findGpu({ card: '', backend: a.device as Backend })
     const threads = Number(a.threads)
     const m = (f: string): string => resolve(join(a.models!, f))
     this.cfg = { srcLang: a.src, tgtLang: 'zh', terms: [], models: {}, startOffsetMs: 0, eco: false, liveTranslation: false } as unknown as EngineStart
