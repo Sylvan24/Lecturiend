@@ -1,12 +1,12 @@
 {
-  "engineVersion": "1.1.0",
+  "engineVersion": "1.2.0",
   "engineApiVersion": 1,
   "minimumAppVersion": "0.2.0",
   "maximumAppVersion": null,
   "supportedBackends": ["vulkan", "cpu"],
   "supportedModelFormats": ["gguf"],
   "releaseNotes": {
-    "zh": "提高在处理器上进行识别和翻译的速度，并降低能耗（需要支持 AVX2 的处理器）。",
-    "en": "Faster recognition and translation on the processor with lower energy consumption (requires a processor with AVX2)."
+    "zh": "识别句子是否说完，让完整字幕和译文更早出现（需要软件 0.3.0）；使用电池时翻译更省电。",
+    "en": "Recognizes whether a sentence is complete, so that complete captions and translations appear earlier (requires version 0.3.0 of the application). Translation needs less energy on battery power."
   }
 }
