@@ -31,6 +31,19 @@ export function distance(a: string, b: string): number {
   return prev[y.length] / Math.max(x.length, y.length)
 }
 
+/** Words at the end of `whole` that follow the part corresponding to `start`, an incomplete transcript of the same audio. */
+export function missingTail(start: string, whole: string): string[] {
+  const x = units(start)
+  const y = units(whole)
+  let row = Array.from({ length: y.length + 1 }, (_, j) => j)
+  for (let i = 1; i <= x.length; i++) {
+    const cur = [i]
+    for (let j = 1; j <= y.length; j++) cur[j] = Math.min(row[j] + 1, cur[j - 1] + 1, row[j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1))
+    row = cur
+  }
+  return y.slice(row.lastIndexOf(Math.min(...row)))
+}
+
 /** Detects decoder output that consists of repetitions. */
 export function isLooping(s: string): boolean {
   const u = units(s)

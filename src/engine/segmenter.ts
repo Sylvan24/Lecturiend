@@ -99,6 +99,11 @@ export class Segmenter {
     return last ? Math.min(silenceMs, decodedMs - last.t1) : 0
   }
 
+  /** Ends the caption after the last word received, at a pause determined externally. */
+  end(): Cut | null {
+    return this.toks.length ? this.cut(this.toks.length - 1, 'pause') : null
+  }
+
   /** Cuts after token i, a boundary determined externally. */
   cutAfter(i: number): Cut | null {
     return i >= 0 && i < this.toks.length - 1 ? this.cut(i, 'probe') : null

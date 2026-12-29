@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chooseTranscript, commonPrefix, distance, dropOpenWord, isLooping, maskTail, matchTerms, repairEdges, stripFillers, restoreTerms } from '../src/engine/text'
+import { missingTail, chooseTranscript, commonPrefix, distance, dropOpenWord, isLooping, maskTail, matchTerms, repairEdges, stripFillers, restoreTerms } from '../src/engine/text'
 import { buildPrompt, templateOf } from '../src/engine/translator'
 
 describe('transcript selection', () => {
@@ -94,5 +94,15 @@ describe('chat template', () => {
     expect(templateOf("{% if message['role'] == 'user' %}<｜hy_User｜>{{ message['content'] }}")?.ask).toBe('<｜hy_Assistant｜>')
     expect(templateOf("{% set content = '<|startoftext|>' + content + '<|extra_0|>' %}")?.next).toBe('<|eos|><|startoftext|>')
     expect(templateOf('{{ messages }}')).toBeNull()
+  })
+})
+
+describe('missing words', () => {
+  it('finds the words that an incomplete transcript lacks', () => {
+    expect(missingTail('so this is the first', 'So this is the first example.')).toEqual(['example'])
+    expect(missingTail('so this is a first example', 'So this is the first example.')).toEqual([])
+    expect(missingTail('今天我们讲特', '今天我们讲特征值。')).toEqual(['征', '值'])
+    // A different last word counts as recognized.
+    expect(missingTail('we need fooled', 'We need fuel.')).toEqual([])
   })
 })

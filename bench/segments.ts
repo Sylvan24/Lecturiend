@@ -25,18 +25,6 @@ const START = Number(a.from) * 1000
 
 class Replay extends Engine {
   readonly found: { text: string; reason: string; end: number; at: number; silence: number; word: number }[] = []
-  /** Text before every pause and the length of the pause, to study which pauses end a sentence. */
-  readonly pauses: { at: number; ms: number; text: string; from: number }[] = []
-
-  protected override async listen(): Promise<void> {
-    const before = this.settled
-    await super.listen()
-    if (!before && this.settled) {
-      const p = this.segmenter.pending
-      this.pauses.push({ at: START + this.nowMs - this.vad.silenceMs, ms: -1, text: this.segmenter.text, from: START + (p[0]?.t0 ?? this.nowMs) })
-    } else if (before && !this.settled) this.pauses[this.pauses.length - 1].ms = START + this.nowMs - this.pauses[this.pauses.length - 1].at
-  }
-
   async run(): Promise<void> {
     await initialize()
     const gpu = a.device === 'gpu' ? await findGpu('any') : null
@@ -61,8 +49,8 @@ class Replay extends Engine {
     await this.closeSentence()
   }
 
-  protected override finishSentence(cut: Cut, refined: string | null = null): void {
-    super.finishSentence(cut, refined)
+  protected override finishSentence(cut: Cut, refined: string | null = null, settled = false): void {
+    super.finishSentence(cut, refined, settled)
     this.found.push({ text: refined ?? cut.text, reason: cut.reason, end: START + cut.t1, at: START + this.nowMs, silence: this.vad.silenceMs, word: START + cut.lastT0 })
   }
 }
@@ -71,6 +59,6 @@ const began = performance.now()
 const cpu = process.cpuUsage()
 await e.run()
 const c = process.cpuUsage(cpu)
-writeFileSync(a.out!, JSON.stringify({ from: START, cuts: e.found, pauses: e.pauses, effort: e.work.effort, refine: e.work.refine }))
+writeFileSync(a.out!, JSON.stringify({ from: START, cuts: e.found, effort: e.work.effort, refine: e.work.refine }))
 console.log(`${a.seconds} s in ${((performance.now() - began) / 1000).toFixed(1)} s, processor ${((c.user + c.system) / 1e6 / Number(a.seconds)).toFixed(3)} s per second of audio, ${e.found.length} captions`)
 process.exit(0)

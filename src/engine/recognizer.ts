@@ -26,21 +26,12 @@ const GPU_HOST_THREADS = 2
 export const cpuDevice = async (): Promise<BackendInfo | undefined> =>
   (await getAvailableBackendsAsync()).find((d) => d.deviceType === 'cpu')
 
-/** Silence inserted at a pause: look-ahead of the encoder plus the largest usual delay of a word. */
-const SETTLE_MS = 720
-
 /** Cache-aware streaming recognizer. Output is append-only; emitted words are never revised. */
 export class StreamRecognizer {
   private stream: Stream | null = null
   private seen = 0
-  /** Audio received by the stream, including inserted silence. */
+  private baseMs = 0
   private fedMs = 0
-  /** Session time minus stream time, from the given stream position on. Changes where silence is inserted or omitted. */
-  private shifts: { from: number; by: number }[] = []
-  /** Session time of all audio received. */
-  private atMs = 0
-  /** Inserted silence that has not been balanced by omitted silence. */
-  private creditMs = 0
   vocabulary: string[] = []
 
   private constructor(
@@ -82,7 +73,7 @@ export class StreamRecognizer {
 
   /** Session time up to which speech has been converted to tokens. */
   get decodedMs(): number {
-    return this.atMs - this.stepMs
+    return this.baseMs + Math.max(0, this.fedMs - this.stepMs)
   }
 
   async begin(baseMs: number): Promise<void> {
@@ -93,64 +84,13 @@ export class StreamRecognizer {
       family: { kind: 'parakeet', attContextRight: this.right }
     })
     this.seen = 0
-    this.shifts = [{ from: 0, by: baseMs }]
-    this.atMs = baseMs
+    this.baseMs = baseMs
     this.fedMs = 0
-    this.creditMs = 0
-  }
-
-  /**
-   * Obtains the last words of a sentence as soon as the speaker pauses. The encoder needs audio that follows a word, and
-   * words are emitted with a delay, so they would otherwise appear about one second later. The silence that is certain
-   * to follow is inserted in advance; the same amount of real silence is omitted afterwards by `skip`.
-   * @param background recent audio without speech, repeated as silence. After digital silence, the model omits more
-   *   of the full stops that it usually writes when the next sentence begins.
-   */
-  async settle(background: Float32Array): Promise<Tok[]> {
-    if (!this.stream) return []
-    const pad = Math.ceil((SETTLE_MS + this.fedMs) / this.stepMs) * this.stepMs - this.fedMs
-    this.fedMs += pad
-    this.creditMs = pad
-    const quiet = new Float32Array(pad * 16)
-    for (let i = 0; i < quiet.length; i++) quiet[i] = background[i % background.length]
-    const u = await this.stream.feed(quiet)
-    this.shift()
-    return u.resultChanged ? this.take() : []
-  }
-
-  /** Accounts for silence that is not passed to the recognizer. Returns false if it has to be passed. */
-  skip(ms: number): boolean {
-    if (ms > this.creditMs) return false
-    this.creditMs -= ms
-    this.atMs += ms
-    this.shift()
-    return true
-  }
-
-  /** Inserted silence has not been balanced yet, so further silence may still be omitted. */
-  get holding(): boolean {
-    return this.creditMs > 0
-  }
-
-  private shift(): void {
-    const by = this.atMs - this.fedMs
-    const last = this.shifts[this.shifts.length - 1]
-    if (last.from === this.fedMs) last.by = by
-    else this.shifts.push({ from: this.fedMs, by })
-  }
-
-  /** Session time of a position in the stream. Inserted silence belongs to the moment of its insertion. */
-  private sessionMs(t: number): number {
-    const i = this.shifts.findLastIndex((x) => x.from <= t)
-    const next = this.shifts[i + 1]
-    return next ? Math.min(t + this.shifts[i].by, next.from + next.by) : t + this.shifts[i].by
   }
 
   async feed(pcm: Float32Array): Promise<Tok[]> {
     if (!this.stream) return []
     this.fedMs += pcm.length / 16
-    this.atMs += pcm.length / 16
-    this.creditMs = 0
     const u = await this.stream.feed(pcm)
     return u.resultChanged ? this.take() : []
   }
@@ -169,7 +109,7 @@ export class StreamRecognizer {
     const all = this.stream!.snapshot.tokens
     const fresh = all.slice(this.seen)
     this.seen = all.length
-    return fresh.map((t) => ({ text: t.text, t0: this.sessionMs(t.t0Ms), t1: this.sessionMs(t.t1Ms), p: t.p }))
+    return fresh.map((t) => ({ text: t.text, t0: this.baseMs + t.t0Ms, t1: this.baseMs + t.t1Ms, p: t.p }))
   }
 
   dispose(): void {

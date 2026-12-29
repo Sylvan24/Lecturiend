@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('transcribe-cpp', () => ({}))
 const { Engine, interpolate } = await import('../src/engine/engine')
-const { StreamRecognizer } = await import('../src/engine/recognizer')
 const { BatchEngine } = await import('../src/engine/batch')
 
 // Models are not loaded; the tests cover the loops that coordinate them.
@@ -117,49 +116,35 @@ describe('translation loop', () => {
     await e.translateLoop()
     expect(e.translated).toHaveLength(2)
   })
-  it('reuses a refinement from the preceding pause', async () => {
-    const e = bare()
-    const word = (text: string, t0: number): unknown => ({ text, t0, t1: t0 + 200 })
-    let heard = 0
-    e.refiner = { takesTerms: true, hear: async () => (heard++, { text: 'This is the end.', complete: 9 }) }
-    e.refineLoad = 0.1
-    e.segmenter.push([word('This', 0), word(' is', 300), word(' an', 600), word(' end.', 900)])
-    e.asr.decodedMs = 2000
-    e.vad.silenceMs = 100
-    expect(e.earlyDue).toBe(false)
-    e.vad.silenceMs = 300
-    expect(e.earlyDue).toBe(true)
-    await e.hearEarly()
-    expect(e.earlyDue).toBe(false)
-    e.toRefine.push({ ...(job(e.early.id, e.early.src) as object), refineFrom: 0, sure: 0 })
-    await e.refineLoop()
-    await new Promise((r) => setTimeout(r, 10))
-    expect(heard).toBe(1)
-    expect(e.translated).toContain('This is the end.')
-  })
 })
 
 describe('end of a caption', () => {
-  const word = (text: string, t0: number): unknown => ({ text, t0, t1: t0 + 200 })
+  const word = (text: string, t0: number): any => ({ text, t0, t1: t0 + 200 })
+  /** An open sentence of which the recognizer has emitted five words, and a pause that began after 2.1 s. */
   const open = (answer: { text: string; complete: number | null }): any => {
     const e = bare()
-    e.cfg.srcLang = 'en'
+    Object.assign(e.cfg, { srcLang: 'en', liveTranslation: false })
     e.nextId = 1
-    e.history = { slice: () => new Float32Array(1600), endMs: 2000, quietest: (_a: number, _b: number, near: number) => near }
+    e.heard = 0
+    e.sent = []
+    e.emit = (x: any) => x.type === 'segment' && e.sent.push(x.segment.src)
+    e.history = { slice: () => new Float32Array(1600), endMs: 2400, quietest: (_a: number, _b: number, near: number) => near }
     e.refineLoad = 0.05
-    e.refiner = { hear: async () => answer }
-    e.segmenter.push([word('This', 0), word(' is', 300), word(' all', 600), word(' we', 900), word(' know', 1200)])
+    e.refiner = { takesTerms: true, hear: async () => (e.heard++, answer) }
+    e.segmenter.push([word(' This', 0), word(' is', 300), word(' all', 600), word(' we', 900), word(' know', 1200)])
+    e.pauseAt = 2100
+    e.vad.silenceMs = 300
     return e
   }
+  const settled = (): Promise<void> => new Promise((r) => setTimeout(r, 10))
   it('waits longer if the second pass considers the sentence incomplete', async () => {
     const waits: number[] = []
     for (const complete of [-5, 2, 10]) {
       const e = open({ text: 'This is all we know.', complete })
       await e.hearEarly()
       waits.push(e.pauseMs)
-      // The assessment no longer applies once further words arrive.
-      e.segmenter.push([word(' about', 1500)])
-      expect(e.pauseMs).toBeUndefined()
+      e.pauseAt = null // the speaker continues
+      expect(e.pauseMs).toBeNull()
     }
     expect(waits).toEqual([1300, 900, 288])
     expect(interpolate([[0, 100], [10, 200]], 5)).toBe(150)
@@ -167,45 +152,53 @@ describe('end of a caption', () => {
   it('uses constant durations if the speech library does not assess sentences', async () => {
     const e = open({ text: 'This is all we know.', complete: null })
     await e.hearEarly()
-    expect(e.pauseMs).toBeUndefined()
+    expect(e.pauseMs).toBeNull()
+    e.asr.decodedMs = 2100
+    e.vad.silenceMs = 900
+    e.advance()
+    await settled()
+    // The text of the second pass is used nevertheless.
+    expect(e.sent.at(-1)).toBe('This is all we know.')
+    expect(e.heard).toBe(1)
+  })
+  it('ends a caption before the recognizer has emitted its last words', async () => {
+    const e = open({ text: 'This is all we know about it.', complete: 10 })
+    e.advance()
+    await settled()
+    e.advance()
+    expect(e.sent[0]).toBe('This is all we know about it.')
+    expect(e.segmenter.pending).toHaveLength(0)
+    expect(e.heard).toBe(1)
+    // The missing words arrive late, partly after the speaker has continued.
+    e.accept([word(' ab', 1700), word('out', 1750)])
+    e.pauseAt = null
+    e.resumedAt = 2600
+    e.accept([word(' it', 2700), word('.', 2720), word(' But', 3000), word(' it', 3200)])
+    expect(e.segmenter.text).toBe('But it')
+    // The recording is heard again from the end of the pause, so that no word can be lost.
+    expect(e.heardFrom(e.segmenter.pending[0])).toBeLessThanOrEqual(2600)
   })
   it('separates a sentence that ended before the pause', async () => {
     const e = open({ text: 'This is all. We know', complete: -1 })
-    const cuts: string[] = []
-    e.finishSentence = (c: { text: string }, refined: string) => (cuts.push(`${c.text}|${refined}`), e.nextId++)
     await e.hearEarly()
-    expect(cuts).toEqual(['This is all|This is all.'])
+    e.advance()
+    expect(e.sent[0]).toBe('This is all')
     expect(e.segmenter.text).toBe('we know')
     // The remaining text has been recognized as well and is not processed again.
-    expect(e.early).toMatchObject({ id: 2, src: 'we know', text: 'We know' })
+    expect(e.assessed).toMatchObject({ id: 2, text: 'We know' })
+    await settled()
+    expect(e.heard).toBe(1)
   })
-})
-
-describe('silence in the stream', () => {
-  const stream = (): any => {
-    const fed: number[] = []
-    const r = Object.create(StreamRecognizer.prototype)
-    Object.defineProperty(r, 'stepMs', { value: 560 })
-    Object.assign(r, { seen: 0, fedMs: 0, atMs: 5000, creditMs: 0, shifts: [{ from: 0, by: 5000 }], fed })
-    r.stream = { feed: async (pcm: Float32Array) => (fed.push(pcm.length / 16), { resultChanged: false }) }
-    return r
-  }
-  it('replaces the silence inserted at a pause by the silence that follows', async () => {
-    const r = stream()
-    await r.feed(new Float32Array(1000 * 16))
-    await r.settle(new Float32Array(1600))
-    const inserted = r.fed[1]
-    // The recognizer processes complete steps only.
-    expect((1000 + inserted) % 560).toBe(0)
-    expect(r.sessionMs(900)).toBe(5900)
-    expect(r.sessionMs(1000 + inserted - 1)).toBe(6000)
-    let skipped = 0
-    while (r.skip(80)) skipped += 80
-    expect(inserted - skipped).toBeLessThan(80)
-    await r.feed(new Float32Array(500 * 16))
-    // Positions after the pause refer to the recording, no matter how much silence was omitted.
-    expect(r.sessionMs(1000 + inserted + 200)).toBe(6000 + skipped + 200)
-    expect(r.skip(80)).toBe(false)
+  it('confirms a probable sentence end as soon as the speaker has continued', async () => {
+    for (const [complete, due] of [[6, true], [1, false]] as const) {
+      const e = open({ text: 'This is all we know.', complete })
+      await e.hearEarly()
+      e.pauseAt = null
+      e.segmenter.push([word(' but', 2700), word(' there', 3000)])
+      expect(e.probeDue).toBe(false)
+      e.segmenter.push([word(' is', 3300)])
+      expect(e.probeDue).toBe(due)
+    }
   })
 })
 
