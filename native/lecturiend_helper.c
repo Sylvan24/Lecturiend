@@ -11,6 +11,9 @@
  *                                  of the calling application, as one JSON object per interval until stdin closes. Lines
  *                                  on stdin: "i <ms>" changes the interval, "g <0|1>" reads the graphics
  *                                  card or leaves it alone.
+ * system                           Prints processor, memory, power supply and graphics drivers as JSON.
+ * modules <pid...>                 Prints the computing libraries loaded by each process as JSON.
+ * bandwidth <max threads>          Measures the memory bandwidth in GB/s by number of threads. Takes about one second.
  * supervise <exe> [args...]        Runs a child process inside a kill-on-close job object and terminates it when stdin
  *                                  closes.
  *
@@ -812,15 +815,20 @@ static int decode(const wchar_t *in, const wchar_t *out) {
     return code;
 }
 
+#include "system.h"
+
 int main(void) {
     int argc;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argc >= 2 && wcscmp(argv[1], L"list") == 0) return list_devices();
     if (argc >= 2 && wcscmp(argv[1], L"gpus") == 0) return list_gpus();
+    if (argc >= 2 && wcscmp(argv[1], L"system") == 0) return describe_system();
+    if (argc >= 3 && wcscmp(argv[1], L"modules") == 0) return list_modules(argc - 2, argv + 2);
+    if (argc >= 3 && wcscmp(argv[1], L"bandwidth") == 0) return measure_bandwidth(_wtoi(argv[2]));
     if (argc >= 3 && wcscmp(argv[1], L"capture") == 0) return capture(argv[2], argc >= 4 ? argv[3] : NULL);
     if (argc >= 4 && wcscmp(argv[1], L"decode") == 0) return decode(argv[2], argv[3]);
     if (argc >= 3 && wcscmp(argv[1], L"energy") == 0) return energy(argv[2], argc >= 4 ? argv[3] : NULL);
     if (argc >= 3 && wcscmp(argv[1], L"supervise") == 0) return supervise(argc - 2, argv + 2);
-    fprintf(stderr, "usage: lecturiend-helper list | gpus | capture <mic|loopback> [id] | decode <in> <out.wav> | energy <ms> [gpu] | supervise <exe> [args]\n");
+    fprintf(stderr, "usage: lecturiend-helper list | gpus | system | modules <pid...> | bandwidth <threads> | capture <mic|loopback> [id] | decode <in> <out.wav> | energy <ms> [gpu] | supervise <exe> [args]\n");
     return 2;
 }

@@ -4,6 +4,7 @@
  * Usage: node bench/run.mjs --wav x.wav --tier quality --speed 1 --seconds 180 --out result.json
  */
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { getAvailableBackendsAsync } from 'transcribe-cpp'
@@ -40,6 +41,8 @@ const { values: a } = parseArgs({
     nospeakers: { type: 'boolean', default: false },
     /** gpu, igpu or cpu for all stages, or a list for streaming, refinement and translation, such as igpu,igpu,cpu. */
     device: { type: 'string', default: '' },
+    /** Threads for streaming, second pass, writing and reading, such as 4,4,4,6. */
+    threads: { type: 'string', default: '' },
     /** Measures energy: idle intervals of 6 s before and after the run are subtracted. */
     energy: { type: 'boolean', default: false }
   }
@@ -77,11 +80,15 @@ if (a.batch) {
   writeFileSync(wavPath, Number(a.seconds) ? all.subarray(0, 44 + Number(a.seconds) * 32000) : all)
 }
 const helperPath = resolve('resources/bin/lecturiend-helper.exe')
+const even = Math.max(2, Math.min(8, Math.floor(os.availableParallelism() / 3)))
+const [stream, refine, write, read] = a.threads ? a.threads.split(',').map(Number) : [even, even, even, even]
+const threads = { stream, refine, write, read, speakers: Math.min(2, stream) }
 const recorder = new Recorder(helperPath, audio, (e) => e.type === 'ended' && done())
 await recorder.open(wavPath)
 const loadStart = performance.now()
 await engine.start({
   helperPath,
+  threads,
   llamaServerPath: resolve(a.llama!),
   models: {
     vad: path(tier.models.vad)!,

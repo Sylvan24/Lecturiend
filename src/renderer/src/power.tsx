@@ -1,5 +1,6 @@
 import { Zap } from 'lucide-react'
-import { useId } from 'react'
+import { Fragment, useId } from 'react'
+import { accelerationLabel, type Acceleration } from '../../shared/acceleration'
 import { headline, type PowerReading } from '../../shared/power'
 import { useStore, useT } from './store'
 
@@ -30,22 +31,52 @@ function Details({ r }: { r: PowerReading }) {
   )
 }
 
-/** Power consumption in the title bar, with details on demand. */
+/** Models with the hardware they run on, as determined from the loaded libraries. */
+function Hardware({ a }: { a: Acceleration }) {
+  const t = useT()
+  return (
+    <dl>
+      <dt>{t('hwEngine')}</dt><dd>{a.engine}</dd>
+      {a.models.map((m) => (
+        <Fragment key={m.role}>
+          <dt>{t(`hw-${m.role}`)}</dt>
+          <dd>
+            {[m.card ? 'GPU' : 'CPU', m.via ?? t('hwUnknown')].join(' · ')}
+            <small>{m.card ?? [t('hwThreads', { n: m.reading ? `${m.threads}/${m.reading}` : m.threads }), m.kernels ? t('hwKernels') : ''].filter(Boolean).join(t('comma'))}</small>
+          </dd>
+        </Fragment>
+      ))}
+    </dl>
+  )
+}
+
+/** Hardware in use and power consumption in the title bar, with details on demand. */
 export function PowerBadge() {
   const t = useT()
-  const r = useStore((s) => s.power)
+  const reading = useStore((s) => s.power)
   const on = useStore((s) => s.settings.power)
+  const a = useStore((s) => s.acceleration)
   const id = useId()
-  if (!on || !r || (r.state === 'unsupported' && r.batteryW === null)) return null
-  const { label, watts: w } = headline(r)
+  const r = on && reading && !(reading.state === 'unsupported' && reading.batteryW === null) ? reading : null
+  if (!r && !a) return null
+  const { label, watts: w } = r ? headline(r) : { label: null, watts: null }
   const text = w === null ? '…' : `${label === 'powerExtra' ? '≈ ' : ''}${watts(w)}`
-  const what = t(label)
+  const used = a && accelerationLabel(a)
+  const what = label && t(label)
   return (
     <>
-      <button className="power" popoverTarget={id} title={`${what}\n${t('powerMore')}`} aria-label={`${what} ${text}`} style={{ anchorName: `--power` } as React.CSSProperties}>
-        <Zap size={13} aria-hidden /> {text}
+      <button
+        className="power" popoverTarget={id} title={[used && t('hwInUse'), what, t('powerMore')].filter(Boolean).join('\n')}
+        aria-label={[used, what && `${what} ${text}`].filter(Boolean).join(', ')} style={{ anchorName: `--power` } as React.CSSProperties}
+      >
+        {used && <span className="used">{used}</span>}
+        {r && <><Zap size={13} aria-hidden /> {text}</>}
       </button>
-      <div id={id} popover="auto" className="power-details" role="dialog" aria-label={t('power')}><Details r={r} /></div>
+      <div id={id} popover="auto" className="power-details" role="dialog" aria-label={t(a ? 'hwInUse' : 'power')}>
+        {a && <><h3>{t('hwInUse')}</h3><Hardware a={a} /></>}
+        {a && r && <h3>{t('power')}</h3>}
+        {r && <Details r={r} />}
+      </div>
     </>
   )
 }

@@ -2,8 +2,11 @@ import type {
   AudioDevice, CaptionMode, DownloadProgress, EngineEvent, EngineState, ExportFormat, Gap, Glossary, GlossaryTerm, TermPackStatus,
   HardwareInfo, InputStatus, ModelStatus, Person, Segment, SessionInfo, Settings, Speaker, TierId
 } from './types'
+import type { Acceleration } from './acceleration'
 import type { EngineStatus } from './engine'
 import type { PowerReading } from './power'
+import type { RuntimeProfile } from './runtime'
+import type { AppUpdate } from './update'
 
 export interface ImportResult {
   kind: 'terms' | 'material'
@@ -27,6 +30,9 @@ export interface RuntimeSnapshot {
   capturing: boolean
   input: InputStatus | null
   engineInUse: EngineStatus
+  update: AppUpdate
+  /** Hardware in use by the loaded models, or null without an engine. */
+  acceleration: Acceleration | null
   power: PowerReading | null
   completion: Completion | null
 }
@@ -40,17 +46,16 @@ export interface Look {
   calm: boolean
 }
 
-export interface UpdateResult {
-  status: 'latest' | 'available' | 'error'
-  version?: string
-}
-
 /** All operations available to renderers. Method names double as IPC channel names. */
 export interface Api {
   snapshot(): Promise<RuntimeSnapshot>
   setSettings(patch: Partial<Settings>): Promise<Settings>
   devices(): Promise<AudioDevice[]>
   hardware(): Promise<HardwareInfo>
+  /** Configuration derived from the hardware of this computer. */
+  runtimeProfile(): Promise<RuntimeProfile>
+  /** Discards it, examines the computer and measures again. */
+  renewProfile(): Promise<RuntimeProfile>
   chooseDataDir(): Promise<Settings | null>
   modelStatus(): Promise<ModelStatus[]>
   downloadModels(tier: TierId): Promise<boolean>
@@ -106,7 +111,12 @@ export interface Api {
   revealFile(path: string): Promise<void>
   openLogs(): Promise<void>
   openLicenses(): Promise<void>
-  checkUpdate(): Promise<UpdateResult>
+  checkUpdate(): Promise<void>
+  /** Downloads and verifies the version found by the last check. */
+  downloadUpdate(): Promise<void>
+  cancelUpdate(): Promise<void>
+  /** Starts the verified installer and quits. Returns false during a session. */
+  installUpdate(): Promise<boolean>
   checkEngine(): Promise<void>
   /** Downloads and verifies the engine found by the last check. */
   installEngine(): Promise<void>
@@ -118,11 +128,11 @@ export interface Api {
 }
 
 export const API_METHODS = [
-  'snapshot', 'setSettings', 'devices', 'hardware', 'chooseDataDir', 'modelStatus', 'downloadModels', 'cancelDownload',
+  'snapshot', 'setSettings', 'devices', 'hardware', 'runtimeProfile', 'renewProfile', 'chooseDataDir', 'modelStatus', 'downloadModels', 'cancelDownload',
   'removeModel', 'startSession', 'pauseSession', 'resumeSession', 'stopSession', 'deferSession', 'completeSession', 'importMedia', 'sessions', 'segments', 'renameSession',
   'deleteSession', 'editSegment', 'redoSession', 'cancelRedo', 'swapPrevious', 'speakers', 'saveSpeaker', 'mergeSpeakers', 'enrolSpeaker', 'people', 'savePerson',
   'deletePerson', 'exportSession', 'glossaries', 'saveGlossary', 'deleteGlossary', 'termPacks', 'downloadPack', 'enablePack', 'removePack', 'importTerms',
-  'translateTerms', 'toggleOverlay', 'openLink', 'revealFile', 'openLogs', 'openLicenses', 'gaps', 'restoreOriginal', 'checkUpdate',
+  'translateTerms', 'toggleOverlay', 'openLink', 'revealFile', 'openLogs', 'openLicenses', 'gaps', 'restoreOriginal', 'checkUpdate', 'downloadUpdate', 'cancelUpdate', 'installUpdate',
   'checkEngine', 'installEngine', 'cancelEngine', 'applyEngine', 'rollbackEngine'
 ] as const satisfies readonly (keyof Api)[]
 
@@ -152,6 +162,8 @@ export interface PushEvents {
   /** Download of a term list, from 0 to 1. */
   pack: { id: string; done: number }
   engines: EngineStatus
+  update: AppUpdate
+  acceleration: Acceleration | null
   /** Present power consumption, or null while it is not measured. */
   power: PowerReading | null
 }

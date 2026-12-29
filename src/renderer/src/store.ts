@@ -1,7 +1,9 @@
 import { useSyncExternalStore } from 'react'
+import type { Acceleration } from '../../shared/acceleration'
 import type { Api, Completion, Look, PushEvents } from '../../shared/api'
 import type { EngineStatus } from '../../shared/engine'
 import type { PowerReading } from '../../shared/power'
+import type { AppUpdate } from '../../shared/update'
 import type { DownloadProgress, EngineState, EngineStats, ErrorCode, InputStatus, LiveCaption, Segment, Settings, Speaker, TierId } from '../../shared/types'
 import { translator, type T } from './i18n'
 
@@ -30,6 +32,8 @@ export interface UiState {
   restored: boolean
   power: PowerReading | null
   engineInUse: EngineStatus
+  update: AppUpdate
+  acceleration: Acceleration | null
   segments: Segment[]
   speakers: Speaker[]
   /** Files and interrupted sessions that are transcribed in the background. */
@@ -105,7 +109,7 @@ export async function initStore(): Promise<void> {
   const speakers = snap.sessionId ? await api.speakers(snap.sessionId) : []
   state = {
     settings: snap.settings, version: snap.version, tier: snap.tier, sessionId: snap.sessionId, overlay: snap.overlayVisible, calm: snap.look.calm,
-    engine: snap.engine, capturing: snap.capturing, input: snap.input, restored: false, power: snap.power, engineInUse: snap.engineInUse, segments, speakers, completion: snap.completion,
+    engine: snap.engine, capturing: snap.capturing, input: snap.input, restored: false, power: snap.power, engineInUse: snap.engineInUse, update: snap.update, acceleration: snap.acceleration, segments, speakers, completion: snap.completion,
     live: null, elapsedMs: snap.elapsedMs, speech: false, backlog: 0, stats: null, notice: null, packLoads: {}, download: null
   }
   applyLook(snap.look)
@@ -123,6 +127,8 @@ function listen(on: <K extends keyof PushEvents>(c: K, fn: (d: PushEvents[K]) =>
   on('overlay', (overlay) => patch({ overlay }))
   on('power', (power) => patch({ power }))
   on('engines', (engineInUse) => patch({ engineInUse }))
+  on('update', (update) => patch({ update }))
+  on('acceleration', (acceleration) => patch({ acceleration }))
   on('download', (download) => patch({ download }))
   on('session', (sessionId) => {
     if (sessionId) patch({ sessionId, segments: [], speakers: [], live: null, elapsedMs: 0, backlog: 0, stats: null, capturing: true, input: null, restored: false })

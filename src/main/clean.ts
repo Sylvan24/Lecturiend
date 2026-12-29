@@ -40,7 +40,10 @@ export function cleanSettings(raw: unknown, base: Settings): Settings {
     useMirror: flag(s.useMirror, base.useMirror),
     onboarded: flag(s.onboarded, base.onboarded),
     power: flag(s.power, base.power),
-    engineChecks: flag(s.engineChecks, base.engineChecks),
+    // Named "engineChecks" before version 0.3.0.
+    updateChecks: flag(s.updateChecks ?? (raw as { engineChecks?: boolean } | null)?.engineChecks, base.updateChecks),
+    appDownloads: flag(s.appDownloads, base.appDownloads),
+    engineDownloads: flag(s.engineDownloads, base.engineDownloads),
     slowUntil: Object.fromEntries(
       Object.entries(typeof s.slowUntil === 'object' && s.slowUntil !== null ? s.slowUntil : base.slowUntil).filter(([, v]) => typeof v === 'number')
     )

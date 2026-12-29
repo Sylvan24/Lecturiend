@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { TIERS } from '../../shared/catalog'
-import type { UpdateResult } from '../../shared/api'
+import type { RuntimeProfile } from '../../shared/runtime'
 import type { HardwareInfo, ModelStatus, Person, TierId } from '../../shared/types'
 import { EngineSettings } from './engine'
+import { AppVersion } from './update'
 import type { Key } from './i18n'
 import { api, gb, patch, setSettings, useStore, useT } from './store'
 import { Confirm, Row, Segmented, Switch } from './ui'
@@ -117,16 +118,39 @@ function People() {
   )
 }
 
+/** Configuration derived from the hardware. */
+function Hardware({ running }: { running: boolean }) {
+  const t = useT()
+  const [p, setP] = useState<RuntimeProfile | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => void api.runtimeProfile().then(setP), [])
+  if (!p) return null
+  const { topology: c, bandwidth, threads, system } = p
+  const facts = [
+    system.brand,
+    c.slow ? t('hwHybrid', { p: c.fast, e: c.slow }) : t('hwCores', { n: c.fast }),
+    t('hwPerModel', { n: threads.stream === threads.read ? threads.stream : `${threads.stream}–${threads.read}` }),
+    bandwidth && t('hwBandwidth', { n: Math.round(Math.max(...Object.values(bandwidth))) })
+  ]
+  const renew = (): void => {
+    setBusy(true)
+    void api.renewProfile().then(setP).finally(() => setBusy(false))
+  }
+  return (
+    <Row label={t('hwConfig')} hint={<>{facts.filter(Boolean).join(t('comma'))}<br />{t('hwHint')}</>}>
+      <button className="btn" disabled={busy || running} onClick={renew}>{t(busy ? 'hwBusy' : 'hwRenew')}</button>
+    </Row>
+  )
+}
+
 export function SettingsView() {
   const t = useT()
   const s = useStore((x) => x.settings)
-  const version = useStore((x) => x.version)
   const tier = useStore((x) => x.tier)
   const running = useStore((x) => x.sessionId !== null)
   const power = useStore((x) => x.power)
   const { models, missing, reload } = useModels()
   const [hw, setHw] = useState<HardwareInfo | null>(null)
-  const [update, setUpdate] = useState<UpdateResult | null>(null)
   const [drop, setDrop] = useState<ModelStatus | null>(null)
   useEffect(() => void api.hardware().then(setHw), [])
   const gpu = hw?.gpus.find((g) => !g.integrated)
@@ -149,6 +173,7 @@ export function SettingsView() {
           ))}
         </select>
       </Row>
+      <Hardware running={running} />
       {missing.length > 0 && <DownloadPanel missing={missing} />}
       <table className="models">
         <tbody>
@@ -192,16 +217,7 @@ export function SettingsView() {
       <Row label={t('powerShow')} hint={<>{t('powerNote')}{s.power && power?.state === 'unsupported' && <> {t('powerNotHere')}</>}</>}><Switch label={t('powerShow')} on={s.power} onChange={(power) => void setSettings({ power })} /></Row>
 
       <h2>{t('about')}</h2>
-      <Row
-        label={t('appVersion', { v: version })}
-        hint={update && t(({ latest: 'upToDate', available: 'newVersion', error: 'updateFailed' } as const)[update.status], { v: update.version ?? '' })}
-      >
-        {update?.status === 'available'
-          ? <button className="btn" onClick={() => void api.openLink('https://github.com/Sylvan24/Lecturiend/releases')}>{t('openRelease')}</button>
-          : <button className="btn" onClick={() => void api.checkUpdate().then(setUpdate)}>{t('checkUpdate')}</button>}
-        <button className="btn" onClick={() => void api.openLink('https://github.com/Sylvan24/Lecturiend')}>{t('sourceCode')}</button>
-        <button className="btn" onClick={() => void api.openLicenses()}>{t('licenses')}</button>
-      </Row>
+      <AppVersion />
       <EngineSettings backend={gpu && TIERS[tier].gpu ? `Vulkan, ${gpu.name}` : hw ? `CPU, ${hw.cpu}` : ''} />
       <Row label={t('logs')} hint={t('logsHint')}><button className="btn" onClick={() => void api.openLogs()}>{t('openLogs')}</button></Row>
 

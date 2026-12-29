@@ -29,7 +29,7 @@ extraResources:
 extraFiles:
   - { from: resources/vcruntime, to: . }
 electronLanguages: [en-US, zh-CN]
-# Releases are uploaded manually, and the application has no automatic updater.
+# Releases are uploaded manually. Updates are downloaded and verified by src/main/updates.ts, not by electron-updater.
 publish: null
 # Hardening: the executable cannot run arbitrary scripts and loads only the integrity-checked archive.
 # Inspector arguments remain enabled, because scripts/smoke.mjs requires them to test the packaged application.
@@ -48,6 +48,6 @@ nsis:
   artifactName: Lecturiend-Setup-${version}.${ext}
   installerLanguages: [zh_CN, en_US]
   deleteAppDataOnUninstall: false
-  # Per-user installation without automatic updates does not require the elevation helper.
+  # The installation for one user does not require the elevation helper, also not for updates.
   packElevateHelper: false
   include: build/installer.nsh

@@ -1,3 +1,5 @@
+import type { Placement } from './acceleration'
+
 export type Theme = 'system' | 'light' | 'dark'
 export type UiLang = 'zh' | 'en'
 export type AudioKind = 'mic' | 'loopback'
@@ -45,8 +47,11 @@ export interface Settings {
   onboarded: boolean
   /** Displays the present power consumption. */
   power: boolean
-  /** Checks for engine updates when the application starts. */
-  engineChecks: boolean
+  /** Checks for updates of the application and the engine when the application starts. */
+  updateChecks: boolean
+  /** Downloads an update found by this check. Its installation always requires a confirmation. */
+  appDownloads: boolean
+  engineDownloads: boolean
   /** Tiers that could not keep up, with the time until which they are avoided. */
   slowUntil: Partial<Record<TierId, number>>
 }
@@ -186,6 +191,8 @@ export type EngineEvent =
   /** Two speaker numbers were identified as the same person. */
   | { type: 'same-voice'; from: number; into: number }
   | { type: 'stats'; stats: EngineStats }
+  /** The models are loaded, or the translator was started again. */
+  | { type: 'placement'; placement: Placement }
   /** A file is complete. The models remain loaded for another one in the same languages. */
   | { type: 'kept' }
   /** Whether audio is arriving from the device. */
@@ -237,8 +244,22 @@ export interface Devices {
   mt: string | null
 }
 
+/** Processor threads of the models. On a graphics card, only `GPU_HOST_THREADS` are used. */
+export interface Threads {
+  /** Live recognition. */
+  stream: number
+  /** Second pass and recognition of files. */
+  refine: number
+  /** Translation: writing one token at a time, which is limited by memory bandwidth. */
+  write: number
+  /** Translation: reading the text, which is limited by computing speed. */
+  read: number
+  speakers: number
+}
+
 export interface EngineStart {
   helperPath: string
+  threads: Threads
   llamaServerPath: string
   models: { vad: string; stream: string; refine: string | null; mt: string | null; diar: string | null; voice: string | null; /** Files: supplies the words, aligned to the timestamps of `refine`. Live: consulted where `refine` and `stream` disagree. */ wording?: string | null }
   devices: Devices

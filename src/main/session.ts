@@ -2,6 +2,7 @@ import { app, powerMonitor, powerSaveBlocker, utilityProcess, type UtilityProces
 import { existsSync } from 'node:fs'
 import os from 'node:os'
 import { basename, extname, join } from 'node:path'
+import type { Placement } from '../shared/acceleration'
 import type { Completion } from '../shared/api'
 import { model, TIERS, pickJudge, pickRefiner, pickWording } from '../shared/catalog'
 import { conditionsOf, planSession, type Plan } from '../shared/plan'
@@ -12,6 +13,7 @@ import { decodeMedia, type Decoding } from './decode'
 import { cardOf, detectHardware, freeVramMiB } from './hardware'
 import { damagedModels, isInstalled, missingFor, modelPath } from './models'
 import type { EngineManager } from './engines'
+import type { ProfileManager } from './profile'
 import { bin } from './paths'
 import { log } from './log'
 import { ensureDataDirs, getSettings, saveSettings } from './settings'
@@ -138,6 +140,7 @@ export class SessionRunner {
   constructor(
     private readonly store: () => Store,
     private readonly engines: Pick<EngineManager, 'ready' | 'runtime' | 'demote' | 'prove'>,
+    private readonly profile: Pick<ProfileManager, 'threads' | 'unsuitable' | 'ready'>,
     private readonly push: {
       engine(e: EngineEvent): void
       session(id: string | null): void
@@ -147,6 +150,8 @@ export class SessionRunner {
       work(w: 'begin' | 'pause' | 'resume' | 'end'): void
       /** Whether the engine being started uses the graphics card. */
       card(used: boolean): void
+      /** Devices of the loaded models, or null without an engine. */
+      placement(p: Placement | null): void
     }
   ) {
     for (const [event, eco] of [['on-battery', true], ['on-ac', false]] as const) {
@@ -417,6 +422,7 @@ export class SessionRunner {
     const dirs = ensureDataDirs(s.dataDir)
     // A new engine is tested when the application starts.
     await this.engines.ready
+    await this.profile.ready
     const p = (this.plan = await plan(s, dirs.models, batch))
     const { tier } = p
     if (missingFor(dirs.models, tier).length) return null
@@ -427,6 +433,7 @@ export class SessionRunner {
     const wording = batch ? pickWording(tier, installed, s.srcLang) : p.judge ? pickJudge(installed, s.srcLang) : undefined
     return {
       helperPath: bin('bin', 'lecturiend-helper.exe'),
+      threads: this.profile.threads,
       llamaServerPath: this.serverPath,
       models: {
         vad: modelPath(dirs.models, models.vad),
@@ -694,7 +701,8 @@ export class SessionRunner {
         this.pushCompletion()
       }
       this.emit(e)
-    } else if (e.type === 'speech') this.speech = e.speech
+    } else if (e.type === 'placement') this.push.placement(e.placement)
+    else if (e.type === 'speech') this.speech = e.speech
     else if (e.type === 'state') {
       if (e.state === 'error') {
         log('engine', `${e.code}: ${e.detail}`)
@@ -710,6 +718,7 @@ export class SessionRunner {
       if (e.type === 'notice') log('engine', `${e.code} ${e.detail ?? ''}`)
       if (e.type === 'notice' && e.code === 'slow-hardware' && this.plan) {
         saveSettings({ slowUntil: { ...getSettings().slowUntil, [this.plan.tier]: Date.now() + AVOID_SLOW_MS } })
+        if (!TIERS[this.plan.tier].gpu) void this.profile.unsuitable()
       }
       this.emit(e)
     }
@@ -744,6 +753,7 @@ export class SessionRunner {
   private onEngineExit(proc: UtilityProcess, code: number): void {
     if (this.engine !== proc) return
     this.engine = null
+    this.push.placement(null)
     const id = this.sessionId
     if (!id) return
     if (code === 0 && this.finishing) return this.finish(true)
@@ -829,6 +839,7 @@ export class SessionRunner {
     const completing = this.completing
     if (complete && !this.unsaved) this.engines.prove()
     this.push.work('end')
+    this.push.placement(null)
     this.sessionId = this.setup = null
     this.completing = false
     if (completing) this.pushCompletion()

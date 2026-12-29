@@ -1,4 +1,4 @@
-import { app, dialog, ipcMain, Menu, net, protocol, session, shell } from 'electron'
+import { app, dialog, ipcMain, Menu, powerMonitor, protocol, session, shell } from 'electron'
 import { execFile } from 'node:child_process'
 import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs'
 import { rename, rm, writeFile } from 'node:fs/promises'
@@ -6,16 +6,16 @@ import os from 'node:os'
 import { basename, extname, join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { promisify } from 'node:util'
+import type { Acceleration, Placement } from '../shared/acceleration'
 import type { Api } from '../shared/api'
 import { model, TIERS } from '../shared/catalog'
 import { TERM_PACKS } from '../shared/packs'
 import type { AudioDevice, GlossaryTerm, Speaker } from '../shared/types'
-import { compareVersions, newestVersion } from '../shared/version'
 import { Translator } from '../engine/translator'
+import { inspect } from './acceleration'
 import { MEDIA_EXTENSIONS } from './decode'
 import { ask } from './dialogs'
-import { createEngines, RELEASES } from './engine-setup'
-import { listReleases } from './engines'
+import { createEngines, createProfiles, createUpdater, helper, speechFolder } from './engine-setup'
 import { render } from './exporters'
 import { cardOf, detectHardware } from './hardware'
 import { log, logDir } from './log'
@@ -149,12 +149,30 @@ const engines = createEngines(
     setTimeout(() => push('engine', { type: 'notice', code: 'engine-rollback' }), mainWindow()?.webContents.isLoading() === false ? 0 : 3000)
   }
 )
-const runner = new SessionRunner(() => store, engines, {
+const updater = createUpdater((u) => push('update', u))
+const profiles = createProfiles(
+  () => engines.runtime.version,
+  () => !runner.sessionId && !downloader.active && !termTranslator && !powerMonitor.isOnBatteryPower()
+)
+/** Hardware acceleration of the loaded models, determined from their processes. */
+let acceleration: Acceleration | null = null
+let placed: Placement | null = null
+async function showPlacement(p: Placement | null): Promise<void> {
+  placed = p
+  let next: Acceleration | null = null
+  if (p) next = await inspect(p, engines.runtime, speechFolder, helper).catch((e) => (log('acceleration', e), null))
+  // The engine may have been replaced in the meantime.
+  if (placed !== p) return
+  acceleration = next
+  push('acceleration', next)
+}
+const runner = new SessionRunner(() => store, engines, profiles, {
   engine: (e) => push('engine', e),
   session: (id) => push('session', id),
   speakers: (id, speakers) => push('speakers', { id, speakers }),
   completion: (c) => push('completion', c),
   card: (used) => power.card(used),
+  placement: (p) => void showPlacement(p),
   work(w) {
     if (w === 'begin') power.begin()
     else if (w === 'end') power.end()
@@ -180,14 +198,14 @@ async function translateTerms(terms: GlossaryTerm[]): Promise<GlossaryTerm[]> {
   if (!id) throw new Error('model-missing')
   // A lecture requires the memory and computing time of the same device.
   if (runner.sessionId) throw new Error('busy')
-  await engines.ready
+  await profiles.ready
   const gpu = TIERS[tier].gpu ? cardOf(await detectHardware()) : null
   const mt = new Translator({
     helperPath: bin('bin', 'lecturiend-helper.exe'),
     serverPath: join(engines.runtime.llama, 'llama-server.exe'),
     modelPath: modelPath(models, id),
     device: gpu?.device ?? null,
-    threads: Math.max(2, Math.floor(os.availableParallelism() / 3)),
+    threads: profiles.threads,
     srcLang: s.srcLang,
     tgtLang: s.tgtLang,
     onRestart: () => {},
@@ -232,6 +250,8 @@ const api: Api = {
       ...runner.now,
       power: power.reading,
       engineInUse: engines.status,
+      update: updater.status,
+      acceleration,
       overlayVisible: overlayVisible(),
       look: look(),
       tier: await resolveTier(settings)
@@ -253,6 +273,14 @@ const api: Api = {
     return JSON.parse(stdout) as AudioDevice[]
   },
   hardware: () => detectHardware(),
+  async runtimeProfile() {
+    await profiles.ready
+    return profiles.current
+  },
+  async renewProfile() {
+    await profiles.ready
+    return power.during(profiles.renew())
+  },
   async chooseDataDir() {
     if (runner.sessionId || downloader.active) return null
     const s = getSettings()
@@ -493,15 +521,23 @@ const api: Api = {
   async openLicenses() {
     await shell.openPath(bin('licenses', 'THIRD_PARTY_NOTICES.txt'))
   },
-  async checkUpdate() {
-    try {
-      // The address of the latest release omits pre-releases and fails if there is no other release.
-      const releases = await listReleases((url, init) => net.fetch(url, init), RELEASES)
-      const version = newestVersion(releases, app.getVersion())
-      return version && compareVersions(version, app.getVersion()) > 0 ? { status: 'available', version } : { status: 'latest' }
-    } catch {
-      return { status: 'error' }
-    }
+  checkUpdate: () => updater.check(),
+  downloadUpdate: () => updater.download(),
+  async cancelUpdate() {
+    updater.cancel()
+  },
+  async installUpdate() {
+    // Development builds are not installed.
+    if (!app.isPackaged) return false
+    termTranslator?.stop()
+    // Neither a lecture nor a file may start between the check and the end of the application.
+    return (
+      (await runner.alone(async () => {
+        if (downloader.active || moving || !(await updater.install())) return false
+        app.quit()
+        return true
+      })) ?? false
+    )
   },
   checkEngine: () => engines.check(),
   installEngine: () => power.during(engines.install()),
@@ -548,6 +584,20 @@ function serveRecording(req: Request): Response {
   })
 }
 
+/** Searches for updates if the user has enabled it. Downloads begin only if this has been enabled as well. */
+async function updateAll(): Promise<void> {
+  await updater.boot()
+  const s = getSettings()
+  if (!s.updateChecks) return
+  await Promise.all([updater.check(), engines.check()])
+  if (s.appDownloads && updater.status.state === 'available') await updater.download()
+  if (s.engineDownloads && engines.status.update.state === 'available' && !engines.status.update.failedBefore) {
+    // The test of a new engine requires computing time that a lecture needs.
+    while (runner.sessionId) await new Promise((r) => setTimeout(r, 60_000))
+    await power.during(engines.install())
+  }
+}
+
 let leaving: 'no' | 'soon' | 'now' = 'no'
 /** The application was started again while it was still completing a lecture without a window. */
 let wanted = false
@@ -578,8 +628,8 @@ async function start(): Promise<void> {
   }
   createMain(async () => !runner.recording || (await ask('leave', ['stop', 'stay'])) === 'stop', (visible) => power.show(visible))
   power.enable(getSettings().power)
-  void power.during(engines.boot()).then(() => {
-    if (getSettings().engineChecks) void engines.check()
+  void power.during(profiles.boot(engines.boot())).then(() => {
+    void updateAll()
   })
   setTimeout(() => void keepCopy(), 20_000)
   setInterval(() => void keepCopy(), 10 * 60_000)
@@ -597,6 +647,7 @@ app.on('before-quit', (e) => {
   if (leaving === 'now') return
   downloader.cancel()
   engines.cancel()
+  updater.cancel()
   runner.close()
   if (!runner.sessionId) return
   // Block repeated quit requests until the last sentence has been saved.
@@ -618,6 +669,7 @@ app.on('before-quit', (e) => {
 app.on('window-all-closed', () => app.quit())
 app.on('will-quit', () => {
   power.stop()
+  profiles.stop()
   // Flush all data before the process exits.
   try {
     store?.close()

@@ -75,7 +75,9 @@ export const defaults = (): Settings => ({
   useMirror: app.getLocale() === 'zh-CN',
   onboarded: false,
   power: true,
-  engineChecks: false,
+  updateChecks: false,
+  appDownloads: false,
+  engineDownloads: false,
   slowUntil: {}
 })
 

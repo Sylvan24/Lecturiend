@@ -47,6 +47,10 @@ button:disabled, select:disabled { opacity: 0.45; cursor: default; }
 .power-details dl { display: grid; grid-template-columns: 1fr auto; gap: 6px 16px; font-size: 13px; }
 .power-details dt { color: var(--soft); }
 .power-details dd { font-variant-numeric: tabular-nums; text-align: right; }
+.power-details h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
+.power-details dl + h3 { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.power-details small { display: block; max-width: 190px; font-size: 12px; color: var(--soft); }
+.power .used + svg { margin-left: 4px; }
 .power-details p { margin-top: 10px; font-size: 12px; color: var(--soft); }
 .shell { flex: 1; min-height: 0; display: flex; }
 .shell > main { flex: 1; min-width: 0; background: var(--layer); border: solid var(--line); border-width: 1px 0 0 1px; border-top-left-radius: 8px; view-transition-name: page; overflow: hidden; display: flex; }

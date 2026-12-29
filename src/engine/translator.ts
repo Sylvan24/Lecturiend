@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { language } from '../shared/languages'
-import type { GlossaryTerm } from '../shared/types'
+import type { GlossaryTerm, Threads } from '../shared/types'
 import { isLooping } from './text'
 
 export interface TranslatorOptions {
@@ -13,7 +13,8 @@ export interface TranslatorOptions {
   modelPath: string
   /** ggml device name such as "Vulkan0", or null for the processor. */
   device: string | null
-  threads: number
+  /** Threads for writing single tokens and for reading a prompt. */
+  threads: Pick<Threads, 'write' | 'read'>
   /** Number of conversations that can be translated in parallel. */
   lanes?: number
   srcLang: string
@@ -24,6 +25,8 @@ export interface TranslatorOptions {
   strict?: boolean
   /** Response timeout; configurable for tests. */
   answerMs?: number
+  /** The translator is ready, also after a restart. */
+  onReady?(): void
   onRestart(detail: string): void
   onFatal(detail: string): void
 }
@@ -50,8 +53,6 @@ export interface TranslateRequest {
   chars?: number
   /** Retains the wording of the draft if it is almost as likely as the best one: 0.7 means at least half as likely. */
   slack?: number
-  /** Allows a longer response time in exchange for lower energy consumption. */
-  frugal?: boolean
   signal?: AbortSignal
 }
 
@@ -69,13 +70,13 @@ interface Ask {
   draft: string
   chars: number
   slack: number
-  frugal: boolean
   lane: number
   signal?: AbortSignal
 }
 
 /** A process that hosts the translation model. */
 interface Backend {
+  readonly pid: number | null
   start(onExit: (code: number | null) => void): Promise<Template>
   complete(a: Ask): Promise<string>
   stop(): void
@@ -164,6 +165,10 @@ class NativeBackend implements Backend {
   private id = 0
   private readonly waiting = new Map<number, { resolve(s: string): void; reject(e: Error): void }>()
 
+  get pid(): number | null {
+    return this.child?.pid ?? null
+  }
+
   constructor(
     private readonly exe: string,
     private readonly opt: TranslatorOptions,
@@ -173,7 +178,7 @@ class NativeBackend implements Backend {
   start(onExit: (code: number | null) => void): Promise<Template> {
     const { modelPath, device, threads } = this.opt
     // The process exits when its input closes, so it cannot outlive the engine.
-    const child = spawn(this.exe, [modelPath, device ?? 'cpu', '4096', String(threads)], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(this.exe, [modelPath, device ?? 'cpu', '4096', `${threads.write},${threads.read}`], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     this.child = child
     let log = ''
     child.stderr.on('data', (d: Buffer) => (log = (log + d.toString()).slice(-4000)))
@@ -235,7 +240,7 @@ class NativeBackend implements Backend {
       this.waiting.set(id, { resolve: (s) => resolve(a.prefix + s), reject })
       const prompt = Buffer.from(a.prompt + a.prefix)
       const draft = Buffer.from(a.draft)
-      this.child!.stdin!.write(Buffer.concat([Buffer.from(`Q ${id} ${a.max} ${a.chars} ${a.frugal ? 1 : 0} ${Math.round(a.slack * 1000)} ${prompt.length} ${draft.length}\n`), prompt, draft]))
+      this.child!.stdin!.write(Buffer.concat([Buffer.from(`Q ${id} ${a.max} ${a.chars} 0 ${Math.round(a.slack * 1000)} ${prompt.length} ${draft.length}\n`), prompt, draft]))
       a.signal?.addEventListener('abort', () => this.waiting.has(id) && this.child?.stdin?.write(`X ${id}\n`), { once: true })
     })
   }
@@ -260,6 +265,10 @@ class ServerBackend implements Backend {
   private base = ''
   private readonly key = randomBytes(16).toString('hex')
 
+  get pid(): number | null {
+    return this.child?.pid ?? null
+  }
+
   constructor(
     private readonly opt: TranslatorOptions,
     private readonly work: TranslatorWork
@@ -274,7 +283,7 @@ class ServerBackend implements Backend {
       '-m', this.opt.modelPath,
       '--host', '127.0.0.1', '--port', String(port), '--api-key', this.key,
       // A conversation is limited to 5000 characters, about 2500 tokens including instructions.
-      '-c', String(lanes > 1 ? 3072 * lanes : 4096), '-np', String(lanes), '-t', String(threads),
+      '-c', String(lanes > 1 ? 3072 * lanes : 4096), '-np', String(lanes), '-t', String(threads.write), '-tb', String(threads.read),
       '--no-ui',
       // The default prompt cache in main memory grows by about 90 MB per minute, up to 8 GB.
       '--cache-ram', '0',
@@ -366,6 +375,11 @@ export class Translator {
     this.native = (opt.lanes ?? 1) === 1 && existsSync(own) ? own : null
   }
 
+  /** Process of the running translator. */
+  get pid(): number | null {
+    return this.backend?.pid ?? null
+  }
+
   start(): Promise<void> {
     this.ready = this.launch()
     return this.ready
@@ -418,9 +432,10 @@ export class Translator {
         })
       })
       // The first request compiles the GPU pipelines, which should happen before the user speaks.
-      await this.answer(b, { prompt: this.conversation({ text: 'Hello.', background: '', terms: [] }, [], ''), prefix: '', max: 8, draft: '', chars: 0, slack: 0, frugal: false, lane: 0 })
+      await this.answer(b, { prompt: this.conversation({ text: 'Hello.', background: '', terms: [] }, [], ''), prefix: '', max: 8, draft: '', chars: 0, slack: 0, lane: 0 })
       // Until here, a failure is handled below. Afterwards it is reported through the exit of the process.
       running = true
+      this.opt.onReady?.()
     } catch (e) {
       if (!this.native || this.closed || this.opt.strict) throw e
       this.native = null
@@ -449,8 +464,8 @@ export class Translator {
     const run = async (history: Turn[], background: string): Promise<string> => {
       const began = performance.now()
       this.work.calls++
-      const { prefix = '', draft = '', chars = 0, slack = 0, frugal = false, lane = 0, signal } = r
-      const s = await this.answer(this.backend!, { prompt: this.conversation(r, history, background), prefix, max, draft, chars, slack, frugal, lane, signal }).finally(
+      const { prefix = '', draft = '', chars = 0, slack = 0, lane = 0, signal } = r
+      const s = await this.answer(this.backend!, { prompt: this.conversation(r, history, background), prefix, max, draft, chars, slack, lane, signal }).finally(
         () => (this.work.ms += performance.now() - began)
       )
       return s.replace(/\s*\n\s*/g, this.opt.tgtLang === 'zh' ? '' : ' ').trim()

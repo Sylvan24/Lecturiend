@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import type { EngineStatus } from '../../shared/engine'
 import type { Key } from './i18n'
-import { api, setSettings, useStore, useT } from './store'
-import { Confirm, Row, Switch } from './ui'
+import { api, useStore, useT } from './store'
+import { Confirm, Row } from './ui'
 
 const mb = (n: number): string => `${Math.round(n / 1e6)} MB`
 
@@ -28,7 +28,6 @@ export function EngineSettings({ backend }: { backend: string }) {
   const t = useT()
   const e = useStore((x) => x.engineInUse)
   const lang = useStore((x) => x.settings.uiLang)
-  const checks = useStore((x) => x.settings.engineChecks)
   const busy = useStore((x) => x.sessionId !== null || x.completion !== null)
   const [back, setBack] = useState(false)
   const [later, setLater] = useState(false)
@@ -58,7 +57,6 @@ export function EngineSettings({ backend }: { backend: string }) {
       {u.state === 'downloading' && (
         <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor((u.progress ?? 0) * 100)}><span style={{ transform: `scaleX(${u.progress ?? 0})` }} /></div>
       )}
-      {e.updatable && <Row label={t('engineAuto')} hint={t('engineAutoHint')}><Switch label={t('engineAuto')} on={checks} onChange={(engineChecks) => void setSettings({ engineChecks })} /></Row>}
       {e.rollback && (
         <Row label={t('engineBack')} hint={t(e.rollback.source === 'bundled' ? 'engineBackBundled' : 'engineBackHint', { v: e.rollback.version })}>
           <button className="btn" disabled={busy} onClick={() => setBack(true)}>{t('engineBackDo')}</button>

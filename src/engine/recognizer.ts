@@ -6,6 +6,7 @@ import {
   type Stream,
   type VadSession
 } from 'transcribe-cpp'
+import type { ModelUse } from '../shared/acceleration'
 import { language } from '../shared/languages'
 import type { Tok } from './segmenter'
 import { widePunctuation } from './text'
@@ -21,7 +22,13 @@ export async function findGpu(uuid: string | null): Promise<BackendInfo | null> 
  * threads for them: 7.0 s of CPU time per 30 s of audio, compared to 2.75 s with two threads, which is also slightly
  * faster.
  */
-const GPU_HOST_THREADS = 2
+export const GPU_HOST_THREADS = 2
+
+/** Device on which the library has actually placed the model. */
+const useOf = (model: TranscribeModel, threads: number): ModelUse => {
+  const { deviceType, description } = model.device
+  return { card: deviceType === 'cpu' ? null : description, threads }
+}
 
 export const cpuDevice = async (): Promise<BackendInfo | undefined> =>
   (await getAvailableBackendsAsync()).find((d) => d.deviceType === 'cpu')
@@ -38,14 +45,20 @@ export class StreamRecognizer {
     private readonly model: TranscribeModel,
     private readonly session: Session,
     private readonly lang: string,
-    private readonly right: number
+    private readonly right: number,
+    private readonly threads: number
   ) {}
 
   static async load(path: string, gpu: BackendInfo | null, lang: string, threads: number): Promise<StreamRecognizer> {
     const model = await TranscribeModel.load(path, { device: gpu ?? (await cpuDevice()) })
-    const session = model.createSession({ nThreads: gpu ? GPU_HOST_THREADS : threads })
+    const nThreads = gpu ? GPU_HOST_THREADS : threads
+    const session = model.createSession({ nThreads })
     // Look-ahead of 3 frames (320 ms steps) on a GPU; 6 frames (560 ms) reduce the load on a processor.
-    return new StreamRecognizer(model, session, language(lang).stream, gpu ? 3 : 6)
+    return new StreamRecognizer(model, session, language(lang).stream, gpu ? 3 : 6, nThreads)
+  }
+
+  get use(): ModelUse {
+    return useOf(this.model, this.threads)
   }
 
   /** Recognizes a complete section of audio outside the stream. */
@@ -144,6 +157,10 @@ export class Refiner {
     const r = new Refiner(model, model.createSession({ nThreads }), nThreads, language(lang).asr)
     await r.run(new Float32Array(16000)) // compiles the GPU pipelines before the first sentence
     return r
+  }
+
+  get use(): ModelUse {
+    return useOf(this.model, this.nThreads)
   }
 
   /** Clears all state of the previous recording. The weights remain loaded. */

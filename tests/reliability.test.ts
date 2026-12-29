@@ -138,7 +138,7 @@ describe('translator', () => {
   it('replaces an unresponsive backend and repeats the request', async () => {
     writeFileSync(join(dir, 'lecturiend-translate.exe'), '')
     const restarts: string[] = []
-    const t = new Translator({ helperPath: '', serverPath: join(dir, 'llama-server.exe'), modelPath: '', device: null, threads: 1, srcLang: 'en', tgtLang: 'zh', answerMs: 200, onRestart: (d) => restarts.push(d), onFatal: () => {} })
+    const t = new Translator({ helperPath: '', serverPath: join(dir, 'llama-server.exe'), modelPath: '', device: null, threads: { write: 1, read: 1 }, srcLang: 'en', tgtLang: 'zh', answerMs: 200, onRestart: (d) => restarts.push(d), onFatal: () => {} })
     spawned.push(program(false))
     await t.start()
     // The successor would be llama-server; a second mock avoids the network.
@@ -158,7 +158,7 @@ describe('translator', () => {
   it('falls back to the other backend if the first one ends during its first computation', async () => {
     writeFileSync(join(dir, 'lecturiend-translate.exe'), '')
     const restarts: string[] = []
-    const t = new Translator({ helperPath: '', serverPath: join(dir, 'llama-server.exe'), modelPath: '', device: null, threads: 1, srcLang: 'en', tgtLang: 'zh', onRestart: (d) => restarts.push(d), onFatal: () => {} })
+    const t = new Translator({ helperPath: '', serverPath: join(dir, 'llama-server.exe'), modelPath: '', device: null, threads: { write: 1, read: 1 }, srcLang: 'en', tgtLang: 'zh', onRestart: (d) => restarts.push(d), onFatal: () => {} })
     spawned.push(() => {
       const c = program(false)() as EventEmitter & { stdin: PassThrough; kill(): void }
       c.stdin.removeAllListeners('data')

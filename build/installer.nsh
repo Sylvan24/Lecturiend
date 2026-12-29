@@ -1,8 +1,11 @@
 ﻿; User data is never removed by the uninstaller. This message informs the user about its location. Separately updated
-; engines contain no user data and are removed, but not when an update of the application runs the uninstaller.
+; engines, downloaded installers and the description of the hardware contain no user data and are removed, but not when an
+; update of the application runs the uninstaller.
 !macro customUnInstall
   ${ifNot} ${isUpdated}
     RMDir /r "$LOCALAPPDATA\${PRODUCT_NAME}\engines"
+    RMDir /r "$LOCALAPPDATA\${PRODUCT_NAME}\updates"
+    RMDir /r "$LOCALAPPDATA\${PRODUCT_NAME}\profiles"
     RMDir "$LOCALAPPDATA\${PRODUCT_NAME}"
   ${endif}
   ${ifNot} ${isUpdated}

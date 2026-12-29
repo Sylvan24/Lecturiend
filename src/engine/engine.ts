@@ -1,13 +1,12 @@
-import os from 'node:os'
 import { initialize, type BackendInfo } from 'transcribe-cpp'
 import type { EngineEvent, EngineStart, ErrorCode, GlossaryTerm, Segment } from '../shared/types'
 import { AudioHistory } from './audio'
 import { Diarizer, speakerOf } from './diarizer'
 import { recheckSpeakers } from './recheck'
-import { findGpu, Refiner, StreamRecognizer, Vad } from './recognizer'
+import { findGpu, GPU_HOST_THREADS, Refiner, StreamRecognizer, Vad } from './recognizer'
 import { RecordingReader, toFloat } from './recording'
-import { numberTerms } from './numbers'
 import { lastInnerSentenceEnd, locateBoundary, Segmenter, type Cut, type Tok } from './segmenter'
+import { numberTerms } from './numbers'
 import { chooseTranscript, CLAUSE_END, commonPrefix, distance, dropOpenWord, maskTail, missingTail, matchTerms, restoreTerms, SENTENCE_END, stripFillers, units } from './text'
 import { Translator, type Turn } from './translator'
 
@@ -304,6 +303,8 @@ export class Engine {
   /** The recording is complete, so quality takes precedence over latency. */
   protected finishing = false
   private ending: Promise<void> | null = null
+  /** Graphics card of the translator, or null for the processor. */
+  protected translatorCard: string | null = null
   protected heardAt = 0
   protected settling = false
   protected stopped = false
@@ -328,19 +329,19 @@ export class Engine {
       await initialize()
       const gpu = await findGpu(cfg.devices.stream)
       this.onGpu = gpu !== null
-      const threads = Math.max(2, Math.min(8, Math.floor(os.availableParallelism() / 3)))
-      await this.loadModels(cfg, gpu, threads)
+      await this.loadModels(cfg, gpu)
       this.setTerms(cfg.terms)
       this.reader = await RecordingReader.open(cfg.wavPath, cfg.startOffsetMs)
       if (this.stopped) return
       this.keptUpAt = performance.now()
       this.emit({ type: 'state', state: 'running' })
+      this.announce()
       for (const segment of cfg.unfinished) {
         if (segment.spk === undefined) this.unlabelled.push(segment)
         if (!segment.done) this.resumeCaption(segment)
       }
       void this.refineLoop()
-      if (cfg.models.diar) void this.followSpeakers(cfg.models.diar, gpu, threads)
+      if (cfg.models.diar) void this.followSpeakers(cfg.models.diar, gpu, cfg.threads.speakers)
       this.following = this.follow()
       // The end of this loop is the end of all captions. A rejection must be handled here, because the promise is not
       // awaited anywhere else.
@@ -352,14 +353,31 @@ export class Engine {
     }
   }
 
+  /** Reports the devices on which the models actually run. */
+  protected announce(): void {
+    const { mt, translatorCard, cfg } = this
+    const threads = translatorCard ? { write: GPU_HOST_THREADS, read: GPU_HOST_THREADS } : cfg.threads
+    this.emit({
+      type: 'placement',
+      placement: {
+        stream: this.asr?.use ?? null,
+        refine: this.refiner?.use ?? null,
+        translate: mt?.pid ? { card: translatorCard, threads: threads.write, reading: threads.read } : null,
+        speechPid: process.pid,
+        translatePid: mt?.pid ?? null
+      }
+    })
+  }
+
   /** Captions recognized but not finished by an earlier engine. */
   protected resumeCaption(segment: Segment): void {
     this.toRefine.push({ segment, refineFrom: segment.t0, from: segment.t0, settled: false, refined: null, sure: 0, endedAt: performance.now() })
   }
 
-  protected async loadTranslator(cfg: EngineStart, threads: number, lanes = 1): Promise<void> {
+  protected async loadTranslator(cfg: EngineStart, lanes = 1): Promise<void> {
     if (!cfg.models.mt || cfg.srcLang === cfg.tgtLang) return
     const mtGpu = await findGpu(cfg.devices.mt)
+    this.translatorCard = mtGpu?.description ?? null
     // Initial estimate: Chinese requires fewer characters than English. The value adapts during the lecture.
     this.growth = cfg.tgtLang === 'zh' ? 0.42 : 3.6
     this.mt = new Translator({
@@ -367,31 +385,33 @@ export class Engine {
       serverPath: cfg.llamaServerPath,
       modelPath: cfg.models.mt,
       device: mtGpu?.name ?? null,
-      threads: mtGpu ? 2 : threads,
+      threads: mtGpu ? { write: GPU_HOST_THREADS, read: GPU_HOST_THREADS } : cfg.threads,
       lanes: mtGpu ? lanes : 1,
       srcLang: cfg.srcLang,
       tgtLang: cfg.tgtLang,
       terse: !mtGpu,
+      // The first start is reported together with the other models.
+      onReady: () => this.following && this.announce(),
       onRestart: (d) => this.emit({ type: 'notice', code: 'translator-restart', detail: d }),
       onFatal: (d) => this.emit({ type: 'notice', code: 'translator-start', detail: d })
     })
   }
 
-  protected async loadRefiner(cfg: EngineStart, threads: number): Promise<void> {
+  protected async loadRefiner(cfg: EngineStart): Promise<void> {
     const gpu = await findGpu(cfg.devices.refine)
     this.refineOnGpu = gpu !== null
-    this.refiner = await Refiner.load(cfg.models.refine!, gpu, cfg.srcLang, threads)
-    if (!cfg.batch && cfg.models.wording) this.judge = await Refiner.load(cfg.models.wording, gpu, cfg.srcLang, threads)
+    this.refiner = await Refiner.load(cfg.models.refine!, gpu, cfg.srcLang, cfg.threads.refine)
+    if (!cfg.batch && cfg.models.wording) this.judge = await Refiner.load(cfg.models.wording, gpu, cfg.srcLang, cfg.threads.refine)
   }
 
-  protected async loadModels(cfg: EngineStart, gpu: BackendInfo | null, threads: number): Promise<void> {
-    await this.loadTranslator(cfg, threads)
+  protected async loadModels(cfg: EngineStart, gpu: BackendInfo | null): Promise<void> {
+    await this.loadTranslator(cfg)
     const jobs: Promise<unknown>[] = [
       coded('model-load', Vad.load(cfg.models.vad)).then((v) => (this.vad = v)),
-      coded('model-load', StreamRecognizer.load(cfg.models.stream, gpu, cfg.srcLang, threads)).then((a) => (this.asr = a))
+      coded('model-load', StreamRecognizer.load(cfg.models.stream, gpu, cfg.srcLang, cfg.threads.stream)).then((a) => (this.asr = a))
     ]
     if (cfg.models.refine) {
-      jobs.push(coded('model-load', this.loadRefiner(cfg, threads)))
+      jobs.push(coded('model-load', this.loadRefiner(cfg)))
     }
     if (this.mt && !cfg.translateLater) jobs.push(coded('translator-start', this.mt.start()))
     const results = await Promise.allSettled(jobs)
@@ -530,7 +550,7 @@ export class Engine {
         modelPath,
         voicePath: this.cfg.models.voice,
         gpu,
-        threads: Math.min(threads, 2),
+        threads,
         file: this.cfg.batch,
         startMs,
         voices: this.cfg.voices.map((v) => ({ id: v.id, pcm: toFloat(v.pcm), score: v.pcm.length / 16, enrolled: v.enrolled })),
@@ -1060,6 +1080,11 @@ export class Engine {
     return c
   }
 
+  /** Prescribed translations for this sentence: glossary entries and converted large numbers. */
+  protected references(text: string): GlossaryTerm[] {
+    return [...numberTerms(text, this.cfg.tgtLang), ...matchTerms(text, this.cfg.terms)]
+  }
+
   protected remember(id: number, src: string, tgt: string, c = this.conversation): void {
     if (!tgt || (c.length && c[c.length - 1].id >= id)) return
     c.push({ id, src, tgt })
@@ -1080,11 +1105,6 @@ export class Engine {
     else {
       try {
         const guess = this.guessed(segment) ? await this.guess!.tgt : null
-  /** Prescribed translations for this sentence: glossary entries and converted large numbers. */
-  protected references(text: string): GlossaryTerm[] {
-    return [...numberTerms(text, this.cfg.tgtLang), ...matchTerms(text, this.cfg.terms)]
-  }
-
         if (guess) {
           this.effort.guessesUsed++
           this.mark(segment.id, { guess: true })
@@ -1180,8 +1200,6 @@ export class Engine {
         chars,
         // After a pause this may become the final text.
         slack: paused ? 0 : LIVE_SLACK,
-        // Reduces energy consumption slightly further, but delays the text by almost one second.
-        frugal: !paused && !!this.cfg.eco,
         signal: ac.signal
       })
       this.effort.drafts++

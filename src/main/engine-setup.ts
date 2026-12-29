@@ -1,5 +1,5 @@
 import { app, net } from 'electron'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { readFileSync, statSync } from 'node:fs'
 import os from 'node:os'
 import { dirname, join } from 'node:path'
@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import trusted from '../../engine-keys.json'
 import supplied from '../../engine.json'
 import { ENGINE_API, type EngineStatus } from '../shared/engine'
+import type { AppUpdate } from '../shared/update'
 import { model, TIERS } from '../shared/catalog'
 import { Translator } from '../engine/translator'
 import { EngineManager, type Runtime } from './engines'
@@ -14,7 +15,9 @@ import { cardOf, detectHardware, freeVramMiB, probeLibrary } from './hardware'
 import { log } from './log'
 import { isInstalled, modelPath } from './models'
 import { bin } from './paths'
+import { ProfileManager } from './profile'
 import { getSettings } from './settings'
+import { AppUpdater } from './updates'
 
 /** Release source and key of a local test server. Null unless the build was configured for tests of the update. */
 declare const __ENGINE_TEST__: { key: string; releases: string; assets: string } | null
@@ -22,14 +25,19 @@ const test = __ENGINE_TEST__
 
 const run = promisify(execFile)
 const REPOSITORY = 'Sylvan24/Lecturiend'
-export const RELEASES = test?.releases ?? `https://api.github.com/repos/${REPOSITORY}/releases`
+const RELEASES = test?.releases ?? `https://api.github.com/repos/${REPOSITORY}/releases`
+const ASSETS = test?.assets ?? `https://github.com/${REPOSITORY}/releases/download/`
 
 /** Duration after which a test of the models is considered failed. */
 const TEST_MS = 90_000
 /** Memory for computations in addition to the size of the model file. */
 const MODEL_FACTOR = 1.3
 
-const speechFolder = app.isPackaged ? dirname(process.env.TRANSCRIBE_LIBRARY!) : join(app.getAppPath(), 'node_modules/@transcribe-cpp/win32-x64-cpu-vulkan')
+/** Runs the native helper and returns its output. */
+export const helper = async (args: string[]): Promise<string> =>
+  (await run(bin('bin', 'lecturiend-helper.exe'), args, { windowsHide: true, encoding: 'utf8', timeout: 20_000 })).stdout
+
+export const speechFolder = app.isPackaged ? dirname(process.env.TRANSCRIBE_LIBRARY!) : join(app.getAppPath(), 'node_modules/@transcribe-cpp/win32-x64-cpu-vulkan')
 
 /** Runs the programs of an engine. With `complete`, also a computation with each installed model type. */
 async function testEngine(r: Runtime, complete: boolean): Promise<void> {
@@ -53,7 +61,8 @@ async function testEngine(r: Runtime, complete: boolean): Promise<void> {
     serverPath: join(r.llama, 'llama-server.exe'),
     modelPath: path,
     device: fits ? card.device : null,
-    threads: Math.max(2, Math.floor(os.availableParallelism() / 3)),
+    // The purpose is a correct result, not speed.
+    threads: { write: 2, read: 2 },
     srcLang: 'en',
     tgtLang: 'zh',
     strict: true,
@@ -71,10 +80,45 @@ async function testEngine(r: Runtime, complete: boolean): Promise<void> {
   }
 }
 
+const localDir = (name: string): string =>
+  process.env.LECTURIEND_USER_DATA
+    ? join(app.getPath('userData'), name)
+    : join(process.env.LOCALAPPDATA ?? join(os.homedir(), 'AppData', 'Local'), app.getName(), name)
+
+/** Updates of the application come from the same releases as those of the engine and are signed with the same key. */
+export function createUpdater(onChange: (u: AppUpdate) => void): AppUpdater {
+  return new AppUpdater({
+    dir: localDir('updates'),
+    version: app.getVersion(),
+    platform: process.platform,
+    architecture: process.arch,
+    windows: os.release(),
+    keys: test ? [test.key] : trusted,
+    releases: RELEASES,
+    assets: ASSETS,
+    fetch: (url, init) => net.fetch(url, init),
+    installed: dirname(app.getPath('exe')),
+    launch: (installer) =>
+      new Promise((resolve, reject) => {
+        // Installs into the existing folder without questions, waits for the end of this process and starts the new version.
+        const child = spawn(installer, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore' })
+        child.once('error', reject)
+        child.once('spawn', () => {
+          child.unref()
+          resolve()
+        })
+      }),
+    log: (e) => log('update', e),
+    onChange
+  })
+}
+
+export const createProfiles = (engine: () => string, idle: () => boolean): ProfileManager =>
+  new ProfileManager({ dir: localDir('profiles'), app: app.getVersion(), engine, logical: () => os.availableParallelism(), helper, idle, log: (e) => log('hardware', e) })
+
 export function createEngines(onChange: (s: EngineStatus) => void, onRollback: () => void): EngineManager {
-  const local = process.env.LOCALAPPDATA ?? join(os.homedir(), 'AppData', 'Local')
   return new EngineManager({
-    dir: process.env.LECTURIEND_USER_DATA ? join(app.getPath('userData'), 'engines') : join(local, app.getName(), 'engines'),
+    dir: localDir('engines'),
     bundled: { version: supplied.engineVersion, source: 'bundled', llama: bin('llama'), speech: process.env.TRANSCRIBE_LIBRARY },
     host: {
       appVersion: app.getVersion(),
@@ -86,7 +130,7 @@ export function createEngines(onChange: (s: EngineStatus) => void, onRollback: (
     },
     keys: test ? [test.key] : trusted,
     releases: RELEASES,
-    assets: test?.assets ?? `https://github.com/${REPOSITORY}/releases/download/`,
+    assets: ASSETS,
     fetch: (url, init) => net.fetch(url, init),
     test: testEngine,
     log: (e) => log('engine', e),

@@ -100,38 +100,39 @@ export class BatchEngine extends Engine {
     super(emit)
   }
 
-  protected override async loadModels(cfg: EngineStart, gpu: BackendInfo | null, threads: number): Promise<void> {
+  protected override async loadModels(cfg: EngineStart, gpu: BackendInfo | null): Promise<void> {
     const lanes = (await findGpu(cfg.devices.mt)) ? LANES : 1
     this.lanes = Array.from({ length: lanes }, () => ({ talk: [], busy: false }))
     const old = this.inherited
     this.inherited = null
-    if (old && old.key === keyOf(cfg) && !cfg.translateLater) return this.adopt(old, cfg, gpu, threads)
+    if (old && old.key === keyOf(cfg) && !cfg.translateLater) return this.adopt(old, cfg, gpu)
     if (old) drop(old)
-    await this.loadTranslator(cfg, threads, lanes)
+    await this.loadTranslator(cfg, lanes)
     const jobs: Promise<unknown>[] = [
       Vad.load(cfg.models.vad).then((v) => (this.vad = v)),
-      this.loadRefiner(cfg, threads).then(async () => {
+      this.loadRefiner(cfg).then(async () => {
         // The published speech library does not accept a glossary for this model. In that case the streaming model
         // runs as well and provides the evidence for terms.
-        if (cfg.terms.some((t) => !t.quiet) && !this.refiner!.takesTerms) await StreamRecognizer.load(cfg.models.stream, gpu, cfg.srcLang, threads).then((a) => (this.witness = this.asr = a))
+        if (cfg.terms.some((t) => !t.quiet) && !this.refiner!.takesTerms) await StreamRecognizer.load(cfg.models.stream, gpu, cfg.srcLang, cfg.threads.refine).then((a) => (this.witness = this.asr = a))
       })
     ]
-    if (cfg.models.wording) jobs.push(findGpu(cfg.devices.refine).then(async (g) => (this.wording = await Refiner.load(cfg.models.wording!, g, cfg.srcLang, threads))))
+    if (cfg.models.wording) jobs.push(findGpu(cfg.devices.refine).then(async (g) => (this.wording = await Refiner.load(cfg.models.wording!, g, cfg.srcLang, cfg.threads.refine))))
     if (this.mt && !cfg.translateLater) jobs.push(this.mt.start())
     const bad = (await Promise.allSettled(jobs)).find((r) => r.status === 'rejected')
     if (bad) throw (bad as PromiseRejectedResult).reason
   }
 
-  private async adopt(old: Kept, cfg: EngineStart, gpu: BackendInfo | null, threads: number): Promise<void> {
+  private async adopt(old: Kept, cfg: EngineStart, gpu: BackendInfo | null): Promise<void> {
     this.refineOnGpu = (await findGpu(cfg.devices.refine)) !== null
     this.mt = old.mt
+    this.translatorCard = (await findGpu(cfg.devices.mt))?.description ?? null
     this.refiner = old.refiner
     this.wording = old.wording
     this.witness = old.witness
     this.refiner.renew()
     this.wording?.renew()
     if (this.witness) this.asr = this.witness
-    else if (cfg.terms.some((t) => !t.quiet) && !this.refiner.takesTerms) this.witness = this.asr = await StreamRecognizer.load(cfg.models.stream, gpu, cfg.srcLang, threads)
+    else if (cfg.terms.some((t) => !t.quiet) && !this.refiner.takesTerms) this.witness = this.asr = await StreamRecognizer.load(cfg.models.stream, gpu, cfg.srcLang, cfg.threads.refine)
     this.vad = await Vad.load(cfg.models.vad)
   }
 
