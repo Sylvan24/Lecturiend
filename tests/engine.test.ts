@@ -178,6 +178,40 @@ describe('end of a caption', () => {
     // The recording is heard again from the end of the pause, so that no word can be lost.
     expect(e.heardFrom(e.segmenter.pending[0])).toBeLessThanOrEqual(2600)
   })
+  it('keeps a first word that is followed by another pause', async () => {
+    const e = open({ text: 'This is all we know about it.', complete: 10 })
+    await e.hearEarly()
+    e.advance()
+    const at = (now: number, near: boolean, silenceMs: number): void => {
+      e.reader = { posMs: now }
+      e.history.endMs = now
+      Object.assign(e.vad, { near, silenceMs })
+      e.trackPause()
+    }
+    // "So" is spoken from 2.6 to 2.9 s. The recognizer emits it during the pause that follows, after the late words.
+    at(2700, true, 0)
+    at(3300, false, 400)
+    e.accept([word(' about', 1700), word(' it', 2000), word('.', 2020), word(' So', 3000)])
+    expect(e.segmenter.text).toBe('So')
+    at(3700, true, 0)
+    e.accept([word(' the', 4000), word(' next', 4200)])
+    expect(e.segmenter.text).toBe('So the next')
+    expect(e.heardFrom(e.segmenter.pending[0])).toBeLessThanOrEqual(2600)
+  })
+  it('removes late words only, also in text without spaces', async () => {
+    const after = (late: string[], tokens: any[]): string => {
+      const e = open({ text: '', complete: null })
+      Object.assign(e, { segmenter: new (e.segmenter.constructor)(), late, lastCutEnd: 2300, resumedAt: 3000 })
+      e.accept(tokens)
+      return e.segmenter.text
+    }
+    expect(after(['的'], [word('的', 2400), word('。', 2420), word('我', 3100), word('姐姐', 3300), word('说', 3500)])).toBe('我姐姐说')
+    expect(after([], [word('。', 2400), word('我姐', 3100), word('姐', 3300)])).toBe('我姐姐')
+    // The recognizer hears the first word slightly before the detector reports speech.
+    expect(after([], [word(' and', 2960), word(' so', 3200)])).toBe('and so')
+    // A late word that both models heard differently, in two parts.
+    expect(after(['about'], [word(' a', 2400), word('board', 2450), word(' But', 3100)])).toBe('But')
+  })
   it('separates a sentence that ended before the pause', async () => {
     const e = open({ text: 'This is all. We know', complete: -1 })
     await e.hearEarly()

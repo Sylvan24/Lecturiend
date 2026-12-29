@@ -16,9 +16,9 @@ const SLEEP_AFTER_MS = 1500
 /** Silence that is treated as a pause. */
 const PAUSE_FROM_MS = 224
 /** Shortest delay between the start of a word and its token. */
-const TOKEN_DELAY_MIN_MS = 80
-/** Audio after the last word that belongs to the caption. */
 const CLOSING_MS = 200
+/** The recognizer may emit the first word after a pause this long before the detector reports speech. */
+const ONSET_MS = 120
 /** Audio replayed when speech resumes, so that the first syllable is not lost. */
 const PREROLL_MS = 480
 /** A stream older than the soft limit is renewed at the next pause; beyond the hard limit, at any cut. */
@@ -250,8 +250,9 @@ export class Engine {
   protected vadRest = new Float32Array(0)
   protected asrRest: Float32Array[] = []
   protected asrRestMs = 0
-  /** Session time at which the present pause began, or null during speech, and at which the last pause ended. */
+  /** Session time at which the present pause began, or null during speech. */
   protected pauseAt: number | null = null
+  /** Session time at which the speaker continued for the first time after the previous caption, unless it is before its end. */
   protected resumedAt = 0
   /** Words of the previous caption that the recognizer has not emitted yet. They must not begin the next caption. */
   protected late: string[] | null = null
@@ -326,6 +327,9 @@ export class Engine {
     this.nextId = cfg.firstSegmentId
     this.emit({ type: 'state', state: 'loading' })
     try {
+      // Without a model on a graphics card, its drivers are not loaded either. They would take time and memory and could
+      // wake a card that Windows has switched off.
+      if (!Object.values(cfg.devices).some(Boolean)) process.env.VK_LOADER_DRIVERS_DISABLE = '*'
       await initialize()
       const gpu = await findGpu(cfg.devices.stream)
       this.onGpu = gpu !== null
@@ -672,13 +676,23 @@ export class Engine {
       this.asrRest.push(f)
       this.asrRestMs += f.length / 16
     }
-    if (this.vad.near || this.vad.silenceMs < PAUSE_FROM_MS) {
-      if (this.pauseAt !== null) this.resumedAt = this.nowMs
-      this.pauseAt = null
-    } else this.pauseAt ??= this.nowMs - this.vadRest.length / 16 - this.vad.silenceMs
+    this.trackPause()
     await this.feedAsr(false)
     this.advance()
     await this.maintainStream()
+  }
+
+  /** Whether the speaker has continued since the end of the previous caption. */
+  protected get resumed(): boolean {
+    return this.resumedAt > this.lastCutEnd
+  }
+
+  protected trackPause(): void {
+    if (this.vad.near || this.vad.silenceMs < PAUSE_FROM_MS) {
+      // Later pauses belong to the open caption, whose first word may be short and followed by a pause itself.
+      if (this.pauseAt !== null && !this.resumed) this.resumedAt = this.nowMs
+      this.pauseAt = null
+    } else this.pauseAt ??= this.nowMs - this.vadRest.length / 16 - this.vad.silenceMs
   }
 
   /** Second pass that covers everything spoken before the present pause. */
@@ -696,7 +710,7 @@ export class Engine {
   protected heardFrom(first: { t0: number }): number {
     const start = first.t0 - TOKEN_DELAY_MAX_MS
     // The first word may have been removed as a late word of the previous caption.
-    return Math.max(this.lastCutEnd, this.resumedAt > this.lastCutEnd ? Math.min(start, this.resumedAt - PREROLL_MS) : start)
+    return Math.max(this.lastCutEnd, this.resumed ? Math.min(start, this.resumedAt - PREROLL_MS) : start)
   }
 
   protected async feedAsr(force: boolean): Promise<void> {
@@ -726,17 +740,20 @@ export class Engine {
   protected withoutLate(tokens: Tok[]): Tok[] {
     if (!this.late) return tokens
     let i = 0
-    for (let dropped = false; i < tokens.length; i++) {
-      const [word] = units(tokens[i].text)
-      if (/^\s/.test(tokens[i].text) || !dropped || !word) {
-        const silent = this.pauseAt !== null || tokens[i].t0 < this.resumedAt + TOKEN_DELAY_MIN_MS
-        if (word && !silent && !this.late[0]?.startsWith(word)) {
+    for (let inside = false; i < tokens.length; i++) {
+      const { text, t0 } = tokens[i]
+      const words = units(text)
+      // The remaining tokens of a word that has been removed. Chinese has no spaces, but every character is a word.
+      if (inside && words.length && !/^[\s\p{Script=Han}]/u.test(text)) continue
+      if (words.length) {
+        const silent = !this.resumed || t0 < this.resumedAt - ONSET_MS
+        if (!silent && !this.late[0]?.startsWith(words[0])) {
           this.late = null
           break
         }
-        if (word) this.late.shift()
+        this.late.splice(0, words.length)
       }
-      dropped = true
+      inside = words.length > 0
     }
     return tokens.slice(i)
   }
