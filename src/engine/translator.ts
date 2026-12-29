@@ -288,7 +288,7 @@ class NativeBackend implements Host {
  * the fallback backend.
  */
 class ServerBackend implements Host {
-  readonly via = null
+  via: string | null = null
   private child: ChildProcess | null = null
   private base = ''
   private readonly key = randomBytes(16).toString('hex')
@@ -339,6 +339,8 @@ class ServerBackend implements Host {
       }
       await sleep(120)
     }
+    // The server does not start with a device that its libraries do not provide.
+    this.via = device && (/^[a-z]+/i.exec(device.name)?.[0].toLowerCase() ?? null)
     return this.fetchTemplate()
   }
 
