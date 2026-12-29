@@ -3,8 +3,7 @@
  *
  * Usage: node bench/run.mjs --wav x.wav --tier quality --speed 1 --seconds 180 --out result.json
  */
-import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { getAvailableBackendsAsync } from 'transcribe-cpp'
@@ -13,6 +12,7 @@ import { Engine } from '../src/engine/engine'
 import { Recorder } from '../src/engine/recorder'
 import { model, TIERS } from '../src/shared/catalog'
 import type { EngineEvent, TierId } from '../src/shared/types'
+import { evaluate, Meter, type Interval } from './meter'
 
 const { values: a } = parseArgs({
   options: {
@@ -53,16 +53,6 @@ const at = (type: string): string | null => {
   const d = backends.find((x) => x.deviceType === type)
   if (!d?.deviceUuid) throw new Error(`no device of type ${type}`)
   return d.deviceUuid
-}
-interface Joules { t: number; cpu: number; gpu: number | null }
-const METER = 'out/bench/energy.exe'
-if (a.energy && !existsSync(METER)) throw new Error('build bench/energy.c first')
-const joules = (): Joules => JSON.parse(execFileSync(METER, { encoding: 'utf8' })) as Joules
-const watts = (x: Joules, y: Joules): { cpu: number; gpu: number } => ({ cpu: (y.cpu - x.cpu) / (y.t - x.t), gpu: ((y.gpu ?? 0) - (x.gpu ?? 0)) / (y.t - x.t) })
-const quiet = async (): Promise<ReturnType<typeof watts>> => {
-  const x = joules()
-  await new Promise((r) => setTimeout(r, 6000))
-  return watts(x, joules())
 }
 const path = (id: string | null): string | null => (id ? resolve(join(a.models!, model(id).file)) : null)
 const events: { at: number; e: EngineEvent }[] = []
@@ -117,9 +107,9 @@ await engine.start({
   voices: []
 })
 const loadMs = performance.now() - loadStart
-const before = a.energy ? await quiet() : null
-const e0 = a.energy ? joules() : null
-const cpu0 = process.cpuUsage()
+const meter = a.energy ? await Meter.open(helperPath) : null
+const before = await meter?.idle()
+const m0 = meter?.mark()
 t0 = performance.now()
 if (!a.batch) recorder.resume()
 if (!a.batch) await Promise.race([finished, ...(Number(a.seconds) ? [new Promise((r) => setTimeout(r, Number(a.seconds) * 1000))] : [])])
@@ -127,26 +117,24 @@ await recorder.close()
 await engine.finish()
 const work = engine.work
 const took = (performance.now() - t0) / 1000
-const e1 = a.energy ? joules() : null
-const cpu1 = process.cpuUsage(cpu0)
-const after = a.energy ? await quiet() : null
-const energy = before && after && e0 && e1
-  ? { before, after, run: watts(e0, e1), seconds: e1.t - e0.t, engineCores: (cpu1.user + cpu1.system) / 1e6 / (e1.t - e0.t) }
-  : null
+const m1 = meter?.mark()
+const after = await meter?.idle()
+const energy = before && after ? evaluate(before, meter!.between(m0!, m1!), after) : null
+meter?.close()
 rmSync(wavPath, { force: true })
-writeFileSync(a.out!, JSON.stringify({ args: a, devices: place, loadMs, peakRss, energy, work, events }))
+writeFileSync(a.out!, JSON.stringify({ args: a, devices: place, loadMs, peakRss, energy, work, courses: engine.courses, events }))
 console.error(`took ${took.toFixed(1)} s, load ${loadMs | 0} ms, events ${events.length}, rss ${(peakRss / 1e6) | 0} MB`)
-if (energy) {
-  // A GPU needs time to settle after model loading, so the lower of the two intervals counts as idle.
-  const above = (k: 'cpu' | 'gpu'): number => energy.run[k] - Math.min(energy.before[k], energy.after[k])
-  const extra = (k: 'cpu' | 'gpu'): string => above(k).toFixed(1)
-  const span = (k: 'cpu' | 'gpu'): string => `${energy.before[k].toFixed(1)}..${energy.after[k].toFixed(1)}`
-  console.error(`extra W  processor ${extra('cpu')} (idle ${span('cpu')})  card ${extra('gpu')} (idle ${span('gpu')})  engine ${energy.engineCores.toFixed(2)} cores`)
-  const audioS = Math.max(...events.map(({ e }) => (e.type === 'progress' ? e.endMs : 0))) / 1000
-  console.error(`extra energy per hour of audio: ${(((above('cpu') + above('gpu')) * energy.seconds) / audioS).toFixed(1)} Wh`)
-}
 const audioMs = Math.max(...events.map(({ e }) => (e.type === 'progress' ? e.endMs : 0)))
-console.error(`work     refinement heard ${((work.refine.audioMs ?? 0) / audioMs).toFixed(2)} s and ran ${((work.refine.ms ?? 0) / audioMs).toFixed(3)} s, translation ran ${((work.translate.ms ?? 0) / audioMs).toFixed(3)} s in ${(((work.translate.calls ?? 0) * 60000) / audioMs).toFixed(0)} calls a minute, ${work.translate.reused} finals reused   (per second of audio)`)
+console.error(`work     refinement heard ${((work.refine.audioMs ?? 0) / audioMs).toFixed(2)} s and ran ${((work.refine.ms ?? 0) / audioMs).toFixed(3)} s, translation ran ${((work.translate.ms ?? 0) / audioMs).toFixed(3)} s in ${(((work.translate.calls ?? 0) * 60000) / audioMs).toFixed(0)} calls a minute   (per second of audio)`)
+const { effort } = work
+console.error(`cuts     ${Object.entries(effort.cuts).map(([k, v]) => `${k} ${v}`).join(', ')}`)
+console.error(`ahead    ${effort.probes} searches found ${effort.probeHits} sentence ends; ${effort.early} second passes, ${effort.earlyUsed} used; ${effort.guesses} complete translations, ${effort.guessesUsed} used; ${effort.draftsCancelled} of ${effort.drafts} drafts cancelled (${effort.cancelledMs | 0} ms); discarded audio ${(effort.wastedMs / 1000) | 0} s`)
+if (energy) {
+  const show = (i: Interval): string => `${i.cpuW?.toFixed(1)} W, card ${i.gpuW?.toFixed(1) ?? '-'} W, own ${i.own.toFixed(2)} and other ${i.others.toFixed(2)} cores`
+  console.error(`before   ${show(energy.before)}\nrun      ${show(energy.run)}\nafter    ${show(energy.after)}`)
+  const wh = (((energy.extraCpuW ?? 0) + (energy.extraGpuW ?? 0)) * energy.run.seconds) / (audioMs / 1000)
+  console.error(energy.invalid.length ? `energy   NOT COMPARABLE: ${energy.invalid.join('; ')}` : `energy   processor +${energy.extraCpuW?.toFixed(1)} W, card +${energy.extraGpuW?.toFixed(1)} W, ${wh.toFixed(1)} Wh per hour of audio`)
+}
 if (work.judge.calls) console.error(`judge    heard ${((work.judge.audioMs ?? 0) / audioMs).toFixed(2)} s and ran ${((work.judge.ms ?? 0) / audioMs).toFixed(3)} s   (per second of audio)`)
 const mt = work.translate
 console.error(`pieces   read ${mt.read} written ${mt.written} in ${mt.steps} steps, checked ${mt.checked}, accepted ${mt.accepted}`)

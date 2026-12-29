@@ -68,7 +68,17 @@ if speed == 1:
     print("word spoken -> on screen    ms", pct(lat), f"(n={len(lat)})")
     print("speech -> first live words  ms", pct([firstsrc[i] - final[i][1]["t0"] for i in final if i in firstsrc]))
     print("speech -> first live transl ms", pct([live[i] - final[i][1]["t0"] for i in final if i in live]))
-    print("sentence end -> final       ms", pct([final[i][0] - final[i][1]["t1"] for i in final]))
+    print("caption end -> final        ms", pct([final[i][0] - final[i][1]["t1"] for i in final]))
+    # The delay that matters to the reader: true end of a spoken sentence until its final translation is displayed.
+    owner = [i for i in sorted(done_words) for _ in norm(final[i][1]["src"]).split()]
+    fin = [w for i in sorted(done_words) for w in norm(final[i][1]["src"]).split()]
+    where = {b.a + k: b.b + k for b in difflib.SequenceMatcher(None, rw, fin, autojunk=False).get_matching_blocks() for k in range(b.size)}
+    whole = [final[owner[where[i]]][0] - t for i, t in ends if i in where]
+    print("sentence end -> final       ms", pct(whole), f"(n={len(whole)})")
+    course = [c for c in d.get("courses", []) if "doneMs" in c]
+    if course:
+        for name, f in (("  end -> cut", lambda c: c["cutMs"] - c["endMs"]), ("  cut -> refined", lambda c: c["refinedMs"] - c["cutMs"]), ("  refined -> translated", lambda c: c["doneMs"] - c["refinedMs"])):
+            print(f"{name:27} ms", pct([f(c) for c in course]))
 print("cut -> final                ms", pct([final[i][0] - draft[i][0] for i in final]))
 # Average delay of the displayed translation behind the displayed source text: the area between both growth curves.
 area, passes = [], 0
@@ -89,6 +99,8 @@ for i in final:
     area.append((total, n))
 if area: print(f"translation behind words    ms mean {sum(a * n for a, n in area) / sum(n for _, n in area):.0f}   screen updates {passes / len(area):.1f} per caption")
 print(f"live translation flicker    {erased / max(1, shown):.3f} chars erased per char shown")
+from boundaries import compare, show
+print("boundaries ", show(compare([s["src"] for s in segs], [m[SRC] for m in r])))
 print("caption length s", pct([(s["t1"] - s["t0"]) / 1000 for s in segs]))
 if "-v" in sys.argv:
     for i in sorted(final):
