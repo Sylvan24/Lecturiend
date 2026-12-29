@@ -55,6 +55,8 @@ if speed == 1:
         e = x["e"]
         if e["type"] == "segment" and e["segment"]["id"] not in done_words:
             done_words[e["segment"]["id"]] = norm(e["segment"]["src"]).split()
+            # The last words of a caption may be displayed only with the completed caption.
+            hist.append((x["at"], sum(len(w) for i, w in done_words.items() if i <= e["segment"]["id"])))
         elif e["type"] == "live" and e["caption"]:
             ws = [w for i in sorted(done_words) if i < e["caption"]["id"] for w in done_words[i]] + norm(e["caption"]["src"]).split()
             hist.append((x["at"], len(ws)))
