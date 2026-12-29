@@ -1,7 +1,7 @@
 {
   "minimumVersion": "0.2.0",
   "releaseNotes": {
-    "zh": "句子说完后更快出现完整字幕和译文；按电脑硬件自动分配计算资源；支持在软件内下载并安装更新；显示实际使用的硬件加速。",
-    "en": "Complete captions and translations appear sooner after a sentence ends. Computing resources are assigned according to the hardware. Updates can be downloaded and installed within the application. The hardware acceleration in use is displayed."
+    "zh": "NVIDIA 显卡可选装 CUDA 组件，识别和翻译更快；长句在逗号处断开，字幕不再长时间等待；4 GB 和 6 GB 显存也能在听课时使用二次识别；显示每个模型实际使用的显卡接口。",
+    "en": "Optional CUDA component for faster recognition and translation on NVIDIA cards. Long sentences are divided at commas, so captions no longer wait for a long time. Cards with 4 and 6 GB of memory now use the second recognition pass in live sessions. The interface of the graphics card in use is displayed for every model."
   }
 }

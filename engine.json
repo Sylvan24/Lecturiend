@@ -1,12 +1,12 @@
 {
-  "engineVersion": "1.2.0",
+  "engineVersion": "1.3.0",
   "engineApiVersion": 1,
   "minimumAppVersion": "0.2.0",
   "maximumAppVersion": null,
-  "supportedBackends": ["vulkan", "cpu"],
+  "supportedBackends": ["cuda", "vulkan", "cpu"],
   "supportedModelFormats": ["gguf"],
   "releaseNotes": {
-    "zh": "识别句子是否说完，让完整字幕和译文更早出现（需要软件 0.3.0）；使用电池时翻译更省电。",
-    "en": "Recognizes whether a sentence is complete, so that complete captions and translations appear earlier (requires version 0.3.0 of the application). Translation needs less energy on battery power."
+    "zh": "支持 NVIDIA 显卡的可选 CUDA 组件（需要软件 0.4.0）；电脑有多块显卡时，翻译会使用正确的那一块。",
+    "en": "Supports the optional CUDA component for NVIDIA cards (requires version 0.4.0 of the application). On computers with several graphics cards, translation uses the correct one."
   }
 }
