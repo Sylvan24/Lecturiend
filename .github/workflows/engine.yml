@@ -1,6 +1,7 @@
 # Builds, signs, tests and publishes an engine package from a tag such as engine-v1.0.1, independently of the application.
 # Applications offer the engine as soon as the release exists. Required reviewers of the environment engine-release add an
-# approval before signing.
+# approval before signing. The optional CUDA component takes hours to compile and is added to the same release afterwards, so
+# that it can neither delay nor prevent an update of the engine.
 name: Engine
 on:
   push:
@@ -36,6 +37,29 @@ jobs:
         with:
           name: engine-files
           path: release/engine/*/
+          if-no-files-found: error
+          retention-days: 7
+  cuda:
+    strategy:
+      fail-fast: false
+      matrix:
+        library: [llama, speech]
+    runs-on: windows-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node scripts/cuda.mjs build ${{ matrix.library }}
+      - uses: actions/upload-artifact@v5
+        with:
+          name: cuda-${{ matrix.library }}
+          path: release/cuda/*/
           if-no-files-found: error
           retention-days: 7
   # The signing key is available only in this environment, for which the repository owner can require an approval.
@@ -79,3 +103,45 @@ jobs:
           pre=(); case "$version" in *-*) pre=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" release/engine/assets/* --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false "${pre[@]}" \
             --title "Lecturiend Engine $version" --notes "$(node -p "JSON.parse(fs.readFileSync('engine.json')).releaseNotes.en")"
+  release-cuda:
+    needs: [release, cuda]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    environment: engine-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # The component is bound to the libraries of exactly this engine.
+      - uses: actions/download-artifact@v5
+        with:
+          name: engine-files
+          path: release/engine
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: cuda-*
+          path: release/cuda
+          merge-multiple: true
+      - name: Package and sign
+        shell: bash
+        env:
+          LECTURIEND_ENGINE_KEY: ${{ secrets.LECTURIEND_ENGINE_KEY }}
+        run: |
+          test -n "$LECTURIEND_ENGINE_KEY" || { echo "::error::The secret LECTURIEND_ENGINE_KEY is not configured"; exit 1; }
+          npm run cuda:package
+      - run: npm run cuda:verify
+      # The application looks for the manifest first, so it is uploaded last. Existing files are never replaced.
+      - name: Add to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" release/cuda/assets/*.zip release/cuda/assets/*.sig --repo "$GITHUB_REPOSITORY"
+          gh release upload "$GITHUB_REF_NAME" release/cuda/assets/*.json --repo "$GITHUB_REPOSITORY"
