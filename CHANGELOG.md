@@ -26,7 +26,7 @@ Contains engine 1.2.0.
 - Large numbers were often translated incorrectly from Chinese to English, for example 三亿五千万 as 335 million, because the two languages count in different units
 - Hesitation sounds in Chinese (呃, 嗯) were translated
 
-## [Engine 1.2.0] - Unreleased
+## [Engine 1.2.0] - 2026-12-29
 
 Update of the engine for version 0.2.0 and later.
 
