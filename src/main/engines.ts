@@ -78,14 +78,14 @@ class Failure extends Error {
 
 const full = (e: unknown): boolean => (e as NodeJS.ErrnoException)?.code === 'ENOSPC'
 
-async function sha256(path: string): Promise<string> {
+export async function sha256(path: string): Promise<string> {
   const h = createHash('sha256')
   for await (const c of createReadStream(path, { highWaterMark: 1 << 20 })) h.update(c as Buffer)
   return h.digest('hex')
 }
 
 /** Loaded files are released with a delay after their process has ended, and virus scanners open new ones. */
-async function patiently(f: () => Promise<void>): Promise<void> {
+export async function patiently(f: () => Promise<void>): Promise<void> {
   for (let i = 0; ; i++) {
     try {
       return await f()

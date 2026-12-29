@@ -1,0 +1,7 @@
+{
+  "minimumVersion": "0.2.0",
+  "releaseNotes": {
+    "zh": "句子说完后更快出现完整字幕和译文；按电脑硬件自动分配计算资源；支持在软件内下载并安装更新；显示实际使用的硬件加速。",
+    "en": "Complete captions and translations appear sooner after a sentence ends. Computing resources are assigned according to the hardware. Updates can be downloaded and installed within the application. The hardware acceleration in use is displayed."
+  }
+}

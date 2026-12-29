@@ -90,6 +90,57 @@ export function parseManifest(data: Buffer): EngineManifest {
   return m
 }
 
+/** Description of an installer of the application. */
+export interface AppManifest {
+  kind: 'lecturiend-app'
+  version: string
+  platform: string
+  architecture: string
+  /** Oldest version that can install this one directly, and oldest version of Windows. */
+  minimumVersion: string
+  windows: string
+  assetName: string
+  size: number
+  sha256: string
+  /** Space required by the installed files. */
+  installedSize: number
+  releaseNotes: { zh: string; en: string }
+  publishedAt: string
+  signature: { algorithm: string; keyId: string }
+}
+
+export const APP_TAG = 'v'
+export const APP_MANIFEST = 'app-manifest.json'
+export const APP_SIGNATURE = 'app-manifest.sig'
+export const MAX_INSTALLER = 1e9
+
+/**
+ * The bytes covered by the signature of an application manifest. The prefix separates its purpose from that of engine
+ * manifests: a signature for one of them is never valid for the other, although both use the same key.
+ */
+export const appPayload = (raw: Buffer): Buffer => Buffer.concat([Buffer.from('lecturiend-app-update-v1\0'), raw])
+
+/** Validates the structure of an application manifest. Throws on any deviation. */
+export function parseAppManifest(data: Buffer): AppManifest {
+  const m = JSON.parse(data.toString('utf8')) as AppManifest
+  const valid =
+    m?.kind === 'lecturiend-app' &&
+    VERSION.test(m.version) &&
+    text(m.platform) &&
+    text(m.architecture) &&
+    VERSION.test(m.minimumVersion) &&
+    text(m.windows) &&
+    PART.test(m.assetName) && m.assetName.endsWith('.exe') && safePath(m.assetName) &&
+    bytes(m.size, MAX_INSTALLER) && m.size > 0 &&
+    SHA.test(m.sha256) &&
+    bytes(m.installedSize, 10 * MAX_INSTALLER) &&
+    text(m.releaseNotes?.zh, 4000) &&
+    text(m.releaseNotes?.en, 4000) &&
+    m.signature?.algorithm === 'ed25519'
+  if (!valid) throw new Error('invalid manifest')
+  return m
+}
+
 /** Whether one of the trusted keys has signed exactly these bytes. */
 export function signedBy(data: Buffer, signature: string, keys: string[]): boolean {
   const s = Buffer.from(signature.trim(), 'base64')

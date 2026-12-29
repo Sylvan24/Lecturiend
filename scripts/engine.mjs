@@ -4,14 +4,15 @@
 //   node scripts/engine.mjs verify [folder]   checks a finished package as the application does
 //   node scripts/engine.mjs smoke [folder]    extracts a package and runs its programs
 //   node scripts/engine.mjs keygen <folder>   creates a key pair outside the repository
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { unzipSync, zipSync } from 'fflate'
 import { keyId, MANIFEST, parseManifest, REQUIRED, safePath, SIGNATURE, signedBy } from '../src/main/manifest.ts'
+import { signingKey, tracked, trustedKeys } from './signing.mjs'
 
 const [command, argument] = process.argv.slice(2)
 const info = JSON.parse(readFileSync('engine.json', 'utf8'))
@@ -95,31 +96,6 @@ function build() {
   const count = checkDependencies(tree)
   console.log(`engine ${version}: ${list(tree).length} files, ${count} library references resolved, ${tree}`)
 }
-
-/** Whether a path is inside the repository. The folder .dev is excluded from version control. */
-function tracked(path) {
-  const inside = (dir) => {
-    const r = relative(resolve(dir), resolve(path))
-    return !r.startsWith('..') && !isAbsolute(r)
-  }
-  return inside('.') && !inside('.dev')
-}
-
-/** The private key comes from the environment (CI) or a file outside the repository. It is never printed. */
-function signingKey() {
-  const { LECTURIEND_ENGINE_KEY: pem, LECTURIEND_ENGINE_KEY_FILE: file } = process.env
-  if (!pem && !file) return null
-  if (file && tracked(file)) throw new Error('the private key must not be stored in the repository')
-  const key = createPrivateKey(pem || readFileSync(file))
-  if (key.asymmetricKeyType !== 'ed25519') throw new Error('an Ed25519 key is required')
-  const own = createPublicKey(key).export({ format: 'der', type: 'spki' }).toString('base64')
-  // Otherwise the mistake would only become apparent when every installed application rejects the published engine.
-  if (!trustedKeys().includes(own)) throw new Error(`engine-keys.json does not contain the public key of this private key (${keyId(own)})`)
-  return { key, public: own }
-}
-
-/** Keys that the application accepts. Tests of the update may supply their own one. */
-const trustedKeys = () => (process.env.LECTURIEND_ENGINE_PUBLIC_KEY ? [process.env.LECTURIEND_ENGINE_PUBLIC_KEY] : JSON.parse(readFileSync('engine-keys.json', 'utf8')))
 
 function pack() {
   if (!existsSync(tree)) throw new Error(`${tree} is missing; run "npm run engine:build" first`)

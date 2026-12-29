@@ -1,7 +1,10 @@
-// Generates the software bill of materials (CycloneDX) and the SHA-256 checksums of the release files.
-import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+// Generates the software bill of materials (CycloneDX), the signed description of the installer for the update within the
+// application, and the SHA-256 checksums of the release files.
+import { createHash, randomUUID, sign } from 'node:crypto'
+import { createReadStream, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { APP_MANIFEST, APP_SIGNATURE, appPayload, keyId, parseAppManifest, signedBy } from '../src/main/manifest.ts'
+import { signingKey, trustedKeys } from './signing.mjs'
 import { shipped } from './shipped.mjs'
 
 // The test source of engine updates is compiled in and must not be published.
@@ -57,8 +60,28 @@ const bom = {
 }
 const sbom = `Lecturiend-${version}.cdx.json`
 writeFileSync(join('release', sbom), JSON.stringify(bom, null, 2) + '\n')
-const files = [`Lecturiend-Setup-${version}.exe`, sbom].filter((f) => existsSync(join('release', f)))
+const setup = `Lecturiend-Setup-${version}.exe`
+if (!existsSync(join('release', setup))) throw new Error(`no installer for ${version} among ${readdirSync('release').join(', ')}`)
+
+// Without a key, the release remains usable, but the application only refers to its download page.
+for (const f of [APP_MANIFEST, APP_SIGNATURE]) rmSync(join('release', f), { force: true })
+const signer = signingKey()
+if (signer) {
+  const raw = Buffer.from(JSON.stringify({
+    kind: 'lecturiend-app', version, platform: 'win32', architecture: 'x64', windows: '10.0.17763',
+    ...JSON.parse(read('app-release.json')),
+    assetName: setup, size: statSync(join('release', setup)).size, sha256: await sha256(join('release', setup)),
+    installedSize: readdirSync('release/win-unpacked', { recursive: true, withFileTypes: true }).reduce((n, f) => n + (f.isFile() ? statSync(join(f.parentPath, f.name)).size : 0), 0),
+    publishedAt: new Date().toISOString(), signature: { algorithm: 'ed25519', keyId: keyId(signer.public) }
+  }, null, 2) + '\n')
+  parseAppManifest(raw)
+  const signature = sign(null, appPayload(raw), signer.key).toString('base64')
+  if (!signedBy(appPayload(raw), signature, trustedKeys())) throw new Error('the signature is invalid')
+  writeFileSync(join('release', APP_MANIFEST), raw)
+  writeFileSync(join('release', APP_SIGNATURE), signature + '\n')
+} else console.warn('NOT SIGNED: set LECTURIEND_ENGINE_KEY_FILE. The application cannot install this version by itself.')
+
+const files = [setup, sbom, ...(signer ? [APP_MANIFEST, APP_SIGNATURE] : [])]
 const sums = await Promise.all(files.map(async (f) => `${await sha256(join('release', f))} *${f}`))
 writeFileSync('release/SHA256SUMS.txt', sums.join('\n') + '\n')
 console.log(`${npm.length} packages, ${native.length} native components, ${models.length} models\n${sums.join('\n')}`)
-if (files.length < 2) throw new Error(`no installer for ${version} among ${readdirSync('release').join(', ')}`)
