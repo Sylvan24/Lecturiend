@@ -8,7 +8,7 @@
 // meets the draft again, and verification resumes from there. The result equals greedy decoding; no part of the draft is
 // accepted without verification.
 //
-// Usage: lecturiend-translate <model.gguf> <device|cpu> <context> <threads>
+// Usage: lecturiend-translate <model.gguf> <device|cpu> <context> <threads for one token>[,<threads for several>]
 //
 //        lecturiend-translate --version    prints the engine version as JSON
 //
@@ -16,7 +16,8 @@
 //
 // Requests (stdin):
 //   Q <id> <max tokens> <max characters|0> <flags> <slack> <prompt bytes> <draft bytes>\n<prompt><draft>
-//     flags  1 = run on the efficiency cores, if present
+//     flags  reserved. Earlier versions of the application set 1 on battery power to request the efficiency cores, which
+//            needed more energy than the performance cores.
 //     slack  a draft token is also accepted if its log-probability is at most this many thousandths below the best token.
 //            Zero for final text. A positive value keeps live text from alternating between equally good wordings.
 //   X <id>\n
@@ -113,30 +114,9 @@ Tokens tokenize(const llama_vocab * v, const std::string & s, bool special) {
     return t;
 }
 
-// Processor cores by efficiency class. The second list is empty on processors without efficiency cores.
-void core_kinds(std::vector<int> & fast, std::vector<int> & frugal) {
-    DWORD len = 0;
-    GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &len);
-    std::vector<char> buf(len);
-    if (!len || !GetLogicalProcessorInformationEx(RelationProcessorCore, (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX) buf.data(), &len)) return;
-    int best = 0;
-    for (int pass = 0; pass < 2; pass++) {
-        for (DWORD at = 0; at < len;) {
-            auto * i = (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX) (buf.data() + at);
-            at += i->Size;
-            const int kind = i->Processor.EfficiencyClass;
-            if (pass == 0) { best = std::max(best, kind); continue; }
-            if (i->Processor.GroupMask[0].Group != 0) continue;
-            // One thread per physical core: hyper-threads share the arithmetic units.
-            const KAFFINITY m = i->Processor.GroupMask[0].Mask;
-            for (int c = 0; c < 64; c++) if (m >> c & 1) { (kind == best ? fast : frugal).push_back(c); break; }
-        }
-    }
-}
-
 class Translator {
   public:
-    bool load(const char * path, const std::string & device, int n_ctx, int threads) {
+    bool load(const char * path, const std::string & device, int n_ctx, int threads, int threads_batch) {
         llama_model_params mp = llama_model_default_params();
         ggml_backend_dev_t devices[2] = { nullptr, nullptr };
         gpu_ = device != "cpu";
@@ -154,14 +134,13 @@ class Translator {
         cp.n_ubatch = 512;
         cp.n_seq_max = 1;
         cp.n_outputs_max = kCheckMax + 1;
-        cp.n_threads = cp.n_threads_batch = threads;
+        cp.n_threads = threads;
+        cp.n_threads_batch = threads_batch;
         cp.abort_callback = [](void *) { return g_give_up.load(std::memory_order_relaxed); };
         ctx_ = llama_init_from_model(model_, cp);
         if (!ctx_) return false;
         batch_ = llama_batch_ext_init(ctx_);
         n_ctx_ = (int) llama_n_ctx(ctx_);
-        threads_ = threads;
-        if (!gpu_) make_pools(threads);
         return true;
     }
 
@@ -202,44 +181,6 @@ class Translator {
     }
 
   private:
-    // Consecutive requests may run on different sets of cores.
-    void make_pools(int threads) {
-        auto * reg = ggml_backend_reg_by_name("CPU");
-        if (!reg) return;
-        using New = ggml_threadpool_t (*)(ggml_threadpool_params *);
-        const auto make = (New) ggml_backend_reg_get_proc_address(reg, "ggml_threadpool_new");
-        if (!make) return;
-        std::vector<int> fast, frugal;
-        core_kinds(fast, frugal);
-        if (frugal.empty()) return;
-        const auto pool = [&](const std::vector<int> & cores, int n) {
-            ggml_threadpool_params p = ggml_threadpool_params_default(n);
-            for (int c : cores) p.cpumask[c] = true;
-            p.poll = 0;
-            p.paused = true; // resuming a pool also moves the calling thread to its cores
-            return make(&p);
-        };
-        frugal_threads_ = std::min<int>((int) frugal.size(), std::max(threads, 4));
-        frugal_ = pool(frugal, frugal_threads_);
-        // Both thread pools share one group of OpenMP workers, which keep their last affinity. This pool therefore
-        // sets an explicit mask as well. It contains all cores, because some laptops have only two performance cores.
-        DWORD_PTR own = 0, system = 0;
-        GetProcessAffinityMask(GetCurrentProcess(), &own, &system);
-        std::vector<int> all;
-        for (int c = 0; c < 64; c++) if (own >> c & 1) all.push_back(c);
-        free_ = pool(all, threads);
-    }
-
-    void choose_cores(bool frugal) {
-        if (!frugal_ || !free_) return;
-        const auto pool = frugal ? frugal_ : free_;
-        if (pool == attached_) return;
-        const int n = frugal ? frugal_threads_ : threads_;
-        llama_set_n_threads(ctx_, n, n);
-        llama_attach_threadpool(ctx_, pool, pool);
-        attached_ = pool;
-    }
-
     // Selects the most likely token after applying the repetition penalty.
     llama_token pick(float * logits, const Tokens & said) const {
         const size_t from = said.size() > kRepeatLast ? said.size() - kRepeatLast : 0;
@@ -296,7 +237,6 @@ class Translator {
     }
 
     int run(const Request & r) {
-        choose_cores(r.flags & 1);
         Tokens said = tokenize(vocab_, r.prompt, true);
         const Tokens old = r.draft.empty() ? Tokens() : tokenize(vocab_, r.draft, false);
         if (said.empty() || (int) said.size() + r.max + kCheckMax >= n_ctx_) return 3;
@@ -366,10 +306,9 @@ class Translator {
     const llama_vocab * vocab_ = nullptr;
     llama_context *     ctx_ = nullptr;
     llama_batch_ext *   batch_ = nullptr;
-    int                 n_vocab_ = 0, n_ctx_ = 0, threads_ = 0, frugal_threads_ = 0;
+    int                 n_vocab_ = 0, n_ctx_ = 0;
     bool                gpu_ = false;
     size_t              warmed_ = 0;
-    ggml_threadpool_t   frugal_ = nullptr, free_ = nullptr, attached_ = nullptr;
     Tokens              kv_;     // tokens in the KV cache
     std::string         text_;
     int                 read_ = 0, steps_ = 0, checked_ = 0, accepted_ = 0, written_ = 0, characters_ = 0;
@@ -405,7 +344,9 @@ int main(int argc, char ** argv) {
     ggml_backend_load_all();
     llama_backend_init();
     static Translator t;
-    if (!t.load(arg[1].c_str(), arg[2], atoi(arg[3].c_str()), atoi(arg[4].c_str()))) {
+    const size_t comma = arg[4].find(',');
+    const int single = std::max(1, atoi(arg[4].c_str()));
+    if (!t.load(arg[1].c_str(), arg[2], atoi(arg[3].c_str()), single, comma == std::string::npos ? single : std::max(1, atoi(arg[4].c_str() + comma + 1)))) {
         fprintf(stderr, "cannot load the model\n");
         return 1;
     }
