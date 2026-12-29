@@ -70,7 +70,7 @@ describe('course material', () => {
   it('reads Chinese PDF files without splitting words', async () => {
     const text = await readMaterial(put('中文 课件.pdf', pdf(CHAPTER)))
     for (const l of CHAPTER.slice(1)) expect(text).toContain(l)
-  })
+  }, 30000) // the first import of the PDF library takes several seconds on slow computers
   it('reports why a document cannot be read', async () => {
     const ole = (stream: string): Uint8Array => Buffer.concat([Buffer.from('d0cf11e0a1b11ae1', 'hex'), Buffer.alloc(600), Buffer.from(stream, 'utf16le')])
     await expect(readMaterial(put('locked.docx', ole('EncryptedPackage')))).rejects.toMatchObject({ reason: 'encrypted' })
