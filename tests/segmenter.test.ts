@@ -44,7 +44,6 @@ describe('Segmenter', () => {
     expect(s.quietMs(980 + 400, 2000)).toBe(400)
     expect(s.quietMs(980 + 700, 300)).toBe(300)
     expect(s.next(400)).toBeNull()
-    expect(s.next(700, 900)).toBeNull()
     expect(s.next(700)?.reason).toBe('pause')
     s.push(toks('that is all.'))
     expect(s.next(400)?.text).toBe('that is all.')

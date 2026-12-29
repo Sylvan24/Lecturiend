@@ -67,7 +67,7 @@ describe('translation loop', () => {
       let looks = 0
       e.refiner = { hear: async () => (looks++, { text: answer, complete: null }) }
       e.history = { slice: () => new Float32Array(1) }
-      e.segmenter = { pending: [{ text: 'One', t0: 0, t1: 100 }], cutAfter: () => ({}) }
+      e.segmenter = { text: '', pending: [{ text: 'One', t0: 0, t1: 100 }], cutAfter: () => ({}) }
       e.finishSentence = e.showLive = () => {}
       for (let i = 0; i < 100; i++) await e.probe()
       expect(looks).toBeGreaterThanOrEqual(least)
@@ -125,12 +125,12 @@ describe('end of a caption', () => {
     const e = bare()
     Object.assign(e.cfg, { srcLang: 'en', liveTranslation: false })
     e.nextId = 1
-    e.heard = 0
+    e.passes = 0
     e.sent = []
     e.emit = (x: any) => x.type === 'segment' && e.sent.push(x.segment.src)
     e.history = { slice: () => new Float32Array(1600), endMs: 2400, quietest: (_a: number, _b: number, near: number) => near }
     e.refineLoad = 0.05
-    e.refiner = { takesTerms: true, hear: async () => (e.heard++, answer) }
+    e.refiner = { takesTerms: true, hear: async () => (e.passes++, answer) }
     e.segmenter.push([word(' This', 0), word(' is', 300), word(' all', 600), word(' we', 900), word(' know', 1200)])
     e.pauseAt = 2100
     e.vad.silenceMs = 300
@@ -159,7 +159,7 @@ describe('end of a caption', () => {
     await settled()
     // The text of the second pass is used nevertheless.
     expect(e.sent.at(-1)).toBe('This is all we know.')
-    expect(e.heard).toBe(1)
+    expect(e.passes).toBe(1)
   })
   it('ends a caption before the recognizer has emitted its last words', async () => {
     const e = open({ text: 'This is all we know about it.', complete: 10 })
@@ -168,7 +168,7 @@ describe('end of a caption', () => {
     e.advance()
     expect(e.sent[0]).toBe('This is all we know about it.')
     expect(e.segmenter.pending).toHaveLength(0)
-    expect(e.heard).toBe(1)
+    expect(e.passes).toBe(1)
     // The missing words arrive late, partly after the speaker has continued.
     e.accept([word(' ab', 1700), word('out', 1750)])
     e.pauseAt = null
@@ -221,7 +221,42 @@ describe('end of a caption', () => {
     // The remaining text has been recognized as well and is not processed again.
     expect(e.assessed).toMatchObject({ id: 2, text: 'We know' })
     await settled()
-    expect(e.heard).toBe(1)
+    expect(e.passes).toBe(1)
+  })
+  it('remembers a boundary until the stream has reached it', async () => {
+    const e = open({ text: 'This is all we know. But', complete: -1 })
+    await e.hearEarly()
+    e.advance()
+    e.pauseAt = null
+    expect(e.sent).toEqual([])
+    e.accept([word(' but', 2700), word(' there', 3000)])
+    e.advance()
+    expect(e.sent[0]).toBe('This is all we know')
+    expect(e.segmenter.text).toBe('but there')
+    await settled()
+    expect(e.sent.at(-1)).toBe('This is all we know.')
+    expect(e.passes).toBe(1)
+  })
+  it('ends only long captions at a comma', () => {
+    const text = 'We went to the old library, and there we met the others who'
+    for (const [step, sent] of [[500, []], [1000, ['we went to the old library']]] as const) {
+      const e = open({ text: '', complete: null })
+      e.segmenter.flush()
+      e.segmenter.push(text.toLowerCase().replace(',', '').split(' ').map((w, i) => word(` ${w}`, i * step)))
+      e.keep({ id: 1, to: 14_000, text, complete: null, compared: 0, audioMs: 14_000 })
+      e.advance()
+      expect(e.sent.slice(0, 1)).toEqual(sent)
+    }
+  })
+  it('hears the same speech only once', async () => {
+    const e = open({ text: 'This is all we know.', complete: 10 })
+    e.pauseAt = null
+    await e.probe()
+    // The pause began before the end of the audio that the probe has heard.
+    e.pauseAt = 2200
+    await e.hearEarly()
+    expect(e.assessed).toMatchObject({ text: 'This is all we know.', complete: 10 })
+    expect(e.passes).toBe(1)
   })
   it('confirms a probable sentence end as soon as the speaker has continued', async () => {
     for (const [complete, due] of [[6, true], [1, false]] as const) {

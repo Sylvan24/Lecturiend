@@ -69,9 +69,9 @@ export class Segmenter {
 
   /**
    * @param quiet duration of silence after the last word
-   * @param pauseMs duration that ends the caption, if a better estimate than the punctuation of the stream is available
+   * @param maxMs length at which the caption ends at any boundary
    */
-  next(quiet: number, pauseMs?: number): Cut | null {
+  next(quiet: number, maxMs = this.opt.maxMs): Cut | null {
     if (this.toks.length === 0) return null
     const start = this.toks[0].t0
 
@@ -81,11 +81,11 @@ export class Segmenter {
     }
 
     const last = this.toks[this.toks.length - 1]
-    if (quiet >= (pauseMs ?? (SENTENCE_END.test(this.text) ? this.opt.pauseMs * 0.6 : this.opt.pauseMs))) {
+    if (quiet >= (SENTENCE_END.test(this.text) ? this.opt.pauseMs * 0.6 : this.opt.pauseMs)) {
       return this.cut(this.toks.length - 1, 'pause')
     }
 
-    if (last.t1 - start > this.opt.maxMs) return this.cut(this.bestBreak(start), 'length')
+    if (last.t1 - start > maxMs) return this.cut(this.bestBreak(start), 'length')
     return null
   }
 
@@ -167,9 +167,14 @@ export function lastInnerSentenceEnd(text: string): number {
   return found
 }
 
+/** Positions directly after the commas and similar marks that are followed by more text, last one first. */
+export function innerClauseEnds(text: string): number[] {
+  return [...text.trimEnd().matchAll(/[,;:](?=\s)|[，；：](?=.)/gu)].map((m) => m.index + m[0].length).reverse()
+}
+
 /**
  * Finds the token after which the stream has to be cut to match a sentence end in another transcript of the same
- * audio. Returns -1 unless the words on both sides of the boundary agree.
+ * audio. Returns -1 unless the words on both sides of the boundary agree, also while the stream has not reached it yet.
  */
 export function locateBoundary(toks: Tok[], head: string, tail: string): number {
   const words: { w: string; tok: number }[] = []
@@ -186,13 +191,15 @@ export function locateBoundary(toks: Tok[], head: string, tail: string): number 
     [...s.matchAll(/[\u3040-\u30ff\u3400-\u9fff]|[^\P{L}\u3040-\u30ff\u3400-\u9fff]+|\p{N}+/gu)].map((m) => m[0].toLowerCase())
   const h = split(head)
   const t = split(tail)
-  if (h.length < 3 || t.length < 2) return -1
+  if (h.length < 3 || !t.length) return -1
   let best = -1
   let bestScore = 0
   for (let k = 1; k < words.length; k++) {
     // Allow both transcripts to diverge by a few words.
     const drift = Math.abs(k - h.length)
     if (drift > 3 + h.length * 0.2) continue
+    // A single word is evidence only if both transcripts contain it.
+    if (t.length === 1 && words[k].w !== t[0]) continue
     let score = 0
     for (let n = 1; n <= 3; n++) if (h[h.length - n] !== undefined && words[k - n]?.w === h[h.length - n]) score += n === 1 ? 2 : 1
     for (let n = 0; n < 3; n++) if (t[n] !== undefined && words[k + n]?.w === t[n]) score += n === 0 ? 2 : 1
