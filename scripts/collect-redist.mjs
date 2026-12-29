@@ -29,6 +29,7 @@ for (const [path, p] of shipped(lock)) {
 const MIT = readFileSync('LICENSE', 'utf8').split('\n').slice(4).join('\n')
 out += part('llama.cpp and ggml (MIT)', `Copyright (c) 2023-2026 The ggml authors\n\n${MIT}`)
 out += part('GCC runtime libraries (GPL-3.0 with GCC Runtime Library Exception)', 'transcribe.dll, lecturiend-helper.exe and lecturiend-translate.exe are built with MinGW-w64 and contain parts of libgcc and libstdc++.\nThe exception allows this without conditions on the program itself: https://www.gnu.org/licenses/gcc-exception-3.1.html')
+out += part('LLVM and MinGW-w64 runtime libraries (Apache-2.0 with LLVM exception; MinGW-w64 runtime license)', 'The libraries ggml-cpu-haswell.dll and ggml-cpu-alderlake.dll are built with llvm-mingw and contain parts of libc++, compiler-rt and the MinGW-w64 runtime.\nhttps://llvm.org/LICENSE.txt and https://github.com/mingw-w64/mingw-w64/blob/master/COPYING.MinGW-w64-runtime/COPYING.MinGW-w64-runtime.txt')
 // Components statically linked into the llama.cpp release, whose archive does not include their license texts.
 for (const [name, file] of [
   ['BoringSSL, part of llama.cpp (Apache-2.0)', 'boringssl'], ['cpp-httplib, part of llama.cpp (MIT)', 'cpp-httplib'], ['JSON for Modern C++, part of llama.cpp (MIT)', 'nlohmann-json'],

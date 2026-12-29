@@ -1,0 +1,158 @@
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+index edb900f..2c13e78 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -5,6 +5,7 @@
+ #include "ggml-backend.h"
+ #include "traits.h"
+ #include "ggml-cpu-impl.h"
++#include "lecturiend_cpu.h"
+ #include "ggml-impl.h"
+ #include "quants.h"
+ #include "ggml-threading.h"
+@@ -1335,6 +1336,10 @@ void ggml_compute_forward_mul_mat(
+         return;
+     }
+ 
++    if (lecturiend_mul_mat(params, dst)) {
++        return;
++    }
++
+     // If tiled is supported, it will execute the full op here and we return
+     if (ggml_compute_forward_mul_mat_tiled(params, dst)) {
+         return;
+@@ -2967,6 +2972,7 @@ struct ggml_cplan ggml_graph_plan(
+                         // Workspace for tiled (see tiled.h)
+                         cur = GGML_PAD(cur, 64);
+                         cur += ggml_tiled_wdata_size(n_tasks, node);
++                        cur = MAX(cur, lecturiend_wdata_size(node, n_tasks));
+                     } break;
+                 case GGML_OP_MUL_MAT_ID:
+                     {
+@@ -3290,7 +3296,7 @@ static inline bool ggml_graph_compute_poll_for_work(struct ggml_compute_state *
+ 
+     // This seems to make 0 ... 100 a decent range for polling level across modern processors.
+     // Perhaps, we can adjust it dynamically based on load and things.
+-    const uint64_t n_rounds = 1024UL * 128 * threadpool->poll;
++    const uint64_t n_rounds = threadpool->poll == LECTURIEND_POLL ? LECTURIEND_POLL : 1024UL * 128 * threadpool->poll;
+ 
+     for (uint64_t i=0; !ggml_graph_compute_thread_ready(state) && i < n_rounds; i++) {
+         // No new work. Keep polling.
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.cpp b/ggml/src/ggml-cpu/ggml-cpu.cpp
+index b7e35d1..9c09708 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.cpp
++++ b/ggml/src/ggml-cpu/ggml-cpu.cpp
+@@ -2,6 +2,7 @@
+ #include "ggml-backend-impl.h"
+ #include "ggml-cpu.h"
+ #include "repack.h"
++#include "lecturiend_cpu.h"
+ #include "traits.h"
+ #include "ggml-impl.h"
+ #include "amx/amx.h"
+@@ -107,8 +108,26 @@ struct ggml_backend_cpu_context {
+     void *              abort_callback_data;
+ 
+     bool                use_ref;  // use reference implementation
++
++    ggml_threadpool_t   own_pool;     // kept between graphs if the caller sets no pool
++    int                 own_threads;
+ };
+ 
++// A new pool for every graph costs up to 0.2 ms, which is as long as some of the graphs.
++static ggml_threadpool_t ggml_backend_cpu_pool(struct ggml_backend_cpu_context * ctx) {
++    if (ctx->threadpool != NULL || ctx->n_threads <= 1) {
++        return ctx->threadpool;
++    }
++    if (ctx->own_pool == NULL || ctx->own_threads != ctx->n_threads) {
++        ggml_threadpool_free(ctx->own_pool);
++        struct ggml_threadpool_params params = ggml_threadpool_params_default(ctx->n_threads);
++        params.poll      = LECTURIEND_POLL;
++        ctx->own_pool    = ggml_threadpool_new(&params);
++        ctx->own_threads = ctx->n_threads;
++    }
++    return ctx->own_pool;
++}
++
+ static const char * ggml_backend_cpu_get_name(ggml_backend_t backend) {
+     return "CPU";
+ 
+@@ -117,6 +136,7 @@ static const char * ggml_backend_cpu_get_name(ggml_backend_t backend) {
+ 
+ static void ggml_backend_cpu_free(ggml_backend_t backend) {
+     struct ggml_backend_cpu_context * cpu_ctx = (struct ggml_backend_cpu_context *)backend->context;
++    ggml_threadpool_free(cpu_ctx->own_pool);
+     delete[] cpu_ctx->work_data;
+     delete cpu_ctx;
+     delete backend;
+@@ -170,7 +190,7 @@ static enum ggml_status ggml_backend_cpu_graph_plan_compute(ggml_backend_t backe
+ static enum ggml_status ggml_backend_cpu_graph_compute(ggml_backend_t backend, struct ggml_cgraph * cgraph) {
+     struct ggml_backend_cpu_context * cpu_ctx = (struct ggml_backend_cpu_context *)backend->context;
+ 
+-    struct ggml_cplan cplan = ggml_graph_plan(cgraph, cpu_ctx->n_threads, cpu_ctx->threadpool);
++    struct ggml_cplan cplan = ggml_graph_plan(cgraph, cpu_ctx->n_threads, ggml_backend_cpu_pool(cpu_ctx));
+ 
+     if (cpu_ctx->work_size < cplan.work_size) {
+         delete[] cpu_ctx->work_data;
+@@ -230,6 +250,8 @@ ggml_backend_t ggml_backend_cpu_init(void) {
+     ctx->abort_callback      = NULL;
+     ctx->abort_callback_data = NULL;
+     ctx->use_ref             = false;
++    ctx->own_pool            = NULL;
++    ctx->own_threads         = 0;
+ 
+     ggml_backend_t cpu_backend = new ggml_backend {
+         /* .guid    = */ ggml_backend_cpu_guid(),
+@@ -683,6 +705,9 @@ static void * ggml_backend_cpu_get_proc_address(ggml_backend_reg_t reg, const ch
+     }
+ 
+     // threadpool - TODO:  move to ggml-base
++    if (strcmp(name, LECTURIEND_ACTIVE) == 0) {
++        return (void *)lecturiend_active;
++    }
+     if (strcmp(name, "ggml_threadpool_new") == 0) {
+         return (void *)ggml_threadpool_new;
+     }
+diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
+index 72dd3e6..298d4e3 100644
+--- a/ggml/src/ggml-cpu/ops.cpp
++++ b/ggml/src/ggml-cpu/ops.cpp
+@@ -1,4 +1,5 @@
+ #include "ops.h"
++#include "lecturiend_cpu.h"
+ 
+ #include "ggml-cpu.h"
+ #include "ggml-impl.h"
+@@ -527,6 +528,10 @@ void ggml_compute_forward_dup(
+         const ggml_compute_params * params,
+         ggml_tensor * dst) {
+ 
++    if (lecturiend_dup(params, dst)) {
++        return;
++    }
++
+     const ggml_tensor * src0 = dst->src[0];
+ 
+     if (src0->type == dst->type) {
+diff --git a/ggml/src/ggml-cpu/repack.cpp b/ggml/src/ggml-cpu/repack.cpp
+index f515c57..c52167b 100644
+--- a/ggml/src/ggml-cpu/repack.cpp
++++ b/ggml/src/ggml-cpu/repack.cpp
+@@ -17,6 +17,7 @@
+ #include <cstdio>  // for GGML_ASSERT
+ 
+ #include "repack.h"
++#include "lecturiend_cpu.h"
+ 
+ #if defined(__GNUC__)
+ #pragma GCC diagnostic ignored "-Woverlength-strings"
+@@ -5018,7 +5019,8 @@ static const ggml::cpu::tensor_traits * ggml_repack_get_optimal_repack_type(cons
+             #endif
+         }
+     } else if (cur->type == GGML_TYPE_Q4_K) {
+-        if (ggml_cpu_has_avx2()) {
++        // lecturiend_mul_mat is faster on the original layout, which can also stay in the mapped file
++        if (ggml_cpu_has_avx2() && !lecturiend_active()) {
+             if (cur->ne[1] % 8 == 0) {
+                 return &q4_K_8x8_q8_K;
+             }

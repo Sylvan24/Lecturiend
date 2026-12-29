@@ -74,7 +74,7 @@ function checkDependencies(dir) {
 
 function build() {
   // Each script ends immediately if its component is already present.
-  for (const s of ['fetch-runtime', 'build-translator', 'build-recognizer', 'collect-redist']) execFileSync(process.execPath, [`scripts/${s}.mjs`], { stdio: 'inherit' })
+  for (const s of ['fetch-runtime', 'build-translator', 'build-recognizer', 'build-cpu', 'collect-redist']) execFileSync(process.execPath, [`scripts/${s}.mjs`], { stdio: 'inherit' })
   rmSync(tree, { recursive: true, force: true })
   mkdirSync(tree, { recursive: true })
   cpSync('resources/llama', join(tree, 'llama'), { recursive: true })
@@ -90,6 +90,8 @@ function build() {
   if (unsafe.length) throw new Error(`unsuitable file names: ${unsafe.join(', ')}`)
   const said = JSON.parse(execFileSync(join(tree, 'llama/lecturiend-translate.exe'), ['--version'], { encoding: 'utf8' }))
   if (said.engine !== version || said.api !== info.engineApiVersion) throw new Error(`lecturiend-translate reports ${said.engine}; run "node scripts/build-translator.mjs"`)
+  // The build scripts keep the published libraries if a tool is missing. That is sufficient for development only.
+  for (const folder of ['llama', 'speech']) for (const v of ['alderlake', 'haswell']) if (!readFileSync(join(tree, folder, `ggml-cpu-${v}.dll`)).includes('lecturiend_active')) throw new Error(`${folder}/ggml-cpu-${v}.dll lacks the kernels; run "node scripts/build-cpu.mjs"`)
   const count = checkDependencies(tree)
   console.log(`engine ${version}: ${list(tree).length} files, ${count} library references resolved, ${tree}`)
 }

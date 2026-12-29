@@ -22,7 +22,7 @@
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run --dir tests",
-    "setup": "node scripts/fetch-runtime.mjs && node scripts/build-translator.mjs && node scripts/build-helper.mjs && node scripts/build-recognizer.mjs && node scripts/collect-redist.mjs",
+    "setup": "node scripts/fetch-runtime.mjs && node scripts/build-translator.mjs && node scripts/build-helper.mjs && node scripts/build-recognizer.mjs && node scripts/build-cpu.mjs && node scripts/collect-redist.mjs",
     "engine:build": "node scripts/engine.mjs build",
     "engine:package": "node scripts/engine.mjs package",
     "engine:verify": "node scripts/engine.mjs verify",
