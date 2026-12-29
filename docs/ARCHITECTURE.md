@@ -64,8 +64,8 @@ flowchart LR
 
 **The recording is the single source of truth.** Recorder and engine share only a file. Unprocessed audio remains on disk, so a slow
 computer causes delay but neither memory growth nor loss of audio. A replacement engine resumes after the last finished caption
-(`Store.resumePoint`). After two failures on the GPU without progress it continues on the processor; if that fails as well,
-recording continues alone. A session interrupted by an application crash is marked as incomplete and can be completed from the history.
+(`Store.resumePoint`). After repeated failures without progress it continues with Vulkan instead of CUDA, then on the processor; if that
+fails as well, recording continues alone. A session interrupted by an application crash is marked as incomplete and can be completed from the history.
 
 **Unresponsive processes are treated like crashed ones** (`session.ts`). Recorder and engine report every second. The recorder is replaced
 after 15 s without a report, the engine after 90 s (240 s while loading models), and the translation backend after 75 s without a
@@ -96,7 +96,8 @@ refines every sentence, and Qwen3-ASR 0.6B is consulted only if nano and stream 
 (`doubtful` in `engine.ts`). This step is omitted on battery power, with insufficient memory and during a backlog.
 
 **Early detection of sentence ends.** When a speaker does not pause, the refinement model reads the open text every four seconds, on a
-processor only if it is fast enough. Text of a completed sentence is reused as final text. On a processor, refinement also starts 0.2 s
+processor only if it is fast enough. Its result is kept (`heard`) until the stream has reached the same words, and compared again with every new word, so a boundary is
+used as soon as possible and the same audio is not decoded twice. A caption longer than 10 s may also end at a comma of this text; one without any usable boundary ends after 16 s. On a processor, refinement also starts 0.2 s
 into a pause, before the end of the sentence is confirmed (`earlyDue`).
 
 **A caption ends when the sentence is complete, not after a fixed pause.** The early second pass also reports how certain it is that the sentence is complete, as the
@@ -128,6 +129,25 @@ formats of the models used here (Q8_0, Q4_K, Q5_K, Q6_K, F16, F32):
 
 The results of the integer arithmetic are exactly those of ggml. `scripts/build-cpu.mjs` builds the libraries for AVX2 and AVX-VNNI. Processors with AVX-512 and those without AVX2 use the published libraries.
 
+## Computation on graphics cards
+
+Every engine uses graphics cards through Vulkan. For NVIDIA cards, an optional component adds the CUDA backend of ggml, once for each of the two ggml versions in use ([ENGINE.md](ENGINE.md)).
+
+**One card, several interfaces.** The same card appears as a Vulkan and as a CUDA device, with a different number and name in each library. `shared/cards.ts` combines the entries by the UUID of the card.
+A model is assigned a card and an interface (`Device`); the translator, which is a separate process, identifies the card by its PCI address. `lecturiend-helper` asks the driver for CUDA version and compute capability
+without any component, so the application knows whether a download would be useful.
+
+**Division of the work.** All models run on the graphics card if they fit into its free memory. With the same models and audio, no division between processor and graphics card needed less energy or was notably faster, because the card has to be awake in any case. If the memory is slightly too small, only the streaming model moves to the processor, where it keeps up with speech; the second pass and the
+translation, whose speed determines the delay of the final caption, stay on the card. Next, a smaller tier is used, and only then the second pass is omitted. The requirements in `TIERS` were measured for complete sessions.
+
+**Changes to the CUDA backend** (`native/cuda`):
+
+- cuBLAS, which is larger than the application, is not used. `gemm.cu` implements the products that ggml requests from it, with tensor cores where the card and the data type allow it. The runtime of CUDA is linked statically.
+- Kernels for data types and operations that no supported model contains are omitted, which reduces each library to less than half of its size and the time for loading it. Such operations are reported as unsupported.
+- Recurring computations are recorded as CUDA graphs and started with a single call instead of one per operation.
+
+Products of quantized weights (Q4_K, Q5_K, Q6_K, Q8_0) use integer arithmetic of the ordinary cores, not of the tensor cores. The interface therefore shows only the interface in use.
+
 ## Translation
 
 **Incremental verification.** `lecturiend-translate` receives the previous translation as a draft and verifies several tokens per step.
@@ -138,7 +158,8 @@ reused and is more accurate than background text in the prompt. Hy-MT3 is a dedi
 terminology; only terms that occur in the sentence are included.
 
 **Large numbers are converted by the application.** Chinese counts in units of ten thousand, English in units of one thousand, and the model often made mistakes between them: 三亿五千万 became "335 million".
-`numbers.ts` computes the conversion and passes it to the model like an entry of the glossary. Vague amounts, fractions and idioms are left to the model.
+`numbers.ts` computes the conversion and passes it to the model like an entry of the glossary. Vague amounts, fractions and idioms are left to the model. Chinese dates are converted in the same way, because a wrong
+month occurred once in the tests and would be a serious error.
 
 **Term lists.** `packs.ts` downloads the lists named in `shared/packs.ts`, and `pack-formats.ts` converts each publisher's format, removes annotations and omits everyday words, whose
 translation depends on the sentence. Lists are stored in the glossary table with the prefix `pack:` and marked `quiet`: they are used for translation only, because thousands of unspoken terms
@@ -183,7 +204,7 @@ and does not count simultaneous multithreading. The generation of single tokens 
 
 The result is stored in `%LOCALAPPDATA%\Lecturiend\profiles\runtime-profile.json`, never transmitted, and contains no serial numbers. The memory bandwidth is measured once, for about a second, when the computer
 is idle and on mains power; the first start does not wait for it. The configuration is created again if the processor, the memory, a graphics driver or the engine changes, if the file is damaged, or at the request of
-the user. After a lecture that could not keep up on the processor, a cautious one is used. Momentary values such as free memory, power source and backlog are not stored; planning and the pipeline read
+the user. After a lecture that could not keep up on the processor, a cautious one is used. The file also names the graphics card, its interfaces, the one in use and the required memory. Momentary values such as free memory, power source and backlog are not stored; planning and the pipeline read
 them continuously. The application changes neither the power plan nor other settings of the system.
 
 **Hardware in use.** The engine reports for every loaded model the device on which the library has placed it. The main process then lists the ggml libraries that the processes have actually loaded
@@ -230,5 +251,5 @@ composite every animation 240 times per second. Reduced motion and reduced trans
 
 ## Language choice
 
-Computationally intensive work runs in C and C++ on Vulkan or the processor; scheduling is implemented in TypeScript. In a 40 s real-time profile, the main
+Computationally intensive work runs in C and C++ on Vulkan, CUDA or the processor; scheduling is implemented in TypeScript. In a 40 s real-time profile, the main
 thread of the engine was idle for 96.5 % of the time. A native scheduler could therefore save at most about 3.5 % of one core.

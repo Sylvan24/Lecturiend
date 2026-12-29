@@ -12,6 +12,7 @@ Maintainers find the release steps in Chinese in [ENGINE_RELEASE.zh-CN.md](ENGIN
 | Recognition and translation control (`src/engine`), binding of the speech library | No | JavaScript in the integrity-protected archive of the application |
 | sherpa-onnx with ONNX Runtime (voice comparison) | No | Node.js addon that is bound to the binary interface of Electron |
 | `lecturiend-helper` (audio capture, decoding) | No | Recording must not depend on an updated component |
+| CUDA libraries for NVIDIA cards | No | Optional download that only some computers can use; see below |
 | Models | No | Already managed separately, each with its own checksum |
 
 To include another component, it must be a program or library with a stable interface that is loaded from an explicit path. Add it to `build()` in
@@ -56,6 +57,30 @@ cover signature, compatibility and the SHA-256 checksum of every file. If the bu
 6. Two interrupted activations, a failed test, damaged files or repeated crashes before the first completed session lead back to the previous engine. The user is informed, and the reason is written to the log.
 
 A running session is never interrupted. Without a network connection, only the check fails.
+
+## CUDA component
+
+Every engine supports graphics cards through Vulkan. For NVIDIA cards, an optional component adds two libraries (`llama/ggml-cuda.dll` and
+`speech/ggml-cuda.dll`), because speech recognition and translation use different versions of ggml. It is offered in the settings only on computers with such a card
+and is never downloaded without a decision of the user. Neither the CUDA Toolkit nor cuBLAS is required.
+
+| Property | Rule |
+| --- | --- |
+| Release | Additional files of the engine release: `cuda-manifest.json`, `cuda-manifest.sig` and the archive |
+| Signature | Same key as the engine, with a different prefix (`lecturiend-cuda-v1`), so that neither manifest is accepted as the other |
+| Compatibility | `requires` contains the checksums of the two `ggml-base.dll` files for which it was compiled. An engine with other files does not use it, and later engines with the same files do |
+| Requirements | Driver for CUDA 13.0 (580 or later) and compute capability 7.5 or later, as in GeForce RTX 20, 30, 40 and 50. Checked before the download. Only an RTX 4080 Laptop GPU was available for tests |
+| Storage | `%LOCALAPPDATA%\Lecturiend\cuda\<version>`. The folders of the engines are not modified |
+| Test | Both libraries compute once with the installed models before the component is used |
+
+If the component fails, the session continues with Vulkan and then on the processor. After failures in two consecutive runs it remains off until the driver or the
+component changes or the user selects *Retry*. Removing it restores the previous state completely.
+
+`npm run cuda:build` compiles both libraries from the pinned sources of the engine and the patches in `native/cuda`. It requires Visual Studio with C++, CMake and Ninja, downloads
+the compiler from NVIDIA with fixed checksums, and takes one to two hours. `CUDA_ARCHITECTURES=86-real` compiles for a single generation during development; such a package is not
+for publication. `npm run cuda:package` and `npm run cuda:verify` correspond to the commands of the engine and need its folder in `release/engine`.
+
+If `ggml-base.dll` of an engine changes, a new component is required. The engine workflow builds it with every engine release.
 
 ## Signing
 

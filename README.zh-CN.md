@@ -11,7 +11,7 @@
 
 [![许可证：MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![平台：Windows 11 x64](https://img.shields.io/badge/platform-Windows%2011%20x64-0078d4)
-![版本：0.3.0](https://img.shields.io/badge/version-0.3.0-blue)
+![版本：0.4.0](https://img.shields.io/badge/version-0.4.0-blue)
 
 <img src="docs/images/live-zh.webp" width="860" alt="浅色主题下带说话人标注的实时双语字幕">
 
@@ -96,6 +96,7 @@
 | **译文不闪烁** | 译文随句子生长，说完 **0.2 秒**定稿 | 基于 llama.cpp 自研 C++ 后端：以上一版译文为草稿，模型每步最多验证 24 个 token，**解码步数减少 53 %** |
 | **术语靠证据，不靠猜** | 未见过的讲座中，术语正确率 **57.9 % → 77.4 %** | 对同一段音频分别按“有这个术语”和“没有”解码，声音支持才写入 |
 | **没有独立显卡也能用** | 仅靠处理器即可实时字幕加翻译（在高性能处理器上停用显卡测得） | 增量翻译与静音检测，让处理器额外功耗**从 35 W 降到 24 W** |
+| **轻装上阵的 CUDA** | NVIDIA 显卡可选装 **82 MB** 组件，无需 CUDA Toolkit；出错时自动改用 Vulkan，听课不中断 | 自研矩阵运算代替庞大的 cuBLAS，去掉用不到的内核，运行时静态链接 |
 | **一小时录音约一分钟** | **53 分钟**录音 **55 秒**完成转写和翻译 | 批量解码，重叠片段按相同词拼接，多路并行翻译 |
 | **记得住声音** | 课间休息、重启甚至下一堂课，“老师”还是“老师” | 每段音频前附上声音样本，另一个模型同意后才显示名字 |
 | **识别崩溃，录音不断** | 强制结束识别进程后 **5.5 秒**字幕恢复，录音完整 | 录音在独立进程中运行，与识别之间只通过磁盘上的音频文件连接 |
@@ -203,6 +204,7 @@ flowchart TB
 - **最终译文延迟** 指从应用判定句子结束到显示最终译文的时间。
 - **额外功耗与能耗** 指处理器封装和 GPU 高于空闲状态的部分，由硬件计数器读取，不包括屏幕、内存和电源，也不是整机功耗。单次读数的不确定度为 1 至 1.5 W。
 - 第三行使用同一台笔记本的处理器测得，并非低配置电脑的实测结果。
+- **CUDA：** 以上数据用 Vulkan 测得。安装可选的 CUDA 组件后，同一块显卡上各语音模型的单独运算时间缩短 22 % 至 33 %，实时听课每小时音频的额外能耗从 10.1 Wh 降到 8.9 Wh。最终译文的等待时间变化不大，因为它主要取决于判断句子何时结束。
 
 音频条件较差时，识别准确率会下降。麦克风距离较远时错误率约增加一倍；在处理器上实时识别中文会议时，错误字符占 7 % 至 17 %。测量方法和更多结果见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)（英文）。
 
@@ -210,7 +212,7 @@ flowchart TB
 
 - Windows 11，64 位。未在 Windows 10 上测试。
 - 建议 16 GB 内存。空闲内存不足时，翻译会推迟到识别完成后进行。
-- 可选：显存不少于 4 GB 的 NVIDIA 显卡，驱动需支持 Vulkan。
+- 可选：显存不少于 4 GB 的 NVIDIA 显卡，驱动需支持 Vulkan。可选的 CUDA 组件需要 GeForce RTX 20 或更新的显卡，以及 580 或更新版本的驱动。
 - 模型占用 3 至 10 GB 磁盘空间，录音每小时约 110 MB。
 
 应用根据显卡和当前空闲的内存、显存自动选择档位。
@@ -218,19 +220,19 @@ flowchart TB
 | 档位 | 空闲显存 | 下载量，英语课程 | 下载量，中文课程 |
 | --- | --- | --- | --- |
 | 高质量 | 约 10 GB；16 GB 及以上的显卡才会自动选择 | 7.7 GB | 9.9 GB |
-| 均衡 | 约 6 GB | 4.5 GB | 6.6 GB |
-| 轻量 | 约 4 GB | 2.6 GB | 3.5 GB |
+| 均衡 | 约 5.6 GB；处理文件时 6.4 GB | 4.5 GB | 6.6 GB |
+| 轻量 | 约 3.3 GB | 2.6 GB | 3.5 GB |
 | 无独立显卡 | 不需要；建议 16 GB 内存 | 2.6 GB | 3.5 GB |
 
 开发和测试均在 Intel 处理器与 NVIDIA 显卡上进行。推理不使用集成显卡，AMD 硬件未经测试。
 
 ## 安装
 
-1. 从 [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.3.0) 下载 `Lecturiend-Setup-0.3.0.exe`。
-2. 将安装包的 SHA-256 与[发布说明](docs/releases/0.3.0.md)中的值比对：
+1. 从 [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.4.0) 下载 `Lecturiend-Setup-0.4.0.exe`。
+2. 将安装包的 SHA-256 与[发布说明](docs/releases/0.4.0.md)中的值比对：
 
    ```powershell
-   Get-FileHash .\Lecturiend-Setup-0.3.0.exe
+   Get-FileHash .\Lecturiend-Setup-0.4.0.exe
    ```
 
 3. 运行安装包，不需要管理员权限。安装包没有代码签名，Windows SmartScreen 可能显示警告。无需关闭任何安全功能。
@@ -290,7 +292,7 @@ npm run dev
 | --- | --- |
 | [使用说明](docs/USER_GUIDE.zh-CN.md) | [系统架构](docs/ARCHITECTURE.md) |
 | [更新日志](CHANGELOG.md)（英文） | [构建与发布](docs/BUILD.md) |
-| [发布说明](docs/releases/0.3.0.md) | [性能测试](docs/BENCHMARKS.md) |
+| [发布说明](docs/releases/0.4.0.md) | [性能测试](docs/BENCHMARKS.md) |
 | [许可证](docs/LICENSES.md)（英文） | [引擎更新](docs/ENGINE.md)，[发布指南](docs/ENGINE_RELEASE.zh-CN.md)（中文） |
 | | [参与贡献](CONTRIBUTING.md) |
 

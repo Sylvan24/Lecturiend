@@ -77,6 +77,33 @@ npm run engine:smoke
 
 产物位于 `release/engine/assets`：引擎压缩包、`engine-manifest.json`、`engine-manifest.sig`、`SHA256SUMS.txt`。
 
+## CUDA 组件
+
+NVIDIA 显卡的 CUDA 组件是引擎 Release 中的附加文件，使用同一把密钥、不同的用途标记。推送引擎标签后，工作流会先发布引擎，再编译（每个库可能需要数小时）、签名并上传组件。编译失败不影响引擎更新，软件会继续使用 Vulkan。
+
+也可以在本地完成。需要 Visual Studio 的 C++ 工具、CMake 和 Ninja，编译器会自动从 NVIDIA 下载并核对校验值：
+
+```powershell
+npm run engine:build
+```
+
+```powershell
+npm run cuda:build
+```
+
+```powershell
+npm run cuda:package
+```
+
+```powershell
+npm run cuda:verify
+```
+
+`cuda:package` 需要设置 `LECTURIEND_ENGINE_KEY_FILE`。产物位于 `release/cuda/assets`，全部上传到对应的 `engine-v*` Release，**清单 `cuda-manifest.json` 最后上传**，因为软件先查找它。
+
+- 组件与两个 `ggml-base.dll` 的校验值绑定。更换 llama.cpp 或 transcribe.cpp 版本后必须重新编译，并更新 `scripts/cuda.mjs` 中的提交号和 `native/cuda` 中的补丁。
+- 出现“NOT FOR PUBLICATION”表示只编译了部分显卡架构，不能发布。
+
 ## 发布主程序更新
 
 主程序与引擎使用同一把密钥，但签名内容带有不同的用途标记，不能互相冒用。主程序在本地构建和签名，不经过 GitHub：
@@ -89,7 +116,7 @@ npm run engine:smoke
 
 ## 用户如何更新
 
-设置 > 关于 > 引擎版本 > 检查更新 > 下载 > 重启并应用。正在听课或转写时不能重启应用更新。重启后软件会先试运行新引擎，失败则自动换回旧引擎。
+设置 > 关于 > 引擎版本 > 检查更新 > 下载 > 重启并应用。CUDA 组件在同一页面单独下载，不需要重启。正在听课或转写时不能重启应用更新。重启后软件会先试运行新引擎，失败则自动换回旧引擎。
 
 ## 引擎有问题时
 

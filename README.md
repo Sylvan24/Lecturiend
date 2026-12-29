@@ -11,7 +11,7 @@ Real-time captions and translation, entirely on your device.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![Platform: Windows 11 x64](https://img.shields.io/badge/platform-Windows%2011%20x64-0078d4)
-![Version: 0.3.0](https://img.shields.io/badge/version-0.3.0-blue)
+![Version: 0.4.0](https://img.shields.io/badge/version-0.4.0-blue)
 
 <img src="docs/images/live-en.webp" width="860" alt="Live bilingual captions with speaker labels in the dark theme">
 
@@ -105,6 +105,7 @@ Linux (Buzz), or shared notes for a team (Otter).
 | **Translation that does not flicker** | The translation grows with the sentence and is final **0.2 s** after it ends | Own C++ backend on llama.cpp: the previous translation becomes the draft, and the model verifies up to 24 tokens per step. **53 % fewer decoding steps** |
 | **Terms are proven, not guessed** | Correct glossary terms in unseen lectures: **57.9 % → 77.4 %** | Every candidate is decoded with and without the term against the same audio. The term is written only if the audio supports it |
 | **Works without a graphics card** | Live captions and translation on the processor alone, tested on a high-end processor with the graphics card unused | Incremental translation and silence detection lowered the additional processor power **from 35 to 24 W** |
+| **CUDA without the baggage** | Optional **82 MB** download for NVIDIA cards, no CUDA Toolkit. If it fails, the lecture continues with Vulkan | Own matrix kernels replace the large cuBLAS library, unused kernels are omitted, and the runtime is linked statically |
 | **An hour in about a minute** | **53 min** of recordings transcribed and translated in **55 s** | Batched decoding, overlapping segments joined at shared words, parallel translation contexts |
 | **It knows the voices** | "Teacher" remains "Teacher" after a break, a restart and in the next lecture | Voice samples precede every block of audio, and a second model must agree before a name is shown |
 | **A crash does not end the recording** | Captions continued **5.5 s** after the recognition process had been terminated, and the recording was complete | Recording runs in its own process. The audio file on disk is the only connection to recognition |
@@ -176,7 +177,7 @@ engine. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) describes the processes, th
 
 **Technology:** Electron, TypeScript, React, SQLite, C and C++, with [transcribe.cpp](https://www.npmjs.com/package/transcribe-cpp)
 (speech), [llama.cpp](https://github.com/ggml-org/llama.cpp) (translation) and [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
-(voice comparison). GPU inference uses Vulkan.
+(voice comparison). GPU inference uses Vulkan or, with an optional component for NVIDIA cards, CUDA.
 
 ## Models
 
@@ -221,6 +222,8 @@ tracking enabled. Such a short sample shows the behavior of the pipeline, not a 
 - **Additional power and energy** are the CPU package and GPU consumption above idle, read from hardware counters. They exclude
   the display, memory and power supply and are not the consumption of the whole computer. Single readings are uncertain by 1 to 1.5 W.
 - The third row used the processor of the same laptop. It is not a measurement of a low-end computer.
+- **CUDA:** these tables were measured with Vulkan. With the optional component, the speech models on their own need 22 to 33 % less time on the same card,
+  and live sessions 8.9 instead of 10.1 Wh per hour of audio. The waiting time for a final translation hardly changes, because it depends mostly on recognizing the end of a sentence.
 
 Difficult audio is recognized less accurately. A distant microphone roughly doubled the error rate, and live Chinese meetings on
 the processor had 7 to 17 % incorrect characters. Methods and further results are documented in
@@ -230,7 +233,8 @@ the processor had 7 to 17 % incorrect characters. Methods and further results ar
 
 - Windows 11, 64-bit. Windows 10 has not been tested.
 - 16 GB of memory recommended. With less free memory, translation is deferred until recognition has finished.
-- Optional: an NVIDIA graphics card with at least 4 GB of memory and a driver with Vulkan support.
+- Optional: an NVIDIA graphics card with at least 4 GB of memory and a driver with Vulkan support. The optional CUDA component
+  requires a GeForce RTX 20 or later and driver 580 or later.
 - 3 to 10 GB of disk space for models, and about 110 MB per hour of recording.
 
 The application selects a tier automatically from the graphics card and the memory that is currently free.
@@ -238,8 +242,8 @@ The application selects a tier automatically from the graphics card and the memo
 | Tier | Free video memory | Download, English lectures | Download, Chinese lectures |
 | --- | --- | --- | --- |
 | High quality | about 10 GB, selected automatically from 16 GB cards | 7.7 GB | 9.9 GB |
-| Balanced | about 6 GB | 4.5 GB | 6.6 GB |
-| Light | about 4 GB | 2.6 GB | 3.5 GB |
+| Balanced | about 5.6 GB; 6.4 GB for files | 4.5 GB | 6.6 GB |
+| Light | about 3.3 GB | 2.6 GB | 3.5 GB |
 | No graphics card | none; 16 GB of main memory recommended | 2.6 GB | 3.5 GB |
 
 Development and testing took place on Intel processors and NVIDIA graphics. Integrated graphics are not used for inference, and
@@ -247,11 +251,11 @@ AMD hardware has not been tested.
 
 ## Installation
 
-1. Download `Lecturiend-Setup-0.3.0.exe` from [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.3.0).
-2. Compare the SHA-256 checksum of the installer with the value in the [release notes](docs/releases/0.3.0.md):
+1. Download `Lecturiend-Setup-0.4.0.exe` from [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.4.0).
+2. Compare the SHA-256 checksum of the installer with the value in the [release notes](docs/releases/0.4.0.md):
 
    ```powershell
-   Get-FileHash .\Lecturiend-Setup-0.3.0.exe
+   Get-FileHash .\Lecturiend-Setup-0.4.0.exe
    ```
 
 3. Run the installer. Administrator rights are not required. The installer is not code-signed, so Windows SmartScreen may display a
@@ -319,7 +323,7 @@ need encryption.
 | --- | --- |
 | [User guide](docs/USER_GUIDE.md) | [Architecture](docs/ARCHITECTURE.md) |
 | [Changelog](CHANGELOG.md) | [Building and releasing](docs/BUILD.md) |
-| [Release notes](docs/releases/0.3.0.md) | [Benchmarks](docs/BENCHMARKS.md) |
+| [Release notes](docs/releases/0.4.0.md) | [Benchmarks](docs/BENCHMARKS.md) |
 | [Licenses](docs/LICENSES.md) | [Engine updates](docs/ENGINE.md) |
 | | [Contributing](CONTRIBUTING.md) |
 

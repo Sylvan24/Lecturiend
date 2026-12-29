@@ -142,12 +142,66 @@ Measured on mains power; the effect on the battery life was not measured.
 
 **Loading without a graphics card:** the translation backend is ready after 0.3 instead of 0.5 s and uses 40 MB less memory.
 
+## Version 0.4.0 with CUDA
+
+GeForce RTX 4080 Laptop GPU (12 GB, driver 621.47), balanced tier. The card also drives the display and never sleeps, so the cost of waking it is not included. Other NVIDIA cards were not available.
+
+**Models on their own**, the same files and audio, median time in ms:
+
+| Model | Audio | Vulkan | CUDA |
+| --- | --- | --- | --- |
+| Nemotron 3.5 ASR Streaming 0.6B | 20 s | 566 | 421 |
+| Cohere Transcribe 2.0 | 30 s | 353 | 241 |
+| Cohere Transcribe 2.0 nano | 30 s | 188 | 126 |
+| Qwen3-ASR 1.7B | 28 s | 839 | 654 |
+| Qwen3-ASR 0.6B | 28 s | 510 | 384 |
+
+The recognized texts agree. Translation does not become faster with the small model: Hy-MT3 1.8B Q4 reads 9700 and 9400 tokens per second (prompts of 128 tokens) and writes 230 and 227. The 7B model reads 3337 and 3999, and writes 70.5
+and 69.6. The first computation after the installation takes 14 s with Vulkan, because the driver compiles its programs, and 0.3 s with CUDA.
+
+**Division of the work**, 55 s of a conference talk in real time, three runs, median [range]. Final word error rate 3.1 % in the first three rows:
+
+| | End of the spoken sentence to the final translation, median / 95th percentile | Additional power, CPU package + GPU | Additional energy per hour of audio |
+| --- | --- | --- | --- |
+| Everything with Vulkan | 0.81 / 3.8 s | 4.4 + 5.8 W | 10.1 Wh [9.4 to 11.5] |
+| Everything with CUDA | 0.85 / 5.0 s | 3.5 + 5.5 W | 8.9 Wh [8.8 to 8.9], two valid runs |
+| Streaming model on the processor, rest with CUDA | 0.88 / 3.8 s | 7.3 + 4.1 W | 11.1 Wh |
+| Everything on the processor, smaller models | 1.35 / 5.7 s | about 11 + 0 W | not comparable |
+
+- CUDA shortens the time from the end of a caption to its final version from 274 to 205 ms, but the median from the end of a sentence hardly changes, because it is determined by the recognition of the sentence end.
+- The higher 95th percentile with CUDA is one sentence that is correctly not divided in this case.
+- Moving models to the processor did not save energy. It is done only if the memory of the card is not sufficient.
+
+**Version 0.3.0 and 0.4.0**, 75 s of an English talk that was not used for tuning, three runs in alternation, median [range]. Other programs used the graphics card, so energy could not be compared:
+
+| | 0.3.0, Vulkan | 0.4.0, Vulkan | 0.4.0, CUDA |
+| --- | --- | --- | --- |
+| End of the spoken sentence to the final translation, median, s | 1.26 [1.22 to 1.99] | 1.16 [1.08 to 1.18] | 1.10 [1.09 to 1.10] |
+| The same, 95th percentile, s | 6.1 [6.1 to 15.8] | 6.1 [6.0 to 6.1] | 5.9 [5.8 to 5.9] |
+| Caption cut to its final version, median, ms | 232 | 98 | 110 |
+| Audio heard by the second pass per second of audio, s | 3.4 | 2.7 | 2.6 |
+| Computing time of the second pass per second of audio, ms | 77 | 62 | 49 |
+| Incorrect words, live / final, % | 5.9 / 2.9 | 5.9 / 2.9 | 5.9 / 2.9 |
+| BLEU / chrF | 56.2 / 49.3 | 55.9 / 47.4 | 55.2 / 47.0 |
+
+In 102 s of read Chinese sentences, both versions had 4.1 % incorrect characters.
+
+**Without a graphics card**, three other English talks, 55 to 90 s each: the second pass heard 2.2 to 2.6 instead of 2.7 to 3.3 s per second of audio, and the median from the end of a sentence to its final translation was 2.0 to 2.4 instead of 2.4 to 2.6 s.
+44 instead of 41 of 557 words were incorrect. Short parts of divided sentences give the small model less context. The translation scored higher in all three recordings (chrF 48.6 to 49.3, 38.6 to 41.0 and 41.0 to 43.6).
+
+**Translation models**, 87 sentences in `bench/lectures.json`, translated correctly into Chinese / English, and time per sentence with CUDA: Hy-MT3 1.8B Q4 46 of 47 / 38 of 40, 109 ms; 1.8B Q8 46 / 38, 122 ms; 7B Q4 45 / 40, 268 to 290 ms.
+The largest model is not generally better, so the selection for each tier is unchanged.
+
+**Graphics memory of a session**, peak above the other programs: light 3.6 GB with Vulkan, 3.3 GB with CUDA, and 2.4 GB with the streaming model on the processor; balanced 5.2 and 5.1 GB; balanced for files 6.0 and 5.2 GB.
+
 ## Speakers
 
 In files with one distant microphone and four to seven participants, 7 to 24 % of the words were attributed to the wrong speaker or to none (ten meetings). Live sessions are less
 accurate; a second transcription improves the result.
 
 ## Memory
+
+Values of an earlier version. For sessions of version 0.4.0 see above.
 
 | Video memory, peak | With refinement | Without |
 | --- | --- | --- |

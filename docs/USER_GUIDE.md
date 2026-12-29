@@ -2,14 +2,14 @@
 
 **English** | [简体中文](USER_GUIDE.zh-CN.md)
 
-This guide applies to version 0.3.0.
+This guide applies to version 0.4.0.
 
 ## Installation
 
-1. Compare the SHA-256 checksum of the installer with the [release notes](releases/0.3.0.md):
+1. Compare the SHA-256 checksum of the installer with the [release notes](releases/0.4.0.md):
 
    ```powershell
-   Get-FileHash .\Lecturiend-Setup-0.3.0.exe
+   Get-FileHash .\Lecturiend-Setup-0.4.0.exe
    ```
 
 2. Run the installer. Administrator rights are not required, and any installation folder can be selected. The installer is not code-signed, so Windows may display
@@ -41,8 +41,12 @@ power minus the idle power before the start. Start the application at least ten 
 A considerably higher processor load of other programs is deducted, but their graphics load is included. Select the value for details and for what it covers. The display can be
 turned off in *Settings*. On computers without the required counters it does not appear.
 
-**Hardware in use.** While models are loaded, the title bar also shows whether they run on the processor or the graphics card, and with which instruction set or interface, for example *CPU · AVX-VNNI* or *GPU · Vulkan*.
+**Hardware in use.** While models are loaded, the title bar also shows whether they run on the processor or the graphics card, and with which instruction set or interface, for example *CPU · AVX-VNNI*, *GPU · Vulkan*, *GPU · CUDA* or, if the models are divided, *CPU + CUDA*.
 The details list every model separately. The information comes from the running processes, so it also changes when Lecturiend has to move from the graphics card to the processor.
+
+**CUDA for NVIDIA cards.** With a GeForce RTX 20, 30, 40 or 50 or a comparable card, *Settings* offers an additional component. It makes recognition and translation faster than with Vulkan and is optional:
+without it everything works as before. It requires a graphics driver of version 580 or later, but no other software from NVIDIA. Lecturiend tests the component on your card before using it. If it fails later, the lecture
+continues with Vulkan. *Remove* deletes it completely.
 
 **Hardware configuration.** Lecturiend detects the processor, memory and graphics card and chooses the number of computing threads accordingly. The configuration is stored only on this computer and is renewed when the hardware or a driver
 changes. *Settings > Detect again* discards it and measures again. A performance level that you have selected yourself is not changed.

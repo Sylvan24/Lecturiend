@@ -25,6 +25,14 @@ the list of all parts with versions (`release/Lecturiend-<version>.cdx.json`, Cy
 | GCC runtime, linked into three programs | GPL-3.0 with GCC Runtime Library Exception, which imposes no conditions on the application |
 | Microsoft Visual C++ Runtime | Redistributable under the terms of Visual Studio |
 
+The optional CUDA component is not part of the installer. Its archive contains its own notices:
+
+| Part | License |
+| --- | --- |
+| ggml with its CUDA backend (modified by `native/cuda`) | MIT |
+| CUB, in some kernels | BSD-3-Clause |
+| CUDA runtime, linked statically | Redistributable as part of an application under the EULA of the CUDA Toolkit (attachment A) |
+
 None of these licenses requires disclosure of the Lecturiend source code or restricts its use.
 
 ## Models

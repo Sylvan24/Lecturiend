@@ -3,6 +3,35 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org).
 
+## [0.4.0] - Unreleased
+
+Contains engine 1.3.0.
+
+### Added
+
+- Optional CUDA component for NVIDIA cards (GeForce RTX 20 to 50 and comparable ones). Recognition and translation are faster than with Vulkan. It is downloaded only on request, signed like the engine, tested before use, and needs no other software from NVIDIA
+- If the models do not fit completely into the memory of the graphics card, the streaming model runs on the processor and the second recognition pass remains active
+- The display of the hardware in use distinguishes CUDA, Vulkan and models that are divided between processor and graphics card
+
+### Changed
+
+- Long sentences are divided at a comma instead of at an arbitrary position, and the end of a sentence is found earlier when the speaker does not pause. The second pass hears the same audio less often
+- The required graphics memory was measured again. Cards with 4 and 6 GB now use the second recognition pass in live sessions
+- If other programs use much graphics memory, a smaller installed tier with the second pass is preferred to a larger one without it
+
+### Fixed
+
+- One graphics card could appear as two devices if a library offered several interfaces to it
+- Chinese dates are converted by the application, because the month was occasionally translated incorrectly
+
+## [Engine 1.3.0] - Unreleased
+
+Update of the engine for version 0.2.0 and later.
+
+### Added
+
+- The translation backend can use the CUDA component of version 0.4.0 of the application, and selects the graphics card by its address instead of its number
+
 ## [0.3.0] - 2026-12-29
 
 Contains engine 1.2.0.
