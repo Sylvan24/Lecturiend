@@ -341,6 +341,9 @@ int main(int argc, char ** argv) {
     // After each step the OpenMP workers spin while waiting for the next one, 200 ms by default. Requests are short
     // and pauses are long here, so most of that time would be wasted energy.
     if (!getenv("KMP_BLOCKTIME")) _putenv_s("KMP_BLOCKTIME", "1");
+    // Without this, the Vulkan backend loads the drivers of all graphics cards, which takes 0.2 s and 40 MB and can wake a
+    // card that Windows has switched off.
+    if (arg[2] == "cpu") SetEnvironmentVariableA("VK_LOADER_DRIVERS_DISABLE", "*");
     ggml_backend_load_all();
     llama_backend_init();
     static Translator t;

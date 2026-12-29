@@ -15,7 +15,7 @@ const VAD_BLOCK = 512
 const SLEEP_AFTER_MS = 1500
 /** Silence that is treated as a pause. */
 const PAUSE_FROM_MS = 224
-/** Shortest delay between the start of a word and its token. */
+/** Audio after the last word that belongs to the caption. */
 const CLOSING_MS = 200
 /** The recognizer may emit the first word after a pause this long before the detector reports speech. */
 const ONSET_MS = 120
