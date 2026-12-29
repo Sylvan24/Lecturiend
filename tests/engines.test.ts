@@ -147,6 +147,25 @@ describe('engine update', () => {
     // Only the last version that worked is kept.
     expect([existsSync(join(dir, '1.0.1')), existsSync(join(dir, '1.0.2'))]).toEqual([false, true])
   })
+  it('does not offer the engine that is being activated', async () => {
+    publish('1.0.1')
+    await update(await start())
+    let finish = (): void => {}
+    let reached = (): void => {}
+    const testing = new Promise<void>((r) => (reached = r))
+    const m = new EngineManager({
+      dir, bundled, host, keys: [trusted.key], releases: `${base}/releases`, assets: `${base}/assets/`, fetch,
+      test: () => (reached(), new Promise<void>((r) => (finish = r))), log: () => {}, onChange: () => {}, onRollback: () => {}
+    })
+    const booted = m.boot()
+    await testing
+    // The user selects "Check for updates" while the new engine is still being tested, twice.
+    const checks = [m.check(), m.check()]
+    await new Promise((r) => setTimeout(r, 200))
+    finish()
+    await Promise.all([booted, ...checks])
+    expect(m.status).toMatchObject({ version: '1.0.1', update: { state: 'latest' } })
+  })
   it('does nothing without a trusted key', async () => {
     publish('1.0.1')
     const m = await start({ keys: [] })

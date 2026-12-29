@@ -395,6 +395,8 @@ export class EngineManager {
     if (!this.opt.keys.length || this.abort || ['checking', 'ready'].includes(this.update.state)) return
     this.show({ state: 'checking' })
     this.offer = null
+    // The activation of an installed engine takes several seconds. Before its end, that engine would be offered again.
+    await this.ready
     try {
       const releases = await listReleases(this.opt.fetch, this.opt.releases)
       const found = engineVersions(releases, this.opt.host.appVersion).filter((v) => compareVersions(v, this.current.version) > 0)
