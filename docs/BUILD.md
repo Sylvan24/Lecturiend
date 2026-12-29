@@ -24,9 +24,14 @@ npm run dev
 | `build-translator.mjs` | Compiles `lecturiend-translate.exe` |
 | `build-helper.mjs` | Compiles `lecturiend-helper.exe` |
 | `build-recognizer.mjs` | Builds transcribe.cpp with `native/transcribe.patch` |
+| `build-cpu.mjs` | Builds the processor libraries for AVX2 and AVX-VNNI with the kernels in `native/ggml`, and tests them |
 | `collect-redist.mjs` | Collects the Visual C++ runtime and third-party license texts |
 
-Repeat the setup after every `npm ci`, which restores the published speech library.
+Repeat the setup after every `npm ci`, which restores the published speech libraries.
+
+`build-cpu.mjs` downloads its compiler (llvm-mingw, 190 MB, pinned by checksum) to `.dev/bin` once. Files named `KERNELS` contain checksums of the inputs and the results, so a changed source,
+patch or library leads to a new build. The test compares every kernel with the implementation of ggml or with double precision. Libraries whose instructions the build computer lacks are
+reported as not tested. `node scripts/build-cpu.mjs check` repeats only the test.
 
 ## Verification
 
@@ -45,7 +50,7 @@ node scripts/smoke.mjs
 `release/` then contains the installer, `SHA256SUMS.txt` and a CycloneDX bill of materials. Nothing is uploaded. `smoke.mjs` starts the packaged
 application and verifies the native libraries.
 
-Builds are repeatable but not bit-identical. All dependencies are pinned (`package-lock.json`, `fetch-runtime.mjs`, `build-recognizer.mjs`,
+Builds are repeatable but not bit-identical. All dependencies are pinned (`package-lock.json`, `fetch-runtime.mjs`, `build-recognizer.mjs`, `build-cpu.mjs`,
 `catalog.ts`), but the compilers are those of the build computer, and the installer contains timestamps.
 
 ### Testing next to an installed version

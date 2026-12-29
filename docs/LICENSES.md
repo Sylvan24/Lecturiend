@@ -17,9 +17,10 @@ the list of all parts with versions (`release/Lecturiend-<version>.cdx.json`, Cy
 | Character maps in PDF.js | BSD-3-Clause (Adobe) |
 | sherpa-onnx | Apache-2.0 |
 | ONNX Runtime, in sherpa-onnx | MIT |
-| llama.cpp | MIT |
+| llama.cpp (processor libraries modified by `native/ggml`) | MIT |
 | In llama.cpp: BoringSSL; cpp-httplib, JSON for Modern C++, rotate-bits; Wuffs; xxHash; subprocess.h, SHA-1, SHA-256 | Apache-2.0; MIT; Apache-2.0 or MIT; BSD-2-Clause; public domain |
 | LLVM OpenMP runtime | Apache-2.0 with LLVM exception |
+| LLVM and MinGW-w64 runtimes, linked into two processor libraries each | Apache-2.0 with LLVM exception; MinGW-w64 runtime license |
 | miniaudio, stb_vorbis | Public domain, or MIT-0 and MIT |
 | GCC runtime, linked into three programs | GPL-3.0 with GCC Runtime Library Exception, which imposes no conditions on the application |
 | Microsoft Visual C++ Runtime | Redistributable under the terms of Visual Studio |

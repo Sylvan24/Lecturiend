@@ -1,12 +1,12 @@
 {
-  "engineVersion": "1.0.0",
+  "engineVersion": "1.1.0",
   "engineApiVersion": 1,
   "minimumAppVersion": "0.2.0",
   "maximumAppVersion": null,
   "supportedBackends": ["vulkan", "cpu"],
   "supportedModelFormats": ["gguf"],
   "releaseNotes": {
-    "zh": "随 Lecturiend 0.2.0 提供的引擎。",
-    "en": "Engine supplied with Lecturiend 0.2.0."
+    "zh": "提高在处理器上进行识别和翻译的速度，并降低能耗（需要支持 AVX2 的处理器）。",
+    "en": "Faster recognition and translation on the processor with lower energy consumption (requires a processor with AVX2)."
   }
 }

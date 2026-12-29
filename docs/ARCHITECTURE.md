@@ -110,6 +110,18 @@ sentences wait for translation, the newest is processed first. After the end of 
 `native/transcribe.patch` adds it: text is decoded without boosting, and each candidate position is then scored with and without the term, supported by the acoustic similarity to earlier instances. `scripts/build-recognizer.mjs` builds the library from pinned
 source. Without a compiler, the published library is used and terms are restored from the streaming transcript (`restoreTerms`).
 
+## Computation on the processor
+
+The published ggml libraries multiply one row of weights with one or a few vectors and then add the lanes of every result. `native/ggml/lecturiend_cpu.cpp` replaces this for the
+formats of the models used here (Q8_0, Q4_K, Q5_K, Q6_K, F16, F32):
+
+- **Several vectors:** the vectors are interleaved, so that each lane of a register belongs to one result. Four rows and sixteen vectors are computed together, with AVX-VNNI where available and with AVX2 otherwise.
+- **One vector**, as in the generation of text: codes stay in registers, and the weights are requested ahead of the hardware prefetcher. The speed is then limited by the memory.
+- **Weights stay as they are in the model file.** F16 and Q8_0 weights that used to be widened to F32 when loading are multiplied directly, which reads a half or a quarter of the memory.
+- **Threads** are kept between computations, and rows are handed out on demand, because the cores of hybrid processors differ in speed. Threads are not bound to cores: Windows already prefers the fast ones.
+
+The results of the integer arithmetic are exactly those of ggml. `scripts/build-cpu.mjs` builds the libraries for AVX2 and AVX-VNNI. Processors with AVX-512 and those without AVX2 use the published libraries.
+
 ## Translation
 
 **Incremental verification.** `lecturiend-translate` receives the previous translation as a draft and verifies several tokens per step.

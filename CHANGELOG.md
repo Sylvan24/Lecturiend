@@ -3,6 +3,15 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org).
 
+## [Engine 1.1.0] - 2026-12-29
+
+Update of the engine for version 0.2.0 and later. Install it under *Settings > Check for updates* of the engine.
+
+### Changed
+
+- Recognition and translation on the processor are faster and use less energy, on processors with AVX2 or AVX-VNNI. The models, the settings and the use of a graphics card are unchanged
+- The translation model starts faster and needs less memory, because its weights are no longer rearranged when it is loaded
+
 ## [0.2.1] - 2026-12-25
 
 ### Fixed

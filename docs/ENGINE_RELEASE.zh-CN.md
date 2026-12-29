@@ -27,6 +27,7 @@
 1. **修改引擎。** 可单独更新的内容：
    - llama.cpp 版本：同时修改 `scripts/fetch-runtime.mjs` 中的 `BUILD`、`SHA256`，以及 `scripts/build-translator.mjs` 中的 `FOR` 和头文件校验值
    - `native/lecturiend_translate.cpp`、`native/transcribe.patch`
+   - `native/ggml` 中的处理器计算内核。更换 llama.cpp 或 transcribe.cpp 版本时，同时修改 `scripts/build-cpu.mjs` 中的提交号，并更新 `native/ggml` 中对应的补丁
 2. **提高版本号。** 修改 `engine.json` 中的 `engineVersion` 和中英文 `releaseNotes`。`minimumAppVersion` 是能使用该引擎的最低软件版本，通常不用改。
 3. **本地构建并试用：**
 

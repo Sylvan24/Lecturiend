@@ -89,6 +89,27 @@ Complete recordings, balanced tier unless stated otherwise:
 | Term list of the matching subject, chrF of the translation | 416 sentences of the evaluation set, reference text as input | 50.80 | 51.74 |
 | Term lists of unrelated subjects, chrF of the translation | Same sentences | 50.80 | 49.91 |
 
+## Engine 1.1.0 on the processor
+
+Engine 1.0.0 and 1.1.0 in alternation on the same laptop (Core i9-13980HX, package limited to about 30 W by the system, 5 threads per model, no graphics card used), median of four runs.
+60 s of conference talks, 16 sentences with live drafts. Other programs used part of the processor.
+
+| | 1.0.0 | 1.1.0 |
+| --- | --- | --- |
+| Live recognition, multiple of real time | 6.4 | 9.4 |
+| Refinement of a sentence, median / 95th percentile | 517 / 558 ms | 255 / 271 ms |
+| File recognition, multiple of real time | 11.6 | 21.1 |
+| Translation, tokens read / written per second | 116 / 20.7 | 215 / 28.4 |
+| Draft of the live translation, median / 95th percentile | 299 / 1311 ms | 220 / 745 ms |
+| Processor package energy per second of audio: live recognition / file | 4.8 / 2.7 J | 3.3 / 1.6 J |
+| Working memory of the translation backend, peak | 2.1 GB | 1.7 GB |
+
+- **Complete live sessions** at real-time speed, one run of 90 s each: the final caption appeared 0.87 s instead of 1.35 s (English) and 0.45 s instead of 1.94 s (Chinese) after the sentence had been cut, median.
+- **Accuracy**, recordings not used for tuning: WER of 10 min of English talks unchanged (live 10.1 %, refined 7.2 %), character error rate of 11.5 min of Chinese 17.2 to 17.0 % live and 6.9 % refined in both
+  versions. BLEU of 100 sentences into Chinese 54.1 to 55.2, of 80 sentences into English 24.3 to 24.4.
+- **AVX2 without AVX-VNNI**, simulated on the same processor: live recognition 6.3 to 8.0, translation 94 / 19.6 to 154 / 26.4 tokens per second, one run.
+- The energy is that of the processor package, not of the computer, and includes other programs. The effect on other processors was not measured. Processors with AVX-512 use unchanged libraries.
+
 ## Speakers
 
 In files with one distant microphone and four to seven participants, 7 to 24 % of the words were attributed to the wrong speaker or to none (ten meetings). Live sessions are less
