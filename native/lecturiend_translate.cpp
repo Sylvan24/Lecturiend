@@ -216,6 +216,7 @@ class Translator {
             ggml_threadpool_params p = ggml_threadpool_params_default(n);
             for (int c : cores) p.cpumask[c] = true;
             p.poll = 0;
+            p.paused = true; // resuming a pool also moves the calling thread to its cores
             return make(&p);
         };
         frugal_threads_ = std::min<int>((int) frugal.size(), std::max(threads, 4));
