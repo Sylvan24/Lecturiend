@@ -61,7 +61,8 @@ The regular installer replaces an existing installation. Use a separate identity
 npx electron-builder --win nsis --publish never -c.appId=io.github.sylvan24.lecturiend.selftest "-c.productName=Lecturiend Selftest" -c.directories.output=.dev/selftest
 ```
 
-Start the application with `LECTURIEND_USER_DATA` set to a separate folder.
+**Always** start the application with `LECTURIEND_USER_DATA` set to a separate folder. The test identity separates only the installation; without the variable, the application uses the real profile and data.
+Builds with `LECTURIEND_ENGINE_TEST` refuse to start without it.
 
 ## Environment variables
 
@@ -90,10 +91,12 @@ the repository. Results are only comparable if no other program uses the GPU or 
 2. Check the affected functions in the application, and update the known limitations in the release notes.
 3. Commit, wait for CI, build the installer and verify it with `scripts/smoke.mjs`.
 4. If the native components have changed since the last engine release, increase `engineVersion` in `engine.json` before the build.
-5. After approval by the project owner: create the tag `v<version>` and publish the release with the installer built and tested in step 3, its checksums and its bill of materials.
+5. Describe the version in `app-release.json`: release notes in both languages, which the application displays, and the oldest version that may be updated directly.
+6. Sign the update: set `LECTURIEND_ENGINE_KEY_FILE` to the private key during `npm run dist`, which then also creates `app-manifest.json` and `app-manifest.sig`. Without a key, the release can only be installed manually.
+7. After approval by the project owner: create the tag `v<version>` and publish the release with the installer built and tested in step 3, its checksums, its bill of materials and both manifest files.
 
 The update check reads the list of GitHub releases without credentials. Final versions are offered only final versions, pre-releases are also offered newer
-pre-releases. It opens the release page; the application never downloads or executes installers. Tags beginning with `engine-v` belong to the engine, which has a
+pre-releases. A release with a signed manifest is downloaded and installed from within the application; for any other release, the page is opened in the browser. Tags beginning with `engine-v` belong to the engine, which has a
 separate release procedure ([ENGINE.md](ENGINE.md)). Never mark an engine release as the latest release.
 
 **Code signing.** The installer is distributed without a code signature. Users verify it with the published SHA-256 checksum.

@@ -22,6 +22,8 @@ import { AppUpdater } from './updates'
 /** Release source and key of a local test server. Null unless the build was configured for tests of the update. */
 declare const __ENGINE_TEST__: { key: string; releases: string; assets: string } | null
 const test = __ENGINE_TEST__
+/** Such a build must never work on real data. An installation with another name still uses the same profile. */
+export const needsProfile = test !== null && !process.env.LECTURIEND_USER_DATA
 
 const run = promisify(execFile)
 const REPOSITORY = 'Sylvan24/Lecturiend'

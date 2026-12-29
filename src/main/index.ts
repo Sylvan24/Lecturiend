@@ -15,7 +15,7 @@ import { Translator } from '../engine/translator'
 import { inspect } from './acceleration'
 import { MEDIA_EXTENSIONS } from './decode'
 import { ask } from './dialogs'
-import { createEngines, createProfiles, createUpdater, helper, speechFolder } from './engine-setup'
+import { createEngines, createProfiles, createUpdater, helper, needsProfile, speechFolder } from './engine-setup'
 import { render } from './exporters'
 import { cardOf, detectHardware } from './hardware'
 import { log, logDir } from './log'
@@ -33,6 +33,7 @@ import { applyOverlay, applyTheme, closeForGood, createMain, look, mainWindow, o
 
 const run = promisify(execFile)
 
+if (needsProfile) process.exit(1)
 if (process.env.LECTURIEND_USER_DATA) app.setPath('userData', resolve(process.env.LECTURIEND_USER_DATA))
 // The running instance owns the data. This one must exit before accessing any of it.
 const first = app.requestSingleInstanceLock()
