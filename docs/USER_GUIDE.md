@@ -2,14 +2,14 @@
 
 **English** | [简体中文](USER_GUIDE.zh-CN.md)
 
-This guide applies to version 0.2.2.
+This guide applies to version 0.3.0.
 
 ## Installation
 
-1. Compare the SHA-256 checksum of the installer with the [release notes](releases/0.2.2.md):
+1. Compare the SHA-256 checksum of the installer with the [release notes](releases/0.3.0.md):
 
    ```powershell
-   Get-FileHash .\Lecturiend-Setup-0.2.2.exe
+   Get-FileHash .\Lecturiend-Setup-0.3.0.exe
    ```
 
 2. Run the installer. Administrator rights are not required, and any installation folder can be selected. The installer is not code-signed, so Windows may display
@@ -40,6 +40,13 @@ missing. When the selected device returns, it is used again automatically.
 power minus the idle power before the start. Start the application at least ten seconds before the first lecture so that this idle power can be measured; a session that follows within ten minutes uses the same value.
 A considerably higher processor load of other programs is deducted, but their graphics load is included. Select the value for details and for what it covers. The display can be
 turned off in *Settings*. On computers without the required counters it does not appear.
+
+**Hardware in use.** While models are loaded, the title bar also shows whether they run on the processor or the graphics card, and with which instruction set or interface, for example *CPU · AVX-VNNI* or *GPU · Vulkan*.
+The details list every model separately. The information comes from the running processes, so it also changes when Lecturiend has to move from the graphics card to the processor.
+
+**Hardware configuration.** Lecturiend detects the processor, memory and graphics card and chooses the number of computing threads accordingly. The configuration is stored only on this computer and is renewed when the hardware or a driver
+changes. *Settings > Detect again* discards it and measures again. A performance level that you have selected yourself is not changed.
+
 During the first sessions after the installation or a graphics driver update, the NVIDIA driver compiles shaders in the background, and the value is considerably higher.
 
 ## Audio and video files
@@ -71,7 +78,7 @@ no text and cannot be used. Recognition uses the first 120 active terms, your ow
 | Recordings, transcripts, glossaries, voice samples, models | Data folder, named `LecturiendData` by default. *Settings > Storage* displays and changes the location |
 | Settings and log | `%APPDATA%\Lecturiend`. The log is also available through *Settings > About > Open log folder* |
 
-The log contains technical messages but no captions, titles or recordings. The application accesses the network only to download models, term lists and engine updates and to check for updates.
+The log contains technical messages but no captions, titles or recordings. The application accesses the network only to download models, term lists and updates and to check for updates.
 
 The transcript database is backed up daily. **Recordings are not backed up.** To create a complete copy, quit the application and copy the data folder.
 
@@ -79,8 +86,10 @@ If a database was damaged, the original is kept as `lecturiend.damaged-<date>.db
 
 ## Updating and uninstalling
 
-- **Update:** Finish the current session and run the new installer. Transcripts and settings are preserved. The application does not update itself. Do not open the data with an
-  older version afterwards.
+- **Update:** Select *Check for updates* in *Settings > About*. A new version can be downloaded there; the download can be cancelled and continues where it stopped. After the signature and the checksum have been verified, select
+  *Install*. Lecturiend closes, installs the update and starts again. This is not possible during a lecture or a transcription. You can also run the installer yourself. Transcripts and settings are
+  preserved. Do not open the data with an older version afterwards.
+- **Automatic updates** are off by default. Three options allow Lecturiend to check for updates at startup, to download a new version of the application, and to download a new engine. Nothing is installed without your confirmation.
 - **Engine:** The part that runs the models has its own version in *Settings > About*. A new engine can be downloaded there and is used after a restart; the application and the models are not downloaded again. If it does not
   work, the earlier one is restored automatically; you can also select *Restore the earlier engine*.
 - **Uninstall:** Use the Windows settings. Recordings, transcripts and models are **not** deleted. To remove them, delete the data folder and `%APPDATA%\Lecturiend`.

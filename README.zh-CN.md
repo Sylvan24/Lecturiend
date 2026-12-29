@@ -11,7 +11,7 @@
 
 [![许可证：MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![平台：Windows 11 x64](https://img.shields.io/badge/platform-Windows%2011%20x64-0078d4)
-![版本：0.2.2](https://img.shields.io/badge/version-0.2.2-blue)
+![版本：0.3.0](https://img.shields.io/badge/version-0.3.0-blue)
 
 <img src="docs/images/live-zh.webp" width="860" alt="浅色主题下带说话人标注的实时双语字幕">
 
@@ -68,7 +68,8 @@
 | **历史记录** | 全文搜索、编辑、与录音同步回放，并可重新进行更准确的转写，同时保留人工修改。 |
 | **导出** | SRT、WebVTT、Word、纯文本、Markdown、CSV、JSON。 |
 | **功耗显示** | 显示处理器和显卡的实测功率，以及 Lecturiend 增加功耗的估算值。 |
-| **引擎更新** | 运行模型的引擎可单独更新，不用重装软件或重新下载模型。更新经过签名校验和试运行，可随时换回。 |
+| **硬件加速显示** | 列出每个模型实际使用的设备、指令集和线程数；线程按识别到的处理器分配。 |
+| **更新** | 在软件内下载新版本，核对签名并经确认后安装。运行模型的引擎可单独更新，启用前先试运行，可随时换回。 |
 | **界面** | 中英文界面，浅色与深色主题，Mica 窗口材质，可选玻璃效果。 |
 
 <table>
@@ -225,11 +226,11 @@ flowchart TB
 
 ## 安装
 
-1. 从 [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.2.2) 下载 `Lecturiend-Setup-0.2.2.exe`。
-2. 将安装包的 SHA-256 与[发布说明](docs/releases/0.2.2.md)中的值比对：
+1. 从 [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.3.0) 下载 `Lecturiend-Setup-0.3.0.exe`。
+2. 将安装包的 SHA-256 与[发布说明](docs/releases/0.3.0.md)中的值比对：
 
    ```powershell
-   Get-FileHash .\Lecturiend-Setup-0.2.2.exe
+   Get-FileHash .\Lecturiend-Setup-0.3.0.exe
    ```
 
 3. 运行安装包，不需要管理员权限。安装包没有代码签名，Windows SmartScreen 可能显示警告。无需关闭任何安全功能。
@@ -268,7 +269,7 @@ npm run dev
 ## 隐私
 
 - 识别、翻译、说话人跟踪和术语提取均在本机进行。应用不包含遥测功能，不会上传录音、字幕、文档或声音样本。
-- 只有下载模型、词库、引擎更新和“检查更新”会访问网络，均由用户启动。可在设置中开启启动时检查引擎更新，默认关闭。
+- 只有下载模型、词库、更新和“检查更新”会访问网络，均由用户启动。可在设置中开启启动时检查和自动下载更新，默认关闭。
 - 录音、字幕、术语表、声音样本和模型保存在用户选择的数据文件夹中。
 - 仅在用户明确操作后才会登记声音。删除声音时，数据库文件和备份中的样本也会一并清除。
 - 本地日志只包含技术信息，不包含字幕、标题和文件名。
@@ -289,7 +290,7 @@ npm run dev
 | --- | --- |
 | [使用说明](docs/USER_GUIDE.zh-CN.md) | [系统架构](docs/ARCHITECTURE.md) |
 | [更新日志](CHANGELOG.md)（英文） | [构建与发布](docs/BUILD.md) |
-| [发布说明](docs/releases/0.2.2.md) | [性能测试](docs/BENCHMARKS.md) |
+| [发布说明](docs/releases/0.3.0.md) | [性能测试](docs/BENCHMARKS.md) |
 | [许可证](docs/LICENSES.md)（英文） | [引擎更新](docs/ENGINE.md)，[发布指南](docs/ENGINE_RELEASE.zh-CN.md)（中文） |
 | | [参与贡献](CONTRIBUTING.md) |
 

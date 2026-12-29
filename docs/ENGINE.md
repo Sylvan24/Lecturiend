@@ -48,7 +48,7 @@ cover signature, compatibility and the SHA-256 checksum of every file. If the bu
 
 ## Update procedure in the application
 
-1. The user selects *Check for updates*, or has enabled the check at startup. All pages of the release list are read; only tags beginning with `engine-v` are considered. Final versions of the application are offered only final engines. The newest compatible version is offered; versions that require another application, and releases that are incomplete or not correctly signed, are skipped.
+1. The user selects *Check for updates*, or has enabled the check for updates at startup. All pages of the release list are read; only tags beginning with `engine-v` are considered. Final versions of the application are offered only final engines. The newest compatible version is offered; versions that require another application, and releases that are incomplete or not correctly signed, are skipped.
 2. The manifest is accepted only with a valid Ed25519 signature of a key in `engine-keys.json` and if its version equals the tag.
 3. The package is downloaded to `staging`. Size and checksum must match. Only files listed in the manifest are extracted, each with a verified size and checksum.
 4. The programs and the speech library are started once. The folder is then renamed to its version and marked as pending.

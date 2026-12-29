@@ -49,11 +49,11 @@ flowchart LR
 
 | Path | Contents |
 | --- | --- |
-| `src/main` | Main process: session control (`session.ts`), storage (`store.ts`, `open.ts`), settings, models, engine updates (`engines.ts`, `manifest.ts`), power display (`power.ts`), import and export |
+| `src/main` | Main process: session control (`session.ts`), storage (`store.ts`, `open.ts`), settings, models, updates (`updates.ts`, `engines.ts`, `manifest.ts`), hardware configuration (`profile.ts`), power display (`power.ts`), import and export |
 | `src/recorder`, `src/probe` | Entry points of the recorder and probe processes |
 | `src/engine` | Live pipeline (`engine.ts`), file pipeline (`batch.ts`), models, segmentation, speakers, text processing |
 | `src/renderer` | React user interface |
-| `src/shared` | Types, IPC interface (`api.ts`), model catalog (`catalog.ts`), session planning (`plan.ts`) |
+| `src/shared` | Types, IPC interface (`api.ts`), model catalog (`catalog.ts`), session planning (`plan.ts`), thread budget (`runtime.ts`) |
 | `src/preload` | Bridge between renderer and main process |
 | `native` | C and C++ components, the transcribe.cpp patch and third-party sources |
 | `scripts` | Setup, native builds, license collection, release metadata, smoke test |
@@ -99,6 +99,12 @@ refines every sentence, and Qwen3-ASR 0.6B is consulted only if nano and stream 
 processor only if it is fast enough. Text of a completed sentence is reused as final text. On a processor, refinement also starts 0.2 s
 into a pause, before the end of the sentence is confirmed (`earlyDue`).
 
+**A caption ends when the sentence is complete, not after a fixed pause.** The early second pass also reports how certain it is that the sentence is complete, as the
+log-odds of its closing punctuation mark. `PAUSE` in `engine.ts` maps this value to the silence that ends the caption: a complete sentence needs about 0.3 s, a speaker who
+hesitates in the middle of one gets up to 1.3 s. The streaming recognizer emits the last words about one second late. The text of the second pass already contains them, so the caption does not
+wait, and words that arrive afterwards are not repeated in the next caption (`withoutLate`). If the speaker continues before the caption has ended, the result is discarded and no audio is lost.
+Without this information, for example with an older engine, constant pauses are used.
+
 **Live translation follows words, not a timer.** It runs after a number of new words, at the end of a clause and during a pause, when the
 open sentence is translated completely; the result is reused if the sentence ends there. The common prefix of two consecutive translations is
 locked and becomes the forced beginning of the next one. The unstable end is shortened and dimmed.
@@ -130,6 +136,9 @@ Final text always uses the most likely token; drafts retain the displayed wordin
 **Context as a conversation.** Preceding sentences are presented as a conversation that has already taken place. This allows the KV cache to be
 reused and is more accurate than background text in the prompt. Hy-MT3 is a dedicated translation model that supports
 terminology; only terms that occur in the sentence are included.
+
+**Large numbers are converted by the application.** Chinese counts in units of ten thousand, English in units of one thousand, and the model often made mistakes between them: 三亿五千万 became "335 million".
+`numbers.ts` computes the conversion and passes it to the model like an entry of the glossary. Vague amounts, fractions and idioms are left to the model.
 
 **Term lists.** `packs.ts` downloads the lists named in `shared/packs.ts`, and `pack-formats.ts` converts each publisher's format, removes annotations and omits everyday words, whose
 translation depends on the sentence. Lists are stored in the glossary table with the prefix `pack:` and marked `quiet`: they are used for translation only, because thousands of unspoken terms
@@ -166,10 +175,33 @@ loaded only if they would fit beside typical other programs. Cards are matched b
 selection by the user is not changed. If less than about 900 MB of main memory is free, a live session only records, and recognition starts from the beginning when
 memory becomes available.
 
+## Hardware configuration
+
+`profile.ts` describes the computer with `lecturiend-helper system` (processor, usable cores by kind, caches, instruction sets, memory, graphics drivers), which takes a few milliseconds, and derives the number
+of threads of every model from it (`threadBudget` in `shared/runtime.ts`). Models that run at the same time wait for their slowest thread, so the budget depends on physical cores, counts efficiency cores less
+and does not count simultaneous multithreading. The generation of single tokens is limited by the memory; it uses no more threads than the measured bandwidth justifies.
+
+The result is stored in `%LOCALAPPDATA%\Lecturiend\profiles\runtime-profile.json`, never transmitted, and contains no serial numbers. The memory bandwidth is measured once, for about a second, when the computer
+is idle and on mains power; the first start does not wait for it. The configuration is created again if the processor, the memory, a graphics driver or the engine changes, if the file is damaged, or at the request of
+the user. After a lecture that could not keep up on the processor, a cautious one is used. Momentary values such as free memory, power source and backlog are not stored; planning and the pipeline read
+them continuously. The application changes neither the power plan nor other settings of the system.
+
+**Hardware in use.** The engine reports for every loaded model the device on which the library has placed it. The main process then lists the ggml libraries that the processes have actually loaded
+(`lecturiend-helper modules`): ggml examines all variants and keeps only the one it uses. The title bar therefore shows what is running, not what would be possible.
+
 ## Engine bundle
 
 The translation and speech runtimes form a unit with its own version, which can be updated without the application. [ENGINE.md](ENGINE.md) describes its contents,
 the verification, the rollback and the release procedure.
+
+## Updates of the application
+
+`updates.ts` reads the list of GitHub releases at the request of the user, or at startup if this was enabled. A release that contains a signed manifest (`app-manifest.json`, `app-manifest.sig`) can be downloaded and
+installed from within the application. Other releases are only opened in the browser.
+
+- The signature uses the same Ed25519 keys as the engine but covers a prefix that names its purpose, so neither manifest is valid as the other. Size and SHA-256 of the installer are part of the signed manifest.
+- An interrupted download continues where it stopped. The complete file is verified after the download and again immediately before it is started.
+- The installer starts only after the user has confirmed it, and never during a session, a transcription or a download. Data and settings are not touched. If the previous version is still running at the next start, the user is informed.
 
 ## Power display
 
@@ -187,8 +219,8 @@ power is deducted. Their graphics load cannot be separated. Nothing is measured 
 
 Renderers are sandboxed, have no Node.js access and are restricted by a content security policy. The main process verifies the sender of every
 request, and only files exported by the application can be revealed in Explorer. Electron fuses restrict the packaged executable
-to its own archive. Models are pinned to a commit and a SHA-256 checksum. Network access is limited to downloads of models, term lists and engines and to the
-update checks. Engines require a signature by a key that is part of the application.
+to its own archive. Models are pinned to a commit and a SHA-256 checksum. Network access is limited to downloads of models, term lists and updates and to the
+update checks. Engines and installers require a signature by a key that is part of the application.
 
 ## User interface
 

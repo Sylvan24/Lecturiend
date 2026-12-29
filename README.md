@@ -11,7 +11,7 @@ Real-time captions and translation, entirely on your device.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![Platform: Windows 11 x64](https://img.shields.io/badge/platform-Windows%2011%20x64-0078d4)
-![Version: 0.2.2](https://img.shields.io/badge/version-0.2.2-blue)
+![Version: 0.3.0](https://img.shields.io/badge/version-0.3.0-blue)
 
 <img src="docs/images/live-en.webp" width="860" alt="Live bilingual captions with speaker labels in the dark theme">
 
@@ -77,7 +77,8 @@ Linux (Buzz), or shared notes for a team (Otter).
 | **History** | Full-text search, editing, synchronized playback, and a second, more accurate transcription that preserves manual edits. |
 | **Export** | SRT, WebVTT, Word, plain text, Markdown, CSV and JSON. |
 | **Power display** | Measured power of the processor and the graphics card, and an estimate of what Lecturiend adds. |
-| **Engine updates** | The component that runs the models can be updated separately, without a new installation or model download. Updates are signed, tested before use and can be reverted. |
+| **Hardware in use** | Every model is listed with the device, instruction set and number of threads it is actually using. Threads are assigned according to the detected processor. |
+| **Updates** | New versions are downloaded, verified with a signature and installed after confirmation. The engine that runs the models can be updated separately, is tested before use and can be reverted. |
 | **Interface** | English and Chinese, light and dark themes, Mica window material and optional glass effects. |
 
 <table>
@@ -246,11 +247,11 @@ AMD hardware has not been tested.
 
 ## Installation
 
-1. Download `Lecturiend-Setup-0.2.2.exe` from [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.2.2).
-2. Compare the SHA-256 checksum of the installer with the value in the [release notes](docs/releases/0.2.2.md):
+1. Download `Lecturiend-Setup-0.3.0.exe` from [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.3.0).
+2. Compare the SHA-256 checksum of the installer with the value in the [release notes](docs/releases/0.3.0.md):
 
    ```powershell
-   Get-FileHash .\Lecturiend-Setup-0.2.2.exe
+   Get-FileHash .\Lecturiend-Setup-0.3.0.exe
    ```
 
 3. Run the installer. Administrator rights are not required. The installer is not code-signed, so Windows SmartScreen may display a
@@ -294,8 +295,8 @@ npm run dev
 
 - Recognition, translation, speaker tracking and term extraction run on the local computer. The application contains no
   telemetry and does not upload recordings, transcripts, documents or voice samples.
-- Network access is limited to downloads of models, term lists and engine updates and to *Check for updates*, all of which are started by the user. A check for
-  engine updates at startup can be enabled in the settings and is off by default.
+- Network access is limited to downloads of models, term lists and updates and to *Check for updates*, all of which are started by the user. Checks at startup and automatic
+  downloads of updates can be enabled in the settings and are off by default.
 - Recordings, transcripts, glossaries, voice samples and models are stored in a data folder that the user selects.
 - Voices are enrolled only on explicit request. Deleting a voice also removes its samples from the database files and backups.
 - The local log contains technical messages but no captions, titles or file names.
@@ -318,7 +319,7 @@ need encryption.
 | --- | --- |
 | [User guide](docs/USER_GUIDE.md) | [Architecture](docs/ARCHITECTURE.md) |
 | [Changelog](CHANGELOG.md) | [Building and releasing](docs/BUILD.md) |
-| [Release notes](docs/releases/0.2.2.md) | [Benchmarks](docs/BENCHMARKS.md) |
+| [Release notes](docs/releases/0.3.0.md) | [Benchmarks](docs/BENCHMARKS.md) |
 | [Licenses](docs/LICENSES.md) | [Engine updates](docs/ENGINE.md) |
 | | [Contributing](CONTRIBUTING.md) |
 

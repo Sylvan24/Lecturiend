@@ -110,6 +110,38 @@ Engine 1.0.0 and 1.1.0 in alternation on the same laptop (Core i9-13980HX, packa
 - **AVX2 without AVX-VNNI**, simulated on the same processor: live recognition 6.3 to 8.0, translation 94 / 19.6 to 154 / 26.4 tokens per second, one run.
 - The energy is that of the processor package, not of the computer, and includes other programs. The effect on other processors was not measured. Processors with AVX-512 use unchanged libraries.
 
+## Version 0.3.0 on the processor
+
+Version 0.2.2 with engine 1.1.0 and version 0.3.0 with engine 1.2.0 in alternation, three runs of 75 s each in real time, no graphics card used, 5 threads per model (6 for reading in the translator of 0.3.0).
+English: a conference talk with 14 sentences. Chinese: read sentences (FLEURS) with 8 sentences. The values of all three runs are given.
+
+| | English, 0.2.2 | English, 0.3.0 | Chinese, 0.2.2 | Chinese, 0.3.0 |
+| --- | --- | --- | --- | --- |
+| End of the spoken sentence to its final caption and translation, median, s | 2.6, 4.1, 2.6 | 1.6, 1.5, 1.6 | 0.9, 0.8, 1.1 | 0.6, 0.4, 0.5 |
+| End of the caption to its final version, median, s | 1.5, 1.6, 1.4 | 1.0, 1.1, 1.1 | 1.6, 1.4, 1.6 | 1.7, 1.0, 1.1 |
+| The same, 95th percentile, s | 6.2, 6.2, 6.2 | 8.4, 8.4, 8.3 | 3.4, 2.5, 3.4 | 3.3, 2.0, 2.1 |
+| Incorrect words or characters, live, % | 8.2, 8.2, 8.2 | 7.0, 7.0, 7.0 | 18.8, 17.2, 18.8 | 10.4, 8.8, 8.0 |
+| Incorrect words or characters, final, % | 2.9, 2.9, 2.9 | 2.9, 2.9, 2.9 | 7.2, 6.0, 7.2 | 7.6, 6.4, 6.4 |
+| Additional energy of the processor package per hour of audio, valid runs, Wh | 10.3, 9.9 | 10.2, 9.6 | 10.7 | 11.1, 10.2 |
+
+- **Energy** did not change measurably. Runs in which other programs or the idle power changed are not listed.
+- The higher 95th percentile in English is one sentence of 14 s, which is divided at the maximum length of a caption. Version 0.2.2 had joined it with the preceding sentence and therefore divided it earlier.
+- The last word of a sentence in this comparison is the last word of a line of the reference subtitles. Such a line is not always a complete sentence.
+- **Computing work, English:** the second pass heard 2.6 instead of 2.1 s per second of audio, because it now also decides whether a sentence is complete. The translator wrote 18 % fewer tokens.
+
+**With the graphics card** (balanced tier), the same recordings, one run each: end of the spoken sentence to the final caption and translation, median, 1.7 to 0.9 s in English and 0.6 to less than 0.1 s in Chinese. Final errors 2.9 to 2.3 % and 6.4 to 5.6 %.
+
+**Complete application** including its window, 0.2.2 and 0.3.0 in the order A B B A, power of the processor package above that of the open application without a session: speech 14.5, 15.2 W and 14.7, 14.9 W; silence 2.5, 3.4 W and 2.0, 2.3 W.
+The window was outside the visible area. An open application without a session could not be distinguished from the idle computer (uncertainty 2 W).
+
+**Translation** (Hy-MT3 1.8B Q4): in `bench/lectures.json`, which was written for this purpose together with the changes, 46 instead of 45 of 47 English and 38 instead of 36 of 40 Chinese sentences are translated correctly with the
+conversion of numbers. In a separate set of 24 large amounts in 48 sentences, Chinese to English improved from 33 to 48 and English to Chinese from 46 to 48 correct sentences. chrF of 468 other sentence pairs is unchanged (49.4 into Chinese, 67.3 into English).
+
+**Battery power:** live translation on efficiency cores, as in version 0.2.2, needed 1.6 to 2.4 times the energy of performance cores for the same requests (three runs each, one request every 1.2 s) and took twice as long. It is no longer used.
+Measured on mains power; the effect on the battery life was not measured.
+
+**Loading without a graphics card:** the translation backend is ready after 0.3 instead of 0.5 s and uses 40 MB less memory.
+
 ## Speakers
 
 In files with one distant microphone and four to seven participants, 7 to 24 % of the words were attributed to the wrong speaker or to none (ten meetings). Live sessions are less

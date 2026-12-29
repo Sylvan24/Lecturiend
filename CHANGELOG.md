@@ -3,6 +3,42 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org).
 
+## [0.3.0] - Unreleased
+
+Contains engine 1.2.0.
+
+### Added
+
+- Updates of the application: new versions can be downloaded, verified and installed in the settings. Interrupted downloads continue. Checks at startup and automatic downloads of the application and the engine are separate options and off by default
+- The title bar shows the device and the instruction set or graphics interface that the models are actually using, with details for every model
+- The number of threads is chosen by the detected processor and stored on the computer. *Detect again* in the settings renews it
+- A benchmark for the translation of numbers, negation, conditions, terms and colloquial speech
+
+### Changed
+
+- A caption ends when its sentence is complete instead of after a constant pause, and its final text no longer waits for the last words of the live recognition. Complete captions and translations appear earlier. The last words of a sentence no longer begin the next live caption
+- On battery power, live translation no longer uses the efficiency cores, which took twice as long and needed more energy
+- Without a graphics card in use, graphics drivers are no longer loaded. Models load faster and need less memory
+- The option to check for engine updates at startup now also covers the application
+
+### Fixed
+
+- Large numbers were often translated incorrectly from Chinese to English, for example 三亿五千万 as 335 million, because the two languages count in different units
+- Hesitation sounds in Chinese (呃, 嗯) were translated
+
+## [Engine 1.2.0] - Unreleased
+
+Update of the engine for version 0.2.0 and later.
+
+### Added
+
+- The speech library reports how certain it is that a sentence is complete. Version 0.3.0 of the application uses this to end captions earlier
+
+### Changed
+
+- Live translation on battery power needs less energy
+- The translation backend starts faster on the processor, because it does not load graphics drivers
+
 ## [0.2.2] - 2026-12-29
 
 Contains engine 1.1.0.

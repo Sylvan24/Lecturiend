@@ -77,6 +77,16 @@ npm run engine:smoke
 
 产物位于 `release/engine/assets`：引擎压缩包、`engine-manifest.json`、`engine-manifest.sig`、`SHA256SUMS.txt`。
 
+## 发布主程序更新
+
+主程序与引擎使用同一把密钥，但签名内容带有不同的用途标记，不能互相冒用。主程序在本地构建和签名，不经过 GitHub：
+
+1. 提高 `package.json` 的版本号，填写 `app-release.json` 中的中英文更新说明。
+2. 设置 `LECTURIEND_ENGINE_KEY_FILE`（同上），运行 `npm run dist`。
+3. 创建 `v<版本号>` 的 Release，上传 `release/` 中的安装包、`SHA256SUMS.txt`、`*.cdx.json`，以及 `app-manifest.json` 和 `app-manifest.sig`。
+
+缺少后两个文件时，软件只会提示有新版本并打开下载页面，不会自行下载安装。
+
 ## 用户如何更新
 
 设置 > 关于 > 引擎版本 > 检查更新 > 下载 > 重启并应用。正在听课或转写时不能重启应用更新。重启后软件会先试运行新引擎，失败则自动换回旧引擎。
