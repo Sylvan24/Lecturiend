@@ -1,0 +1,182 @@
+diff --git a/ggml/src/ggml-cuda/CMakeLists.txt b/ggml/src/ggml-cuda/CMakeLists.txt
+index 00d1156..53bf176 100644
+--- a/ggml/src/ggml-cuda/CMakeLists.txt
++++ b/ggml/src/ggml-cuda/CMakeLists.txt
+@@ -117,6 +117,10 @@ if (CUDAToolkit_FOUND)
+ 
+     file(GLOB   GGML_SOURCES_CUDA "*.cu")
+     file(GLOB   SRCS "template-instances/mmq*.cu")
++    if (GGML_CUDA_LEAN)
++        add_compile_definitions(GGML_CUDA_LEAN)
++        list(FILTER SRCS INCLUDE REGEX "-(q8_0|q6_k|q5_k|q4_k)\\.cu$")
++    endif()
+     list(APPEND GGML_SOURCES_CUDA ${SRCS})
+     file(GLOB   SRCS "template-instances/mmf*.cu")
+     list(APPEND GGML_SOURCES_CUDA ${SRCS})
+@@ -159,7 +163,11 @@ if (CUDAToolkit_FOUND)
+         target_link_libraries(ggml-cuda PRIVATE CCCL::CCCL)
+     endif()
+ 
+-    if (GGML_STATIC)
++    if (GGML_CUDA_LEAN)
++        # gemm.cu contains the required functions of cuBLAS, and blas their declarations.
++        target_include_directories(ggml-cuda PRIVATE blas)
++        target_link_libraries(ggml-cuda PRIVATE CUDA::cudart_static)
++    elseif (GGML_STATIC)
+         if (WIN32)
+             # As of 12.3.1 CUDA Toolkit for Windows does not offer a static cublas library
+             target_link_libraries(ggml-cuda PRIVATE CUDA::cudart_static CUDA::cublas CUDA::cublasLt)
+diff --git a/ggml/src/ggml-cuda/fp8.cu b/ggml/src/ggml-cuda/fp8.cu
+index b3b2701..1c69485 100644
+--- a/ggml/src/ggml-cuda/fp8.cu
++++ b/ggml/src/ggml-cuda/fp8.cu
+@@ -5,7 +5,7 @@
+ #include "convert.cuh"
+ #include "fp8.cuh"
+ 
+-#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && CUDART_VERSION >= 11080
++#if !defined(GGML_CUDA_LEAN) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && CUDART_VERSION >= 11080
+ 
+ template <typename src_t>
+ struct fp8_abs_src {
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index 42f6645..81a07ae 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -36,6 +36,9 @@
+ #include "ggml-cuda/internal-ops.cuh"
+ #include "ggml-cuda/mm.cuh"
+ #include "ggml-cuda/mmvf.cuh"
++#ifdef GGML_CUDA_LEAN
++#include "ggml-cuda/lean.cuh"
++#endif
+ #include "ggml-cuda/norm.cuh"
+ #include "ggml-cuda/opt-step-adamw.cuh"
+ #include "ggml-cuda/opt-step-sgd.cuh"
+@@ -3611,6 +3614,11 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
+         }
+     }
+ 
++#ifdef GGML_CUDA_LEAN
++    if (!ggml_cuda_lean_supports(op)) {
++        return false;
++    }
++#endif
+     switch (op->op) {
+         case GGML_OP_UNARY:
+             switch (ggml_get_unary_op(op)) {
+diff --git a/ggml/src/ggml-cuda/mmq.cu b/ggml/src/ggml-cuda/mmq.cu
+index ee3de2a..b36d507 100644
+--- a/ggml/src/ggml-cuda/mmq.cu
++++ b/ggml/src/ggml-cuda/mmq.cu
+@@ -7,6 +7,20 @@
+ #include <climits>
+ #include <cstdint>
+ 
++#ifdef GGML_CUDA_LEAN
++#include "lean.cuh"
++
++template <ggml_type type, ggml_prec prec_src1>
++static void mul_mat_q_case_lean(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream) {
++    if constexpr (ggml_cuda_lean_type(type)) {
++        mul_mat_q_case<type, prec_src1>(ctx, args, stream);
++    } else {
++        GGML_ABORT("type not compiled: %s", ggml_type_name(type));
++    }
++}
++#define mul_mat_q_case mul_mat_q_case_lean
++#endif
++
+ static void ggml_cuda_mul_mat_q_switch_type(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream, const ggml_prec prec_src1) {
+     switch (args.type_x) {
+         case GGML_TYPE_Q1_0:
+diff --git a/ggml/src/ggml-cuda/mmvf.cu b/ggml/src/ggml-cuda/mmvf.cu
+index ba28005..b835167 100644
+--- a/ggml/src/ggml-cuda/mmvf.cu
++++ b/ggml/src/ggml-cuda/mmvf.cu
+@@ -818,6 +818,18 @@ static void mul_mat_vec_f_cuda(
+         stride_channel_dst, nsamples_x, nsamples_dst, stride_sample_x, stride_sample_y, stride_sample_dst, ids_stride, stream);
+ }
+ 
++#ifdef GGML_CUDA_LEAN
++template <typename T, typename... args_t>
++static void mul_mat_vec_f_cuda_lean(const T * x, args_t... args) {
++    if constexpr (std::is_same_v<T, float> || std::is_same_v<T, half>) {
++        mul_mat_vec_f_cuda(x, args...);
++    } else {
++        GGML_ABORT("type not compiled");
++    }
++}
++#define mul_mat_vec_f_cuda mul_mat_vec_f_cuda_lean
++#endif
++
+ void ggml_cuda_mul_mat_vec_f(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, ggml_tensor * dst,
+     const ggml_cuda_mm_fusion_args_host * fusion) {
+     // a BF16 src1 and a BF16 dst only for BF16 and FP8 weights
+diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
+index 1c40c7e..e3709d2 100644
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -10,6 +10,9 @@
+ #include "fusion.cuh"
+ #include "unary.cuh"
+ #include "vecdotq.cuh"
++#ifdef GGML_CUDA_LEAN
++#include "lean.cuh"
++#endif
+ 
+ #include <algorithm>
+ #include <cstdint>
+@@ -1437,6 +1440,14 @@ static std::pair<bool, bool> mmvq_flags_ncols_dst_1(const int cc, const mmvq_par
+     return {small_k, !small_k && should_halve_iters()};
+ }
+ 
++#ifdef GGML_CUDA_LEAN
++template <ggml_type type, typename... args_t>
++static void mul_mat_vec_q_moe_launch_lean(args_t...) {
++    GGML_ABORT("MUL_MAT_ID not compiled");
++}
++#define mul_mat_vec_q_moe_launch mul_mat_vec_q_moe_launch_lean
++#endif
++
+ template <ggml_type type>
+ static void mul_mat_vec_q_switch_ncols_dst(
+         const void * vx, const void * vy, const int32_t * ids, const ggml_cuda_mm_fusion_args_device fusion, void * dst,
+@@ -1527,6 +1538,18 @@ static void mul_mat_vec_q_switch_ncols_dst(
+     }
+ }
+ 
++#ifdef GGML_CUDA_LEAN
++template <ggml_type type, typename... args_t>
++static void mul_mat_vec_q_switch_ncols_dst_lean(args_t... args) {
++    if constexpr (ggml_cuda_lean_type(type)) {
++        mul_mat_vec_q_switch_ncols_dst<type>(args...);
++    } else {
++        GGML_ABORT("type not compiled: %s", ggml_type_name(type));
++    }
++}
++#define mul_mat_vec_q_switch_ncols_dst mul_mat_vec_q_switch_ncols_dst_lean
++#endif
++
+ static void mul_mat_vec_q_switch_type(
+         const void * vx, const ggml_type type_x, const void * vy, const int32_t * ids, const ggml_cuda_mm_fusion_args_device fusion, void * dst,
+         const ggml_type type_dst, const int ncols_x, const int nrows_x, const int ncols_dst, const int nrows_dst,
+@@ -1757,6 +1780,18 @@ static void mul_mat_vec_q_group_switch_ncols_dst(
+     }
+ }
+ 
++#ifdef GGML_CUDA_LEAN
++template <ggml_type type, typename... args_t>
++static void mul_mat_vec_q_group_switch_ncols_dst_lean(args_t... args) {
++    if constexpr (ggml_cuda_lean_type(type)) {
++        mul_mat_vec_q_group_switch_ncols_dst<type>(args...);
++    } else {
++        GGML_ABORT("type not compiled: %s", ggml_type_name(type));
++    }
++}
++#define mul_mat_vec_q_group_switch_ncols_dst mul_mat_vec_q_group_switch_ncols_dst_lean
++#endif
++
+ // Calls f with type as an std::integral_constant if MMVQ groups support it, returns whether they do.
+ template <typename F>
+ static bool mul_mat_vec_q_group_switch_type(const ggml_type type, const F & f) {

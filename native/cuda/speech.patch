@@ -1,0 +1,162 @@
+diff --git a/ggml/src/ggml-cuda/CMakeLists.txt b/ggml/src/ggml-cuda/CMakeLists.txt
+index dcb3805..a0d945f 100644
+--- a/ggml/src/ggml-cuda/CMakeLists.txt
++++ b/ggml/src/ggml-cuda/CMakeLists.txt
+@@ -121,6 +121,10 @@ if (CUDAToolkit_FOUND)
+     file(GLOB   SRCS "template-instances/fattn-mma*.cu")
+     list(APPEND GGML_SOURCES_CUDA ${SRCS})
+     file(GLOB   SRCS "template-instances/mmq*.cu")
++    if (GGML_CUDA_LEAN)
++        add_compile_definitions(GGML_CUDA_LEAN)
++        list(FILTER SRCS INCLUDE REGEX "-(q8_0|q6_k|q5_k|q4_k)\\.cu$")
++    endif()
+     list(APPEND GGML_SOURCES_CUDA ${SRCS})
+     file(GLOB   SRCS "template-instances/mmf*.cu")
+     list(APPEND GGML_SOURCES_CUDA ${SRCS})
+@@ -163,7 +167,11 @@ if (CUDAToolkit_FOUND)
+         target_link_libraries(ggml-cuda PRIVATE CCCL::CCCL)
+     endif()
+ 
+-    if (GGML_STATIC)
++    if (GGML_CUDA_LEAN)
++        # gemm.cu contains the required functions of cuBLAS, and blas their declarations.
++        target_include_directories(ggml-cuda PRIVATE blas)
++        target_link_libraries(ggml-cuda PRIVATE CUDA::cudart_static)
++    elseif (GGML_STATIC)
+         if (WIN32)
+             # As of 12.3.1 CUDA Toolkit for Windows does not offer a static cublas library
+             target_link_libraries(ggml-cuda PRIVATE CUDA::cudart_static CUDA::cublas CUDA::cublasLt)
+diff --git a/ggml/src/ggml-cuda/fp8.cu b/ggml/src/ggml-cuda/fp8.cu
+index 5fdec42..60b2063 100644
+--- a/ggml/src/ggml-cuda/fp8.cu
++++ b/ggml/src/ggml-cuda/fp8.cu
+@@ -1,6 +1,6 @@
+ #include "fp8.cuh"
+ 
+-#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && CUDART_VERSION >= 11080
++#if !defined(GGML_CUDA_LEAN) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && CUDART_VERSION >= 11080
+ 
+ struct fp8_abs_src {
+     const float * x;
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index 5ab72f7..b628154 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -35,6 +35,9 @@
+ #include "ggml-cuda/mmq.cuh"
+ #include "ggml-cuda/mmq-few.cuh"
+ #include "ggml-cuda/mmvf.cuh"
++#ifdef GGML_CUDA_LEAN
++#include "ggml-cuda/lean.cuh"
++#endif
+ #include "ggml-cuda/mmvq.cuh"
+ #include "ggml-cuda/moe-weighted-reduction.cuh"
+ #include "ggml-cuda/norm.cuh"
+@@ -6407,6 +6410,11 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
+         }
+     }
+ 
++#ifdef GGML_CUDA_LEAN
++    if (!ggml_cuda_lean_supports(op)) {
++        return false;
++    }
++#endif
+     switch (op->op) {
+         case GGML_OP_UNARY:
+             switch (ggml_get_unary_op(op)) {
+diff --git a/ggml/src/ggml-cuda/mmq.cu b/ggml/src/ggml-cuda/mmq.cu
+index c9bcbc2..7723bed 100644
+--- a/ggml/src/ggml-cuda/mmq.cu
++++ b/ggml/src/ggml-cuda/mmq.cu
+@@ -5,6 +5,20 @@
+ 
+ #include <cstdint>
+ 
++#ifdef GGML_CUDA_LEAN
++#include "lean.cuh"
++
++template <ggml_type type, ggml_prec prec_src1>
++static void mul_mat_q_case_lean(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream) {
++    if constexpr (ggml_cuda_lean_type(type)) {
++        mul_mat_q_case<type, prec_src1>(ctx, args, stream);
++    } else {
++        GGML_ABORT("type not compiled: %s", ggml_type_name(type));
++    }
++}
++#define mul_mat_q_case mul_mat_q_case_lean
++#endif
++
+ static void ggml_cuda_mul_mat_q_switch_type(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream, const ggml_prec prec_src1) {
+     switch (args.type_x) {
+         case GGML_TYPE_Q1_0:
+diff --git a/ggml/src/ggml-cuda/mmvf.cu b/ggml/src/ggml-cuda/mmvf.cu
+index dbc84c2..70d5c7b 100644
+--- a/ggml/src/ggml-cuda/mmvf.cu
++++ b/ggml/src/ggml-cuda/mmvf.cu
+@@ -686,6 +686,18 @@ static void mul_mat_vec_f_cuda(
+         stride_channel_dst, nsamples_x, nsamples_dst, stride_sample_x, stride_sample_y, stride_sample_dst, ids_stride, stream);
+ }
+ 
++#ifdef GGML_CUDA_LEAN
++template <typename T, typename... args_t>
++static void mul_mat_vec_f_cuda_lean(const T * x, args_t... args) {
++    if constexpr (std::is_same_v<T, float> || std::is_same_v<T, half>) {
++        mul_mat_vec_f_cuda(x, args...);
++    } else {
++        GGML_ABORT("type not compiled");
++    }
++}
++#define mul_mat_vec_f_cuda mul_mat_vec_f_cuda_lean
++#endif
++
+ void ggml_cuda_mul_mat_vec_f(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, ggml_tensor * dst,
+     const ggml_cuda_mm_fusion_args_host * fusion) {
+     GGML_ASSERT(        src1->type == GGML_TYPE_F32);
+diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
+index 3549fbe..46c4785 100644
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -2,6 +2,9 @@
+ #include "quantize.cuh"
+ #include "unary.cuh"
+ #include "vecdotq.cuh"
++#ifdef GGML_CUDA_LEAN
++#include "lean.cuh"
++#endif
+ 
+ #include <cstdint>
+ #include <type_traits>
+@@ -1191,6 +1194,14 @@ static void mul_mat_vec_q_moe_launch(
+     }
+ }
+ 
++#ifdef GGML_CUDA_LEAN
++template <ggml_type type, typename... args_t>
++static void mul_mat_vec_q_moe_launch_lean(args_t...) {
++    GGML_ABORT("MUL_MAT_ID not compiled");
++}
++#define mul_mat_vec_q_moe_launch mul_mat_vec_q_moe_launch_lean
++#endif
++
+ template <ggml_type type>
+ static void mul_mat_vec_q_switch_ncols_dst(
+         const void * vx, const void * vy, const int32_t * ids, const ggml_cuda_mm_fusion_args_device fusion, float * dst,
+@@ -1383,6 +1394,18 @@ static void mul_mat_vec_q_switch_ncols_dst(
+             GGML_ABORT("fatal error");
+     }
+ }
++#ifdef GGML_CUDA_LEAN
++template <ggml_type type, typename... args_t>
++static void mul_mat_vec_q_switch_ncols_dst_lean(args_t... args) {
++    if constexpr (ggml_cuda_lean_type(type)) {
++        mul_mat_vec_q_switch_ncols_dst<type>(args...);
++    } else {
++        GGML_ABORT("type not compiled: %s", ggml_type_name(type));
++    }
++}
++#define mul_mat_vec_q_switch_ncols_dst mul_mat_vec_q_switch_ncols_dst_lean
++#endif
++
+ static void mul_mat_vec_q_switch_type(
+         const void * vx, const ggml_type type_x, const void * vy, const int32_t * ids, const ggml_cuda_mm_fusion_args_device fusion, float * dst,
+         const int ncols_x, const int nrows_x, const int ncols_dst,
