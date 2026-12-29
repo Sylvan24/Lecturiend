@@ -1,5 +1,6 @@
-// Adds glossary support for Cohere Transcribe to transcribe.cpp: builds the pinned source with native/transcribe.patch and
-// replaces the published library. All other files of the package remain unchanged.
+// Builds transcribe.cpp with native/transcribe.patch and replaces the published library. The patch adds glossary support
+// for Cohere Transcribe, and keeps F16 and Q8_0 weights compact if the processor library has the kernels in native/ggml.
+// build-cpu.mjs replaces the processor libraries. All other files of the package remain unchanged.
 // Without a compiler the published library is kept, and terms are corrected after recognition instead (restoreTerms).
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'

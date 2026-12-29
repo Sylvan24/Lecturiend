@@ -1,5 +1,5 @@
 diff --git a/src/arch/cohere_v2/align.cpp b/src/arch/cohere_v2/align.cpp
-index 8bf00b9..818755d 100644
+index 8bf00b9..5e9ccf4 100644
 --- a/src/arch/cohere_v2/align.cpp
 +++ b/src/arch/cohere_v2/align.cpp
 @@ -237,11 +237,14 @@ using detail::sleef_expf;
@@ -42,7 +42,7 @@ index c0e9d5b..3c92492 100644
  
  }  // namespace transcribe::cohere_v2
 diff --git a/src/arch/cohere_v2/cohere_v2.h b/src/arch/cohere_v2/cohere_v2.h
-index d171208..8f5e3db 100644
+index d171208..30e1544 100644
 --- a/src/arch/cohere_v2/cohere_v2.h
 +++ b/src/arch/cohere_v2/cohere_v2.h
 @@ -29,6 +29,8 @@
@@ -65,7 +65,7 @@ index d171208..8f5e3db 100644
      CohereV2Session() = default;
      ~CohereV2Session() override;
 diff --git a/src/arch/cohere_v2/model.cpp b/src/arch/cohere_v2/model.cpp
-index c4386b3..1fb94d6 100644
+index c4386b3..4bb24ca 100644
 --- a/src/arch/cohere_v2/model.cpp
 +++ b/src/arch/cohere_v2/model.cpp
 @@ -26,6 +26,7 @@
@@ -675,3 +675,188 @@ index c4386b3..1fb94d6 100644
          const auto    st   = decode_streams(s, m, ep, dr, outs);
          const int64_t dt   = ggml_time_us() - t_dec0;
          const int64_t dper = dt / static_cast<int64_t>(ok_idx.size());
+diff --git a/src/arch/parakeet/decoder.cpp b/src/arch/parakeet/decoder.cpp
+index d711bf3..1120d58 100644
+--- a/src/arch/parakeet/decoder.cpp
++++ b/src/arch/parakeet/decoder.cpp
+@@ -16,6 +16,7 @@
+ #include "parakeet.h"
+ #include "transcribe-batch-util.h"
+ #include "transcribe-debug.h"
++#include "transcribe-load-common.h"
+ #include "transcribe-log.h"
+ #include "weights.h"
+ 
+@@ -110,6 +111,26 @@ bool read_tensor_to_f32(const ggml_tensor * t, std::vector<float> & out) {
+     return true;
+ }
+ 
++// Q8_0 weights that the CPU library multiplies with fp32 activations stay as
++// they are: same result as with fp32 weights, a quarter of the memory traffic.
++bool stays_compact(const ggml_tensor * t) {
++    return t != nullptr && t->type == GGML_TYPE_Q8_0 && load_common::cpu_reads_compact_weights();
++}
++
++void copy_raw(const ggml_tensor * src, ggml_tensor * dst) {
++    std::vector<uint8_t> raw(ggml_nbytes(src));
++    ggml_backend_tensor_get(src, raw.data(), 0, raw.size());
++    ggml_backend_tensor_set(dst, raw.data(), 0, raw.size());
++}
++
++ggml_tensor * mul_mat_exact(ggml_context * ctx, ggml_tensor * w, ggml_tensor * x) {
++    ggml_tensor * y = ggml_mul_mat(ctx, w, x);
++    if (w->type == GGML_TYPE_Q8_0) {
++        ggml_mul_mat_set_hint(y, static_cast<enum ggml_op_hint>(load_common::k_exact_hint));
++    }
++    return y;
++}
++
+ // Make the joint network's weights resident as fp32 ggml tensors on the
+ // model: enc / pred / out projections. Built once at load. out_w is
+ // dequantized from the model tensor src_out_w; the rest come from the
+@@ -163,7 +184,7 @@ bool build_joint_weight(HostJoint & j, const ggml_tensor * src_out_w) {
+     j.g_enc_b  = ggml_new_tensor_1d(j.w_ctx, GGML_TYPE_F32, joint_h);
+     j.g_pred_w = ggml_new_tensor_2d(j.w_ctx, GGML_TYPE_F32, j.pred_hidden, joint_h);
+     j.g_pred_b = ggml_new_tensor_1d(j.w_ctx, GGML_TYPE_F32, joint_h);
+-    j.gw_w     = ggml_new_tensor_2d(j.w_ctx, GGML_TYPE_F32, joint_h, joint_n);
++    j.gw_w     = ggml_new_tensor_2d(j.w_ctx, stays_compact(src_out_w) ? GGML_TYPE_Q8_0 : GGML_TYPE_F32, joint_h, joint_n);
+     j.gw_b     = ggml_new_tensor_1d(j.w_ctx, GGML_TYPE_F32, joint_n);
+ 
+     j.w_buf = ggml_backend_alloc_ctx_tensors(j.w_ctx, j.w_backend);
+@@ -172,7 +193,9 @@ bool build_joint_weight(HostJoint & j, const ggml_tensor * src_out_w) {
+     }
+ 
+     // out_w: dequantize the model tensor to fp32 once.
+-    {
++    if (j.gw_w->type == GGML_TYPE_Q8_0) {
++        copy_raw(src_out_w, j.gw_w);
++    } else {
+         std::vector<float> tmp;
+         if (!read_tensor_to_f32(src_out_w, tmp)) {
+             return fail();
+@@ -250,8 +273,8 @@ bool build_pred_weights(HostPredictor & p) {
+ 
+     for (int l = 0; l < L; ++l) {
+         auto & lh = p.lstm[l];
+-        lh.g_Wx   = ggml_new_tensor_2d(p.lstm_w_ctx, GGML_TYPE_F32, H, four_H);
+-        lh.g_Wh   = ggml_new_tensor_2d(p.lstm_w_ctx, GGML_TYPE_F32, H, four_H);
++        lh.g_Wx   = ggml_new_tensor_2d(p.lstm_w_ctx, lh.src_Wx != nullptr ? GGML_TYPE_Q8_0 : GGML_TYPE_F32, H, four_H);
++        lh.g_Wh   = ggml_new_tensor_2d(p.lstm_w_ctx, lh.src_Wh != nullptr ? GGML_TYPE_Q8_0 : GGML_TYPE_F32, H, four_H);
+         lh.g_b    = ggml_new_tensor_1d(p.lstm_w_ctx, GGML_TYPE_F32, four_H);
+     }
+ 
+@@ -262,8 +285,16 @@ bool build_pred_weights(HostPredictor & p) {
+ 
+     for (int l = 0; l < L; ++l) {
+         auto & lh = p.lstm[l];
+-        ggml_backend_tensor_set(lh.g_Wx, lh.Wx.data(), 0, lh.Wx.size() * sizeof(float));
+-        ggml_backend_tensor_set(lh.g_Wh, lh.Wh.data(), 0, lh.Wh.size() * sizeof(float));
++        if (lh.src_Wx != nullptr) {
++            copy_raw(lh.src_Wx, lh.g_Wx);
++        } else {
++            ggml_backend_tensor_set(lh.g_Wx, lh.Wx.data(), 0, lh.Wx.size() * sizeof(float));
++        }
++        if (lh.src_Wh != nullptr) {
++            copy_raw(lh.src_Wh, lh.g_Wh);
++        } else {
++            ggml_backend_tensor_set(lh.g_Wh, lh.Wh.data(), 0, lh.Wh.size() * sizeof(float));
++        }
+         ggml_backend_tensor_set(lh.g_b, lh.b.data(), 0, lh.b.size() * sizeof(float));
+         // Host mirrors now resident in ggml — release them.
+         std::vector<float>().swap(lh.Wx);
+@@ -373,7 +404,7 @@ bool build_joint_graph(JointGraph & g, const HostJoint & j, ggml_backend_t backe
+         activated = ggml_tanh(g.ctx, summed);
+     }
+     // logits = out_w @ activated + out_b      [joint_n]
+-    ggml_tensor * mm = ggml_mul_mat(g.ctx, j.gw_w, activated);
++    ggml_tensor * mm = mul_mat_exact(g.ctx, j.gw_w, activated);
+     g.logits         = ggml_add(g.ctx, mm, j.gw_b);
+     ggml_set_output(g.logits);
+ 
+@@ -552,7 +583,7 @@ bool build_pred_graph(PredGraph & g, const HostPredictor & p, int n_threads) {
+     for (int l = 0; l < L; ++l) {
+         const auto &  lh = p.lstm[static_cast<size_t>(l)];
+         ggml_tensor * gates =
+-            ggml_add(g.ctx, ggml_add(g.ctx, ggml_mul_mat(g.ctx, lh.g_Wx, in), ggml_mul_mat(g.ctx, lh.g_Wh, g.ph[l])),
++            ggml_add(g.ctx, ggml_add(g.ctx, mul_mat_exact(g.ctx, lh.g_Wx, in), mul_mat_exact(g.ctx, lh.g_Wh, g.ph[l])),
+                      lh.g_b);  // [4H]
+         auto part = [&](int k) {
+             return ggml_view_1d(g.ctx, gates, H,
+@@ -701,6 +732,8 @@ transcribe_status build_host_decoder_weights(const ParakeetModel & model, HostDe
+         if (!read_tensor_to_f32(lw.Wh, lh.Wh)) {
+             return TRANSCRIBE_ERR_GGUF;
+         }
++        lh.src_Wx = stays_compact(lw.Wx) ? lw.Wx : nullptr;
++        lh.src_Wh = stays_compact(lw.Wh) ? lw.Wh : nullptr;
+         if (!read_tensor_to_f32(lw.b, lh.b)) {
+             return TRANSCRIBE_ERR_GGUF;
+         }
+diff --git a/src/arch/parakeet/decoder.h b/src/arch/parakeet/decoder.h
+index b05609c..c054bf7 100644
+--- a/src/arch/parakeet/decoder.h
++++ b/src/arch/parakeet/decoder.h
+@@ -68,6 +68,8 @@ struct HostLstmLayer {
+     // Resident fp32 ggml mirrors consumed by the predictor graph.
+     // Row-major [4*H, H] host bytes map to ggml ne [H, 4*H] (the mul_mat
+     // operand); bias is [4*H]. Borrowed into lstm_w_ctx, freed by dtor.
++    const ggml_tensor * src_Wx = nullptr;  // set if the weights stay Q8_0
++    const ggml_tensor * src_Wh = nullptr;
+     ggml_tensor * g_Wx = nullptr;
+     ggml_tensor * g_Wh = nullptr;
+     ggml_tensor * g_b  = nullptr;
+diff --git a/src/transcribe-load-common.cpp b/src/transcribe-load-common.cpp
+index d6330d4..9324944 100644
+--- a/src/transcribe-load-common.cpp
++++ b/src/transcribe-load-common.cpp
+@@ -831,6 +831,15 @@ transcribe_status stream_tensor_data(const std::string &   path,
+     return TRANSCRIBE_OK;
+ }
+ 
++bool cpu_reads_compact_weights() {
++    ggml_backend_dev_t dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
++    if (dev == nullptr) {
++        return false;
++    }
++    auto active = (bool (*)()) ggml_backend_reg_get_proc_address(ggml_backend_dev_backend_reg(dev), "lecturiend_active");
++    return active != nullptr && active();
++}
++
+ transcribe_status promote_conv_pw_f16_to_f32_on_cpu(const BackendPlan &                plan,
+                                                     const std::vector<ConvPwF32Slot> & slots,
+                                                     const char *                       error_tag,
+@@ -846,7 +855,7 @@ transcribe_status promote_conv_pw_f16_to_f32_on_cpu(const BackendPlan &
+         return TRANSCRIBE_OK;
+     }
+ 
+-    if (slots.empty()) {
++    if (slots.empty() || cpu_reads_compact_weights()) {
+         return TRANSCRIBE_OK;
+     }
+ 
+diff --git a/src/transcribe-load-common.h b/src/transcribe-load-common.h
+index 8600250..99705fb 100644
+--- a/src/transcribe-load-common.h
++++ b/src/transcribe-load-common.h
+@@ -244,12 +244,22 @@ struct ConvPwF32Slot {
+ //     returns TRANSCRIBE_OK without modifying anything.
+ //
+ // error_tag: log prefix, e.g. "parakeet" or "cohere".
++// With a CPU library that has the kernels of Lecturiend this is a no-op: they
++// multiply F16 weights with fp32 activations at the precision of the promoted
++// weights and read half of the memory.
+ transcribe_status promote_conv_pw_f16_to_f32_on_cpu(const BackendPlan &                plan,
+                                                     const std::vector<ConvPwF32Slot> & slots,
+                                                     const char *                       error_tag,
+                                                     ggml_context **                    out_ctx,
+                                                     ggml_backend_buffer_t *            out_buffer);
+ 
++// Whether the loaded CPU library multiplies F16 weights, and Q8_0 weights if
++// marked with k_exact_hint, with fp32 activations without rounding these.
++bool cpu_reads_compact_weights();
++
++// Value for ggml_mul_mat_set_hint, see lecturiend_cpu.h.
++constexpr int k_exact_hint = 0x4c45;
++
+ // Read a small F32 tensor from the GGUF file into a std::vector<float>.
+ //
+ // Validates:
