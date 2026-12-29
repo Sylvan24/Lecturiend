@@ -3,6 +3,14 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org).
 
+## [0.2.2] - 2026-12-29
+
+Contains engine 1.1.0.
+
+### Fixed
+
+- A check for updates during the first start after an engine update offered the engine that was just being activated
+
 ## [Engine 1.1.0] - 2026-12-29
 
 Update of the engine for version 0.2.0 and later. Install it under *Settings > Check for updates* of the engine.
