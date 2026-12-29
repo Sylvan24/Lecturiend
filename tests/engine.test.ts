@@ -184,7 +184,13 @@ describe('segment of a file in which the model stops early', () => {
     const e = new BatchEngine(() => {}) as any
     const asked: number[] = []
     e.refiner = { runTimed: async ([pcm]: Float32Array[]) => (asked.push(pcm.length / 16), [answers.shift()]) }
-    return { r: await e.hearRest(first, new Float32Array(20_000 * 16)), asked }
+    // Progress has to be reported before every repetition, otherwise the watchdog replaces the engine. The real function
+    // needs an open recording, but returns early in the first second of the process: this test once failed on slow starts.
+    let reports = 0
+    e.report = () => reports++
+    const r = await e.hearRest(first, new Float32Array(20_000 * 16))
+    expect(reports).toBeGreaterThanOrEqual(asked.length)
+    return { r, asked }
   }
   it('continues after the last word', async () => {
     const { r, asked } = await run({ text: 'one two', words: [word('one', 0), word('two', 1000)], partial: true }, [{ text: 'three', words: [word('three', 200)] }])
