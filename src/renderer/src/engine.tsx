@@ -24,7 +24,7 @@ function hintOf(e: EngineStatus, t: ReturnType<typeof useT>): string {
 }
 
 /** Version and updates of the engine, which is independent of the version of the application. */
-export function EngineSettings({ backend }: { backend: string }) {
+export function EngineSettings() {
   const t = useT()
   const e = useStore((x) => x.engineInUse)
   const lang = useStore((x) => x.settings.uiLang)
@@ -39,7 +39,7 @@ export function EngineSettings({ backend }: { backend: string }) {
       <Row
         label={t('engineVersion', { v: e.version })}
         hint={<>
-          {t(e.source === 'bundled' ? 'engineBundled' : 'engineExternal')}{t('comma')}{backend}
+          {t(e.source === 'bundled' ? 'engineBundled' : 'engineExternal')}
           {hint && <><br /><span role="status" className={u.state === 'error' ? 'warn' : undefined}>{hint}</span></>}
           {notes && <><br /><span className="notes">{notes}</span></>}
         </>}

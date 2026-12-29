@@ -218,7 +218,7 @@ export function SettingsView() {
 
       <h2>{t('about')}</h2>
       <AppVersion />
-      <EngineSettings backend={gpu && TIERS[tier].gpu ? `Vulkan, ${gpu.name}` : hw ? `CPU, ${hw.cpu}` : ''} />
+      <EngineSettings />
       <Row label={t('logs')} hint={t('logsHint')}><button className="btn" onClick={() => void api.openLogs()}>{t('openLogs')}</button></Row>
 
       <footer className="colophon" lang="en">made with <span>❤</span> and Opus 5.6</footer>
