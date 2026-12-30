@@ -32,3 +32,14 @@ describe('large numbers', () => {
     expect(en('去年是一千二百万吨，今年只有八百万吨，不是一千二百万吨')).toEqual(['12 million', '8 million'])
   })
 })
+
+describe('small decimals', () => {
+  it('are written with digits', () => {
+    expect(en('每升溶液里有零点零五摩尔盐酸。')).toEqual(['0.05'])
+    expect(en('显著性水平是零点零零一。')).toEqual(['0.001'])
+  })
+  it('are not confused with times of day', () => {
+    expect(en('零点零五分到站。')).toEqual([])
+    expect(en('大约三点零五。')).toEqual([])
+  })
+})

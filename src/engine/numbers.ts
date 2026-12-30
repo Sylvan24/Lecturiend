@@ -84,7 +84,10 @@ const EN_LARGE = /(?<![\d.,])(\d[\d,]*(?:\.\d+)?)[\s-](thousand|million|billion|
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const ZH_DATE = /(?<![\d零〇一二三四五六七八九十])(\d{1,2}|[一二三四五六七八九十]{1,2})月(\d{1,2}|[一二三四五六七八九十]{1,3})[日号]/gu
 
-/** Conversions of all large numbers in the text, and of Chinese dates, whose month small models occasionally confuse. */
+/** Spoken decimals below 0.1, whose zeros small models miscount. Before 分 it is a time of day. */
+const ZH_SMALL = /(?<![零〇一二三四五六七八九十百千万亿])[零〇]点([零〇][零〇一二三四五六七八九]*[一二三四五六七八九])(?![零〇一二三四五六七八九十百千万亿分])/gu
+
+/** Conversions of large numbers and small decimals in the text, and of Chinese dates, whose month small models occasionally confuse. */
 export function numberTerms(text: string, tgtLang: string): GlossaryTerm[] {
   const out = new Map<string, GlossaryTerm>()
   if (tgtLang === 'en') {
@@ -92,6 +95,7 @@ export function numberTerms(text: string, tgtLang: string): GlossaryTerm[] {
       const v = chineseValue(src)
       if (v !== null && v >= 1e4) out.set(src, { src, tgt: toEnglish(v) })
     }
+    for (const [src, digits] of text.matchAll(ZH_SMALL)) out.set(src, { src, tgt: `0.${[...digits.replaceAll('〇', '零')].map((c) => '零一二三四五六七八九'.indexOf(c)).join('')}` })
     for (const [src, month, day] of text.matchAll(ZH_DATE)) {
       const [m, d] = [small(month), small(day)]
       if (m && d && m <= 12 && d <= 31) out.set(src, { src, tgt: `${MONTHS[m - 1]} ${d}` })
