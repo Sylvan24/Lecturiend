@@ -3,7 +3,7 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org).
 
-## [0.5.0] - unreleased
+## [0.5.0] - 2026-12-30
 
 Contains engine 1.4.0.
 
@@ -26,7 +26,7 @@ Contains engine 1.4.0.
 - Final translations could contain invented numbers or fragments, because they were forced to continue a live translation that had been cut inside a word: a Chinese sentence about a saltwater crocodile became "The main 7 of brackish water"
 - Small spoken decimals in Chinese (零点零五) were occasionally translated with a wrong number of zeros
 
-## [Engine 1.4.0] - unreleased
+## [Engine 1.4.0] - 2026-12-30
 
 Update of the engine for version 0.2.0 and later. The CUDA component is unchanged.
 
