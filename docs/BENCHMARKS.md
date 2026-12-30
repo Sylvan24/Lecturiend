@@ -196,7 +196,7 @@ The largest model is not generally better, so the selection for each tier is unc
 
 ## Version 0.5.0, recognition and translation
 
-Version 0.4.0 with engine 1.3.0 against version 0.5.0 with engine 1.4.0 on the same recordings, up to 120 s each, one run per version. `bench/sets.json` describes the recordings and their role. All of them are public recordings, not
+Version 0.4.0 with engine 1.3.0 against version 0.5.0 with engine 1.4.0 on the same recordings, up to 120 s each, one run per version except where a range is given. `bench/sets.json` describes the recordings and their role. All of them are public recordings, not
 lectures recorded with this application in a hall. Hesitation sounds are not counted. Mixed speech is evaluated by Chinese characters and English words.
 
 **Incorrect words or characters in final captions:**
@@ -209,10 +209,10 @@ lectures recorded with this application in a hall. Hesitation sounds are not cou
 | Conference talk, 247 words | Regression | 8.1 % | 8.1 % | 13.0 % | 12.6 % |
 | Chinese conversation, 490 characters | Held-out | 6.3 % | 6.1 % | | |
 | Read Chinese, 285 characters | Regression | 4.2 % | 4.2 % | | |
-| Chinese with English, 412 units | Held-out | 18.0 % | **12.6 %** | 22.8 % | **18.7 %** |
-| Chinese and English sentences in turn, 359 units | Development | 24.0 % | **8.4 %** | | |
+| Chinese with English, 412 units | Held-out | 16.7 to 18.0 %, three runs | **12.6 %** | 22.8 % | **18.7 %** |
+| Chinese and English sentences in turn, 359 units | Development | 17.5 to 27.0 %, six runs | **8.4 and 8.9 %** | | |
 
-Differences of a few words, as in the first six rows, also occur between two runs of the same version. The clear effect is limited to mixed speech, where the old version omitted whole passages (65 and 33 missing units, now 6 and 14).
+Differences of a few words, as in the first six rows, also occur between two runs of the same version. The clear effect is limited to mixed speech, where the old version omitted whole passages. How many it omitted depended on small differences in timing, so its results vary strongly between runs.
 The result is not better everywhere: in one sentence, "one year" was correct before and is wrong now.
 
 **Text on the screen before the sentence is final** (Chinese, the two talks above): 6.7 to 4.1 %, 6.2 to 3.2 % and 20.2 to 9.3 % incorrect, because the result of the second pass is displayed as soon as it exists.

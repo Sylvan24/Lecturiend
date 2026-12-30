@@ -225,7 +225,7 @@ tracking enabled. Such a short sample shows the behavior of the pipeline, not a 
 - **CUDA:** these tables were measured with Vulkan. With the optional component, the speech models on their own need 22 to 33 % less time on the same card,
   and live sessions 8.9 instead of 10.1 Wh per hour of audio. The waiting time for a final translation hardly changes, because it depends mostly on recognizing the end of a sentence.
 
-- **Mixed speech:** version 0.5.0 lowered the share of incorrect words in two recordings that switch between Chinese and English from 18.0 to 12.6 % and from 24.0 to 8.4 %. Recordings in one language changed by at most half a percentage point.
+- **Mixed speech:** version 0.5.0 lowered the share of incorrect words in two recordings that switch between Chinese and English from about 18 to 13 % and from 17 to 27 % (several runs) to about 9 %. Recordings in one language changed by at most half a percentage point.
 
 Difficult audio is recognized less accurately. A distant microphone roughly doubled the error rate, and live Chinese meetings on
 the processor had 7 to 17 % incorrect characters. Methods and further results are documented in
