@@ -46,6 +46,15 @@ const useOf = (model: TranscribeModel, threads: number): ModelUse => {
 export const cpuDevice = async (): Promise<BackendInfo | undefined> =>
   (await getAvailableBackendsAsync()).find((d) => d.deviceType === 'cpu')
 
+/** Result of the second pass. */
+export interface Hearing {
+  text: string
+  /** Log-odds that the text ends with a complete sentence, or null if unknown. */
+  complete: number | null
+  /** Mean probability of the tokens, or null if unknown. */
+  confidence: number | null
+}
+
 /** Cache-aware streaming recognizer. Output is append-only; emitted words are never revised. */
 export class StreamRecognizer {
   private stream: Stream | null = null
@@ -190,7 +199,7 @@ export class Refiner {
    * Text and the log-odds that it ends with a complete sentence, or null if unknown. The model writes a full stop after
    * almost any audio section, but with less certainty if the speaker has only paused.
    */
-  async hear(pcm: Float32Array): Promise<{ text: string; complete: number | null }> {
+  async hear(pcm: Float32Array): Promise<Hearing> {
     const began = performance.now()
     const r = await this.session.run(pcm, {
       language: this.lang ?? undefined,
@@ -201,7 +210,12 @@ export class Refiner {
     this.work.ms += performance.now() - began
     this.work.audioMs += pcm.length / 16
     const p = r.tokens[r.tokens.length - 1]?.p
-    return { text: widePunctuation(r.text.trim()), complete: p === undefined ? null : Math.log(Math.max(p, 1e-7) / Math.max(1 - p, 1e-7)) }
+    const known = r.tokens.flatMap((t) => t.p ?? [])
+    return {
+      text: widePunctuation(r.text.trim()),
+      complete: p === undefined ? null : Math.log(Math.max(p, 1e-7) / Math.max(1 - p, 1e-7)),
+      confidence: known.length ? known.reduce((a, b) => a + b, 0) / known.length : null
+    }
   }
 
   /**

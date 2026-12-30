@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { missingTail, chooseTranscript, commonPrefix, distance, dropOpenWord, isLooping, maskTail, matchTerms, repairEdges, stripFillers, restoreTerms } from '../src/engine/text'
+import { agreedWords, continueText, credible, extendsText, units, wholeWords, missingTail, chooseTranscript, commonPrefix, distance, dropOpenWord, isLooping, maskTail, matchTerms, repairEdges, stripFillers, restoreTerms } from '../src/engine/text'
 import { buildPrompt, templateOf } from '../src/engine/translator'
 
 describe('transcript selection', () => {
@@ -12,6 +12,28 @@ describe('transcript selection', () => {
     expect(chooseTranscript(heard, 'the matrix '.repeat(8))).toBe(heard)
     expect(chooseTranscript(heard, 'The.')).toBe(heard)
     expect(chooseTranscript(heard, 'Thanks for watching and please subscribe to us today')).toBe(heard)
+  })
+  it('accepts English words that the stream has omitted within Chinese speech', () => {
+    expect(units('如果有smartphone的话')).toEqual(['如', '果', '有', 'smartphone', '的', '话'])
+    for (const [stream, refined] of [
+      ['那如果有话, 其实', '那如果有smartphone的话，其实。'],
+      ['那个买, 如果买的起的话, 我觉得', '那个economic status，就是买不买得起这个smartphone给小朋友。如果买得起的话，我觉得。']
+    ]) expect(chooseTranscript(stream, refined)).toBe(refined)
+  })
+  it('accepts a sentence that the stream has not recognized only if it is credible', () => {
+    const said = 'Why did you choose Hong Kong instead of all other foreign countries?'
+    expect(chooseTranscript('那有出来', said, { confidence: 0.9, ms: 8000 })).toBe(said)
+    expect(chooseTranscript('那有出来', said, { confidence: 0.2, ms: 8000 })).toBe('那有出来')
+    // The stream has recognized enough words for this duration.
+    expect(chooseTranscript('那有出来', said, { confidence: 0.9, ms: 2000 })).toBe('那有出来')
+    expect(credible(said, { confidence: null, ms: 4000 })).toBe(true)
+    expect(credible(said, { confidence: null, ms: 500 })).toBe(false)
+    expect(credible('嗯。', { confidence: null, ms: 4000 })).toBe(false)
+  })
+  it('prefers a complete text without letters of other languages', () => {
+    expect(chooseTranscript('咸水鳄的主要栖息地', '咸水น的主要栖息地。')).toBe('咸水鳄的主要栖息地')
+    expect(chooseTranscript('咸水น的主要栖息地', '咸水鳄的主要栖息地。')).toBe('咸水鳄的主要栖息地。')
+    expect(chooseTranscript('误差是 β 的函数', '误差是β的函数。')).toBe('误差是β的函数。')
   })
   it('restores a clipped first or last word', () => {
     expect(repairEdges('the task that we proposed', 'Task that we proposed.')).toBe('The task that we proposed.')
@@ -43,6 +65,19 @@ describe('text helpers', () => {
     expect(maskTail('我们已发布的数据集')).toBe('我们已发')
     expect(maskTail('one two three four')).toBe('one two')
     expect(maskTail('')).toBe('')
+  })
+  it('continues a corrected text with newer words of the stream', () => {
+    expect(continueText('The eigenvalue is positive.', 'the eigen value is positive and real')).toBe('The eigenvalue is positive and real')
+    expect(continueText('The eigenvalue is positive.', 'the eigen value is')).toBe('The eigenvalue is positive.')
+    expect(continueText('Thanks for watching.', 'we now turn to the next slide')).toBe('we now turn to the next slide')
+  })
+  it('reuses only whole words of an earlier translation', () => {
+    expect(agreedWords('The main habitat of the', 'The main habit is')).toBe('The main')
+    expect(agreedWords('这是主要的', '这是主题')).toBe('这是主')
+    expect(agreedWords('in Crockhampt', 'in Crockhampt', true)).toBe('in')
+    expect(wholeWords('Artificial intelligence', 15)).toBe('Artificial')
+    expect(extendsText('we have two', 'We have two, and')).toBe(true)
+    expect(extendsText('we have two', 'we have ten and')).toBe(false)
   })
   it('keeps surrogate pairs whole', () => {
     expect(commonPrefix('a😀', 'a😁')).toBe('a')

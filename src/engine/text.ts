@@ -5,15 +5,10 @@ const CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]/
 export const SENTENCE_END = /[.?!。？！؟।]["'”’)]*$/
 export const CLAUSE_END = /[,;:，；：、،]$/
 
-/** Comparable units: lower-case words, or single characters for CJK text. */
-export function units(s: string): string[] {
-  const out: string[] = []
-  for (const w of s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) {
-    if (CJK.test(w)) out.push(...w)
-    else out.push(w)
-  }
-  return out
-}
+const UNIT = new RegExp(`${CJK.source}|(?:(?!${CJK.source})[\\p{L}\\p{N}])+`, 'gu')
+
+/** Comparable units: lower-case words, or single characters for CJK text. A Latin word within Chinese text is one unit. */
+export const units = (s: string): string[] => s.toLowerCase().match(UNIT) ?? []
 
 /** Edit distance over units, normalized by the longer input. 0 = identical, 1 = unrelated. */
 export function distance(a: string, b: string): number {
@@ -58,19 +53,71 @@ export function isLooping(s: string): boolean {
   return false
 }
 
+/** Letters outside of the scripts used by both languages and by mathematics. */
+const FOREIGN = /(?![\p{Script=Latin}\p{Script=Han}\p{Script=Greek}])\p{L}/u
+/** Letters that neither language uses. They are legitimate only where another text of the same speech contains them as well. */
+export const foreignLetters = (s: string): string[] => [...s].filter((c) => FOREIGN.test(c))
+
+/** Share of the streaming text that a longer refined text has to contain in the same order. */
+const CONTAINED = 0.7
+
+/** What is known about a refined text apart from its wording. */
+export interface Evidence {
+  /** Mean probability of its tokens, or null if the model does not provide it. */
+  confidence: number | null
+  /** Length of the audio. */
+  ms: number
+}
+
+/**
+ * Mean token probability below which a text may be invented. Texts that models produced for noise reached 0.3 at most, correct
+ * English sentences within Chinese speech 0.5 at least.
+ */
+const CONFIDENT = 0.4
+/** Words, or Chinese characters, per second that nobody exceeds for a whole sentence. */
+const RATE_MAX = 8
+/** Fewer words per second mean that the stream has not recognized most of the speech. */
+const RATE_SPARSE = 1
+
+/** Whether a text can be used although the stream does not confirm it. */
+export function credible(text: string, { confidence, ms }: Evidence): boolean {
+  const n = units(text).length
+  return n >= 3 && n <= 2 + (ms / 1000) * RATE_MAX && !isLooping(text) && !foreignLetters(text).length && (confidence === null || confidence >= CONFIDENT)
+}
+
 /**
  * Selects between streaming text and refined text. The refiner is more accurate but is a language model and may
  * invent, repeat or omit content on unusual audio; the streaming text serves as the reference.
  */
-export function chooseTranscript(stream: string, refined: string): string {
+export function chooseTranscript(stream: string, refined: string, evidence?: Evidence): string {
   const r = refined.trim()
   if (!r) return stream
   if (isLooping(r) && !isLooping(stream)) return stream
-  const ns = units(stream).length
-  const nr = units(r).length
-  if (ns >= 4 && (nr < ns * 0.5 || nr > ns * 1.8 + 3)) return stream
+  const x = units(stream)
+  const y = units(r)
+  const ns = x.length
+  const nr = y.length
+  if (evidence && nr > ns && ns < (evidence.ms / 1000) * RATE_SPARSE && credible(r, evidence)) return r
+  if (ns >= 4 && nr < ns * 0.5) return stream
+  // A letter that neither language uses is an error; the streaming text is preferred if it is complete at this point.
+  if (foreignLetters(r).length && !foreignLetters(stream).length && ns >= nr * 0.8) return stream
+  // The stream omits words, in particular English words within Chinese speech. Additional words are therefore plausible if the
+  // refined text contains what the stream has recognized.
+  if (ns >= 6 && nr > ns && nr <= ns * 4 && shared(x, y) >= ns * CONTAINED) return repairEdges(stream, r)
+  if (ns >= 4 && nr > ns * 1.8 + 3) return stream
   if (ns >= 6 && distance(stream, r) > 0.65) return stream
   return repairEdges(stream, r)
+}
+
+/** Length of the longest common subsequence. */
+function shared(x: string[], y: string[]): number {
+  let prev = new Array<number>(y.length + 1).fill(0)
+  for (const a of x) {
+    const cur = [0]
+    for (let j = 1; j <= y.length; j++) cur[j] = a === y[j - 1] ? prev[j - 1] + 1 : Math.max(prev[j], cur[j - 1])
+    prev = cur
+  }
+  return prev[y.length]
 }
 
 const FILLER = /(^|[\s,])(?:uh|um|uhm|erm|ah|eh|hmm|mm)(?=[\s,.?!]|$)[,]?/gi
@@ -171,6 +218,33 @@ export function dropOpenWord(s: string): string {
   return s.replace(/\s*\S+$/u, '')
 }
 
+/** The first `n` characters without a divided word at their end. */
+export function wholeWords(s: string, n: number): string {
+  if (n >= s.length) return s
+  const word = /[^\s\u3040-\u30ff\u3400-\u9fff]/u
+  let i = Math.max(0, n)
+  while (i > 0 && word.test(s[i - 1]) && word.test(s[i])) i--
+  return s.slice(0, i).trimEnd()
+}
+
+/**
+ * Beginning that two translations have in common, without a divided word and without a space at its end. Both would force the
+ * model to continue in the middle of a word, or with one of the few pieces that do not begin with a space, mostly digits.
+ * @param open the last word of `b` may be incomplete
+ */
+export function agreedWords(a: string, b: string, open = false): string {
+  const n = commonPrefix(a, b).length
+  const [x, y] = [wholeWords(a, n), wholeWords(b, n)]
+  const s = (x.length < y.length ? x : y).trimEnd()
+  return open && s.length === b.length ? dropOpenWord(s).trimEnd() : s
+}
+
+/** Whether `later` repeats all words of `earlier` and only adds further ones. */
+export function extendsText(earlier: string, later: string): boolean {
+  const y = units(later)
+  return units(earlier).every((w, i) => w === y[i])
+}
+
 /** Hides the least reliable end of a live translation, which changes most often. */
 export function maskTail(s: string): string {
   if (CJK.test(s)) return s.slice(0, Math.min(Math.floor(s.length / 2), s.length - 3 > 0 ? s.length - 3 : 0))
@@ -243,6 +317,22 @@ interface Piece {
 }
 const pieces = (s: string): Piece[] =>
   [...s.matchAll(/[\u3040-\u30ff\u3400-\u9fff]|(?:(?![\u3040-\u30ff\u3400-\u9fff])[\p{L}\p{N}\-])+/gu)].map((m) => ({ key: letters(m[0]), from: m.index, to: m.index + m[0].length }))
+
+/** Share of the known text that has to be found in the stream before the rest of the stream is appended to it. */
+const KNOWN_SHARE = 0.5
+
+/**
+ * Open text of the second pass, continued by the words that the stream has recognized since. Both transcripts are joined at the
+ * last word they have in common, because the last words of the second pass may be cut off by the end of its audio.
+ */
+export function continueText(known: string, stream: string): string {
+  const [a, b] = [pieces(known), pieces(stream)]
+  const [i, j] = anchors(a.map((x) => x.key), b.map((x) => x.key)).at(-1) ?? [-1, -1]
+  if (i < 0 || i + 1 < a.length * KNOWN_SHARE) return b.length > a.length ? stream : known
+  // The stream emits words later than they are spoken and has not reached the end of the known text yet.
+  if (b.length - j <= a.length - i) return known
+  return known.slice(0, a[i].to) + stream.slice(b[j].to)
+}
 
 /** Minimum similarity between a term and the refined text if the stream contains the term. */
 const TERM_LIKENESS = 0.45
