@@ -11,7 +11,7 @@
 
 [![许可证：MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![平台：Windows 11 x64](https://img.shields.io/badge/platform-Windows%2011%20x64-0078d4)
-![版本：0.5.0](https://img.shields.io/badge/version-0.5.0-blue)
+![版本：0.6.0](https://img.shields.io/badge/version-0.6.0-blue)
 
 <img src="docs/images/live-zh.webp" width="860" alt="浅色主题下带说话人标注的实时双语字幕">
 
@@ -206,6 +206,7 @@ flowchart TB
 - 第三行使用同一台笔记本的处理器测得，并非低配置电脑的实测结果。
 - **CUDA：** 以上数据用 Vulkan 测得。安装可选的 CUDA 组件后，同一块显卡上各语音模型的单独运算时间缩短 22 % 至 33 %，实时听课每小时音频的额外能耗从 10.1 Wh 降到 8.9 Wh。最终译文的等待时间变化不大，因为它主要取决于判断句子何时结束。
 - **中英混说：** 0.5.0 将两段中英混说录音的错误率从约 18 % 降到约 13 %、从 17 % 至 27 %（多次运行）降到约 9 %；单一语言的录音变化不超过半个百分点。
+- **字幕更稳：** 在 13 段未用于调试参数的录音中，一句话说完之前每显示 1 个字符，0.6.0 平均擦掉重写 0.29 个，0.5.0 为 0.38 个。平均错误率没有变化（14.5 % 和 14.4 %）。没有独立显卡时，字幕不比以前更稳。
 
 音频条件较差时，识别准确率会下降。麦克风距离较远时错误率约增加一倍；在处理器上实时识别中文会议时，错误字符占 7 % 至 17 %。测量方法和更多结果见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)（英文）。
 
@@ -229,11 +230,11 @@ flowchart TB
 
 ## 安装
 
-1. 从 [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.5.0) 下载 `Lecturiend-Setup-0.5.0.exe`。
-2. 将安装包的 SHA-256 与[发布说明](docs/releases/0.5.0.md)中的值比对：
+1. 从 [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.6.0) 下载 `Lecturiend-Setup-0.6.0.exe`。
+2. 将安装包的 SHA-256 与[发布说明](docs/releases/0.6.0.md)中的值比对：
 
    ```powershell
-   Get-FileHash .\Lecturiend-Setup-0.5.0.exe
+   Get-FileHash .\Lecturiend-Setup-0.6.0.exe
    ```
 
 3. 运行安装包，不需要管理员权限。安装包没有代码签名，Windows SmartScreen 可能显示警告。无需关闭任何安全功能。
@@ -293,7 +294,7 @@ npm run dev
 | --- | --- |
 | [使用说明](docs/USER_GUIDE.zh-CN.md) | [系统架构](docs/ARCHITECTURE.md) |
 | [更新日志](CHANGELOG.md)（英文） | [构建与发布](docs/BUILD.md) |
-| [发布说明](docs/releases/0.5.0.md) | [性能测试](docs/BENCHMARKS.md) |
+| [发布说明](docs/releases/0.6.0.md) | [性能测试](docs/BENCHMARKS.md) |
 | [许可证](docs/LICENSES.md)（英文） | [引擎更新](docs/ENGINE.md)，[发布指南](docs/ENGINE_RELEASE.zh-CN.md)（中文） |
 | | [参与贡献](CONTRIBUTING.md) |
 

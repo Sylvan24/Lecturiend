@@ -101,14 +101,18 @@ refines every sentence, and Qwen3-ASR 0.6B is consulted only if nano and stream 
 
 **Early detection of sentence ends.** When a speaker does not pause, the refinement model reads the open text every four seconds, on a
 processor only if it is fast enough. Its result is kept (`heard`) until the stream has reached the same words, and compared again with every new word, so a boundary is
-used as soon as possible and the same audio is not decoded twice. A caption longer than 10 s may also end at a comma of this text; one without any usable boundary ends after 16 s. On a processor, refinement also starts 0.2 s
+used as soon as possible and the same audio is not decoded twice. The position in the stream
+is the one at which both complete texts differ least (`locateBoundary`), because speakers repeat phrases. If the stream has missed words behind it (`missedWords`), the audio is divided directly after the last word, so they belong to the next caption. A caption longer than 10 s may also end at a comma of this text; one without any usable boundary ends after 16 s. On a processor, refinement also starts 0.2 s
 into a pause, before the end of the sentence is confirmed (`earlyDue`).
 
 **A caption ends when the sentence is complete, not after a fixed pause.** The early second pass also reports how certain it is that the sentence is complete, as the
-log-odds of its closing punctuation mark. `PAUSE` in `engine.ts` maps this value to the silence that ends the caption: a complete sentence needs about 0.3 s, a speaker who
-hesitates in the middle of one gets up to 1.3 s. The streaming recognizer emits the last words about one second late. The text of the second pass already contains them, so the caption does not
+log-odds of its closing punctuation mark. `PAUSE` in `engine.ts` maps this value to the silence that ends the caption: a sentence that is certainly complete needs about 0.3 s, an uncertain one up to 3.5 s. Lecturers often stop
+for one to three seconds within a sentence, for example while they write on the board, and a fragment such as "of a node" can neither be recognized nor translated reliably. Waiting does not
+delay the text: during the pause, the open caption shows the complete translation of everything said so far. As soon as the speaker continues, the second pass hears both sides of the pause together and
+ends the caption there if it finds a sentence end. The length limits count speech, not pauses (`spokenMs`). To avoid repeated work, a caption that has just been heard is heard again only
+if at least 1.5 s of speech are new or the pause lasts (`REHEAR_MS`). The streaming recognizer emits the last words about one second late. The text of the second pass already contains them, so the caption does not
 wait, and words that arrive afterwards are not repeated in the next caption (`withoutLate`). If the speaker continues before the caption has ended, the result is discarded and no audio is lost.
-Without this information, for example with an older engine, constant pauses are used.
+Without this information, for example with an older engine or on battery power without a graphics card, a constant pause of 0.64 s is used. While the assessment is still being computed, this constant pause does not apply (`awaited`).
 
 **Live translation follows words, not a timer.** It runs after a number of new words, at the end of a clause and during a pause, when the
 open sentence is translated completely. Captions show the text of the second pass as soon as it exists, continued by the stream (`openText`). The unstable end of the translation is shortened and dimmed.
@@ -156,8 +160,18 @@ Products of quantized weights (Q4_K, Q5_K, Q6_K, Q8_0) use integer arithmetic of
 
 ## Translation
 
+**Changes on the screen.** Everything that has been displayed is read, so a caption changes only where its content changes:
+
+- The unreliable end of a live translation is hidden and does not appear at the end of the sentence for a moment before the final text replaces it.
+- If a caption is divided because a sentence end was found within it, the translation of the second part moves to the next caption (`sentenceBorder`).
+- In the window, a caption remains the same element when it becomes final. `follow` in `ink.ts` compares the words, and only changed ones are drawn again.
+- Restarted words ("they, they, they're") remain in the transcript but are not translated (`stripFillers`). A word that is audible at both sides of a caption border is written once (`withoutRepeated`).
+
+`bench/stability.py` measures these changes.
+
 **Incremental verification.** `lecturiend-translate` receives the previous translation as a draft and verifies several tokens per step.
-Final text always uses the most likely token; drafts retain the displayed wording if it is almost as likely. There is no repetition penalty: it would also apply to numbers, names and terms that have to be copied.
+A token of the draft is also retained if it is at least half as likely as the best one, so that the text does not alternate between equally good wordings. For words that the user has
+already read, the limit is higher (`kReadSlack`), but the sum per sentence is limited (`kReadBudget`). This applies only while the sentence is spoken. The final translation remains in the transcript, so it has the normal limit and a small sum (`kFinalBudget`): with the higher one, a displayed "生成的" turned "less noisy release notes" into the opposite. With higher limits than these, the translations became measurably worse. There is no repetition penalty: it would also apply to numbers, names and terms that have to be copied.
 
 **A translation belongs to one source text.** The engine keeps three uses of earlier translations apart:
 

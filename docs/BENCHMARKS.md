@@ -247,6 +247,94 @@ per character shown, mostly at the end of a sentence.
 **Examined and not adopted:** high-pass filter, automatic gain and noise reduction (the direction differed between real recordings with a distant microphone), voting between several recognizers, preceding audio as context for the second pass, a different number of
 context sentences, a hint about lectures in the prompt, and larger translation models as the default.
 
+## Version 0.6.0, readable captions and lectures
+
+Version 0.5.0 with engine 1.4.0 against version 0.6.0 with engine 1.5.0, balanced tier with CUDA, up to 120 s per recording at twice the normal speed, one run per version. `bench/sets.json` names the recordings.
+Settings were chosen on the development recordings. Runs on the held-out ones revealed errors at the borders of captions, which were then corrected in a general way, so these recordings are no longer unseen for this kind of error.
+
+**Definitions.** *Incorrect:* words, or characters and English words, that differ from the reference in the final captions. *Rewritten:* characters behind the first changed position that have to be read again, per character shown, including
+the replacement by the final text (`bench/stability.py`). *Erased:* the measure of the earlier sections of this document, live text only (`bench/score.py`).
+
+| Recording | Role | Incorrect, 0.5.0 | 0.6.0 | Rewritten, 0.5.0 | 0.6.0 | Erased, 0.5.0 | 0.6.0 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Algorithms lecture (MIT 6.006) | Development | 10.0 % | 8.7 % | 0.38 | 0.41 | 0.37 | 0.30 |
+| Economics lecture (MIT 14.01) | Development | 13.0 % | 11.2 % | 0.39 | 0.42 | 0.20 | 0.25 |
+| Conference talk 1 | Development | 2.6 % | 2.3 % | 0.49 | 0.38 | 0.35 | 0.18 |
+| Conference talk 2 | Development | 8.5 % | 8.9 % | 0.42 | 0.41 | 0.32 | 0.34 |
+| Read Chinese | Development | 4.1 % | 1.5 % | 0.35 | 0.30 | 0.33 | 0.26 |
+| Chinese with English | Development | 11.8 % | 12.5 % | 0.45 | 0.49 | 0.37 | 0.31 |
+| Probability lecture (MIT 6.041) | Held-out | 5.6 % | 5.6 % | 0.41 | 0.44 | 0.32 | 0.23 |
+| Statistics lecture (MIT 18.650) | Held-out | 13.2 % | 14.4 % | 0.42 | 0.41 | 0.44 | 0.35 |
+| Conversation, Indian accent | Held-out | 8.4 % | 8.7 % | 0.50 | 0.43 | 0.37 | 0.21 |
+| Conversation, Nigerian accent | Held-out | 23.6 % | 21.0 % | 0.49 | 0.44 | 0.22 | 0.19 |
+| Conversation, Romanian accent | Held-out | 12.4 % | 12.2 % | 0.48 | 0.48 | 0.37 | 0.30 |
+| Lecture, Indian English 1 | Held-out | 23.5 % | 23.5 % | 0.48 | 0.37 | 0.33 | 0.20 |
+| Lecture, Indian English 2 | Held-out | 6.7 % | 5.4 % | 0.51 | 0.46 | 0.32 | 0.23 |
+| Chinese with English | Held-out | 14.3 % | 13.7 % | 0.47 | 0.47 | 0.41 | 0.34 |
+| Chinese conversation | Held-out | 6.8 % | 7.4 % | 0.56 | 0.48 | 0.51 | 0.27 |
+| Meeting 1, one distant microphone | Held-out | 18.4 % | 23.9 % | 0.48 | 0.48 | 0.39 | 0.33 |
+| Meeting 2, one distant microphone | Held-out | 21.5 % | 21.9 % | 0.53 | 0.47 | 0.43 | 0.35 |
+| Probability lecture, simulated lecture theater | Held-out | 8.3 % | 6.8 % | 0.54 | 0.40 | 0.46 | 0.32 |
+| Statistics lecture, simulated lecture theater | Held-out | 25.1 % | 22.2 % | 0.34 | 0.43 | 0.35 | 0.40 |
+| **Mean of the held-out recordings** | | **14.5 %** | **14.4 %** | **0.48** | **0.44** | **0.38** | **0.29** |
+
+- **Recognition is not generally more accurate.** The recognition models are the same, and the held-out recordings have the same mean error rate. Differences of one or two percentage points correspond to a few words and also occur between two runs of the same version.
+- **Less is rewritten while a sentence is spoken** ("erased") in 12 of 13 held-out recordings. Including the final text, 7 are steadier, 4 about the same and 2 less steady. A lower tolerance for the final translation costs steadiness but avoids errors, see below.
+- **Worse:** the first meeting (18.4 to 23.9 %, other runs of this version 20.9 to 22.0 %), in which several people talk at the same time, and the steadiness of the statistics lecture with simulated echo.
+- **Simulated lecture theater:** the lecture with the measured echo of a lecture room (Aachen, 10 m, from OpenSLR 28), babble at 12 dB and ventilation noise at 22 dB. This is not a recording in such a room.
+
+**Whole sentences.** In the four MIT lectures, whose references contain punctuation, 69 % of the captions ended at the end of a sentence before and 85 % now, and 15 and 4 % ended neither there nor at a comma. An example from the algorithms
+lecture, whose lecturer writes while speaking:
+
+| Version | Captions |
+| --- | --- |
+| 0.5.0 | The key... / of a node / Is greater than or equal to. / The keys. / of its children. |
+| 0.6.0 | And the maxi property says that the key of a node is greater than or equal to. / The keys of its children. |
+
+The sentence is still divided once, and both versions recognize "maxi" instead of "max heap".
+
+**Lost speech.** Longer captions exposed an old error: if a speaker repeated a phrase, a caption could be divided at the second occurrence although its text ended at the first one. During development this removed up to 21 words. After the correction, no passage of five or more
+words that had been shown live is missing in the final text of the 19 recordings.
+
+**Translation.** BLEU / chrF of the complete pipeline: conference talk 1 55.9 / 47.4 before and 55.8 / 47.2 now, talk 2 52.2 / 44.3 and 52.7 / 44.8, read Chinese into English 24.7 / 61.8 and 26.8 / 63.0. These differences are within the variation between runs. Meaning, `bench/lectures.json` and the held-out sentences
+with the Q8 model: 47 of 47 and 18 of 18 into Chinese, 38 of 40 and 18 of 18 into English for both versions (measured before the last change of the tolerance, which does not affect translations without a draft). The translator prefers wording that has already been read. To verify that
+this never retains an error, 56 sentences were first translated with a wrong number, negation or comparison and then corrected (`bench/run.mjs corrections`): all translations followed the correction. For the final text the tolerance is lower: an intermediate version kept a displayed
+phrase and turned "generates less noisy release notes" into "fewer noise-free release notes". Dividing long sentences at a comma can still change a relation: "suggesting that it is effective" at the beginning of a caption became "建议" (to recommend).
+
+**Processor only** (light tier, 75 s in real time, conference talk 1, algorithms lecture and read Chinese), means of three recordings:
+
+| | 0.5.0 | 0.6.0 |
+| --- | --- | --- |
+| Incorrect | 5.2 % | 5.5 % |
+| Rewritten / erased | 0.32 / 0.20 | 0.34 / 0.25 |
+| Captions | 14 | 12 |
+| End of a caption to its final translation, median / 95th percentile | 354 / 922 ms | 228 / 702 ms |
+| Computing time of second pass and translation per second of audio | 60 + 177 ms | 63 + 176 ms |
+
+Without a graphics card, captions are therefore longer and final sooner, but **not steadier**. The second pass hears the lecturer with many pauses more often (2.7 instead of 1.7 times).
+
+**Latency** in real time (conference talk 1, 75 s, two runs each): the end of a sentence to its final translation took 1.05 and 1.13 s (median) before and 1.18 and 1.16 s now, 95th percentile 5.9 and 5.2 to 5.3 s. The live translation was 1.3 to 1.4 s and 1.2 to 1.4 s behind the words.
+
+**Energy.** In the valid runs in real time (conference talk 1, 75 s, balanced tier, CUDA), processor package and graphics card needed 10.7 and 10.5 Wh per hour of audio above idle with version 0.5.0, and 8.7, 8.4 and 7.9 Wh with development versions of 0.6.0. The runs with the final version were
+discarded because the idle power changed by more than 2 W, so a saving of the final version is **not verified**. These values are not the consumption of the whole computer.
+
+**Models examined for this version.** Same pieces of 6 to 14 s of four MIT lectures, four accents and two meetings, with the glossary off, error rate over all English words:
+
+| Model | Incorrect | Computing time per second of audio | |
+| --- | --- | --- | --- |
+| **Cohere Transcribe 2.0, Q5** (used) | **11.8 %** | 20.8 ms | |
+| Granite Speech 5.0 470M TurboCTC, Q8 | 12.2 % | 6.0 ms | English only, 12.7 and 12.2 % instead of 9.9 and 10.0 % in two lectures |
+| Parakeet Unified EN 0.6B, Q8 | 12.6 % | 10.7 ms | English only |
+| Cohere Transcribe 2.0 nano, Q5 (used without a graphics card) | 12.7 % | 12.4 ms | |
+| Nemotron Labs Unified, Q8 | 12.9 % | 11.8 ms | English only |
+| Parakeet Ultra, Q8 | 13.0 % | 9.1 ms | |
+
+As streaming model, Parakeet Unified had 9.1 % incorrect words in the four lectures instead of 11.4 %, but in this setting it writes words 0.8 to 1.1 s after they have been spoken, needs about three times the computing time and supports only English. For translation, Index-Translate 2B and TranslateGemma 4B
+were compared with Hy-MT3 1.8B: into Chinese, 59 and 51 of 65 sentences were correct instead of 64, and BLEU was 46.2 and 42.3 instead of 52.6. Index-Translate was slightly better into English (55 instead of 52 of 58). No model was replaced.
+
+**Examined and not adopted:** a glossary collected automatically during the lecture (even with all frequent terms known in advance, only 3 of 1085 words improved), forcing the final translation to begin like the displayed one (BLEU -4.6), and a higher tolerance for displayed
+wording (stiffer and less accurate Chinese).
+
 ## Speakers
 
 In files with one distant microphone and four to seven participants, 7 to 24 % of the words were attributed to the wrong speaker or to none (ten meetings). Live sessions are less

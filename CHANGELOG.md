@@ -3,6 +3,39 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org).
 
+## [0.6.0] - Unreleased
+
+Contains engine 1.5.0.
+
+### Changed
+
+- Captions are rewritten less often. The translator changes text that has already been read only for a clear reason, the final translation keeps the displayed wording only if it is almost equally good, and in the window only changed words are drawn again
+- Pauses within a sentence, for example while a lecturer writes on the board, no longer divide it into fragments. The caption stays open and shows the complete translation of everything said so far
+- The length limit of a caption counts speech, not pauses
+- Speech that has just been recognized is not recognized again for a few new words
+- Restarted words ("they, they, they're") are not translated. The transcript keeps them
+
+### Fixed
+
+- The hidden, uncertain end of a live translation appeared for a moment at the end of a sentence
+- If a caption was divided, the translation of the second part disappeared and was written again
+- A word at the border of two captions could be written in both
+- If a speaker repeated a phrase or the live recognition had missed words, a caption could be divided at the wrong position, and the speech between both positions disappeared from the transcript
+- A sentence that begins in the middle of continuous speech no longer loses or garbles its first words
+- The complete caption was faded in again when its final text arrived, although most of it had not changed
+
+### Development
+
+- `bench/stability.py` measures how steadily captions can be read. `bench/replay.ts --quick` compares translation settings without audio. `bench/corrections.ts` checks that translations follow corrected numbers, negations and comparisons
+
+## [Engine 1.5.0] - Unreleased
+
+Update of the engine for version 0.2.0 and later. The CUDA component is unchanged.
+
+### Changed
+
+- The translator accepts the length of the text that has already been read and applies a higher tolerance to it. Earlier versions of the application do not use this function
+
 ## [0.5.0] - 2026-12-30
 
 Contains engine 1.4.0.

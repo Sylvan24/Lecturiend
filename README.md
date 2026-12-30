@@ -11,7 +11,7 @@ Real-time captions and translation, entirely on your device.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![Platform: Windows 11 x64](https://img.shields.io/badge/platform-Windows%2011%20x64-0078d4)
-![Version: 0.5.0](https://img.shields.io/badge/version-0.5.0-blue)
+![Version: 0.6.0](https://img.shields.io/badge/version-0.6.0-blue)
 
 <img src="docs/images/live-en.webp" width="860" alt="Live bilingual captions with speaker labels in the dark theme">
 
@@ -226,6 +226,7 @@ tracking enabled. Such a short sample shows the behavior of the pipeline, not a 
   and live sessions 8.9 instead of 10.1 Wh per hour of audio. The waiting time for a final translation hardly changes, because it depends mostly on recognizing the end of a sentence.
 
 - **Mixed speech:** version 0.5.0 lowered the share of incorrect words in two recordings that switch between Chinese and English from about 18 to 13 % and from 17 to 27 % (several runs) to about 9 %. Recordings in one language changed by at most half a percentage point.
+- **Steadier captions:** in 13 held-out recordings, version 0.6.0 erased 0.29 characters per character shown while a sentence was spoken, instead of 0.38. The mean error rate did not change (14.5 and 14.4 %). Without a graphics card, captions are not steadier than before.
 
 Difficult audio is recognized less accurately. A distant microphone roughly doubled the error rate, and live Chinese meetings on
 the processor had 7 to 17 % incorrect characters. Methods and further results are documented in
@@ -253,11 +254,11 @@ AMD hardware has not been tested.
 
 ## Installation
 
-1. Download `Lecturiend-Setup-0.5.0.exe` from [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.5.0).
-2. Compare the SHA-256 checksum of the installer with the value in the [release notes](docs/releases/0.5.0.md):
+1. Download `Lecturiend-Setup-0.6.0.exe` from [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.6.0).
+2. Compare the SHA-256 checksum of the installer with the value in the [release notes](docs/releases/0.6.0.md):
 
    ```powershell
-   Get-FileHash .\Lecturiend-Setup-0.5.0.exe
+   Get-FileHash .\Lecturiend-Setup-0.6.0.exe
    ```
 
 3. Run the installer. Administrator rights are not required. The installer is not code-signed, so Windows SmartScreen may display a
@@ -325,7 +326,7 @@ need encryption.
 | --- | --- |
 | [User guide](docs/USER_GUIDE.md) | [Architecture](docs/ARCHITECTURE.md) |
 | [Changelog](CHANGELOG.md) | [Building and releasing](docs/BUILD.md) |
-| [Release notes](docs/releases/0.5.0.md) | [Benchmarks](docs/BENCHMARKS.md) |
+| [Release notes](docs/releases/0.6.0.md) | [Benchmarks](docs/BENCHMARKS.md) |
 | [Licenses](docs/LICENSES.md) | [Engine updates](docs/ENGINE.md) |
 | | [Contributing](CONTRIBUTING.md) |
 
