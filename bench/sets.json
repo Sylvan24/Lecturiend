@@ -2,11 +2,17 @@
   "about": "Recordings of the quality tests. None of them is part of the repository. Settings are chosen on the development sets only; held-out sets are for the final comparison of two versions.",
   "development": {
     "NPTEL 106106049_lec042, 108105103_lec021": "Indian English lectures, 120 s each, https://huggingface.co/datasets/speechlab/NPTEL_TECH_ENG_50",
+    "MIT 6.006 F11 lecture 4 (620 s), 14.01 F18 lecture 2 (700 s), 18.S096 F13 lecture 5 (600 s), 9.40 S18 lecture 3 (800 s)": "Two minutes each from the given position, with the published subtitles as reference (CC BY-NC-SA 4.0), https://ocw.mit.edu",
+    "EdAcc validation: Southern British, Chinese, Spanish and French accent": "20 utterances each from conversations (CC BY-SA 4.0), https://groups.inf.ed.ac.uk/edacc",
+    "AMI ES2011a, ES2011c": "30 utterances each, one far microphone (CC BY 4.0), https://groups.inf.ed.ac.uk/ami/corpus",
     "ASCEND validation": "Conversations that switch between Mandarin and English (CC BY-SA 4.0), https://huggingface.co/datasets/CAiRE/ASCEND",
     "ACL 60/60 dev": "Conference talks with translations into Chinese (CC BY 4.0), https://aclanthology.org/2023.iwslt-1.2",
     "lectures.json": "Sentences for the meaning of translations"
   },
   "held-out": {
+    "MIT 6.041 F10 lecture 5 (600 s), 18.650 F16 lecture 3 (900 s)": "Other lecturers of the same collection",
+    "EdAcc test: Indian, Nigerian and Romanian accent": "Other speakers of the same collection",
+    "AMI EN2002a, EN2002c": "Other meetings",
     "NPTEL 109106146_lec033, 109106084_lec040": "Other lecturers of the same collection",
     "ASCEND test": "Other speakers of the same collection",
     "ACL 60/60 eval": "Other talks of the same collection",

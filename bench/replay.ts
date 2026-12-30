@@ -5,7 +5,7 @@
  * its own, and both are compared. Requires results of bench/run.mjs.
  *
  * Usage: node bench/run.mjs replay --model model.gguf [--device cpu|vulkan|cuda] [--cuda ggml-cuda.dll] [--llama folder]
- *        [--mode current|no-guess|no-prefix|no-draft|alone|context|forced] [--slack n] [--range first,count] [--show] [--out file.json] results.json ...
+ *        [--mode current|no-guess|no-prefix|no-draft|alone|context|forced] [--slack n] [--range first,count] [--quick] [--show] [--out file.json] results.json ...
  *
  * Files with pairs [{ src, tgt }] can be used as well; their sentences grow word by word, and `tgt` is written as reference.
  */
@@ -24,7 +24,9 @@ const { values: a, positionals } = parseArgs({
   options: {
     model: { type: 'string', default: '.dev/models/Hy-MT3-1.8B-Q4_K_M.gguf' }, llama: { type: 'string', default: 'resources/llama' }, device: { type: 'string', default: 'vulkan' }, cuda: { type: 'string' },
     threads: { type: 'string', default: '5,6' }, mode: { type: 'string', default: 'current' }, show: { type: 'boolean', default: false }, out: { type: 'string' },
-    slack: { type: 'string' }, range: { type: 'string' }
+    slack: { type: 'string' }, range: { type: 'string' },
+    /** Omits the independent translation of every caption. */
+    quick: { type: 'boolean', default: false }
   }
 })
 await initialize()
@@ -122,13 +124,14 @@ for (const file of positionals) {
       Object.assign(engine, { pauseAt: 1, early: { id, pause: 1, text: c.final, complete: 9 }, heardPause: 1, liveAgain: 0 })
       if (!['no-guess', 'alone', 'context'].includes(a.mode!)) await engine.translateLive()
     }
-    const segment: Segment = { id, t0: 0, t1: 1, src: c.final, tgt: engine.live.hypothesis ?? '', done: false }
+    const segment: Segment = { id, t0: 0, t1: 1, src: c.final, tgt: engine.live.shown ?? '', done: false }
     const began = performance.now()
     final = true
-    await engine.translateFinal({ segment })
+    await engine.translateFinal({ segment, draft: engine.live.hypothesis })
     final = false
     ms += performance.now() - began
-    const alone = await mt.translate({ text: stripFillers(c.final), background: '', terms: engine.references(stripFillers(c.final)) })
+    if (segment.tgt !== seen.at(-1)) seen.push(segment.tgt)
+    const alone = a.quick ? '' : await mt.translate({ text: stripFillers(c.final), background: '', terms: engine.references(stripFillers(c.final)) })
     results.push({ ...(isReference(data) ? { ref: data[first + i].tgt } : {}), file, src: c.final, tgt: segment.tgt, alone, live: seen })
     for (const [k, s] of seen.entries()) {
       const before = seen[k - 1] ?? ''
