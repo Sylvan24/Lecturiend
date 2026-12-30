@@ -155,10 +155,9 @@ option::checkmark { display: none; }
 .tentative { opacity: 0.62; }
 /* Stepped timing: on a 240 Hz display, a smooth fade is composited 240 times per second. */
 /* Battery power */
-.calm .ink, .calm .caption { animation: none !important; }
+.calm .ink { animation: none !important; }
 .calm .voice-light, .calm .meter { display: none; }
 .ink { animation: surface 0.4s steps(6) both; }
-.caption:not(.live) { animation: settle 0.4s steps(6); }
 .mode-source .src { font-size: var(--cap); color: var(--ink); }
 .jump { position: absolute; z-index: 2; animation: pop-in 0.45s var(--spring); bottom: 108px; left: 50%; transform: translateX(-50%); display: inline-flex; gap: 6px; align-items: center; padding: 6px 14px; border-radius: 18px; background: var(--accent); color: var(--on-accent); }
 .notice { display: flex; align-items: center; gap: 10px; padding: 8px 12px 8px 16px; border-radius: 8px; border: 1px solid var(--line); background: color-mix(in srgb, var(--accent) 12%, var(--popup)); animation: drop-in 0.4s var(--out); }
@@ -325,8 +324,6 @@ code { font-family: inherit; color: var(--ink); overflow-wrap: anywhere; }
 .empty > *, .welcome > * { animation: rise-in 0.7s var(--out) both; }
 .empty > :nth-child(2), .welcome > :nth-child(2) { animation-delay: 60ms; }
 .empty > :nth-child(3), .welcome > :nth-child(n + 3) { animation-delay: 120ms; }
-.captions:focus-within .caption { animation: none; }
-.scroll .caption { animation: none !important; }
 @keyframes surface { from { opacity: 0; } }
 @keyframes settle { from { opacity: 0.45; } }
 @keyframes pop-in { from { opacity: 0; transform: scale(0.8); } }

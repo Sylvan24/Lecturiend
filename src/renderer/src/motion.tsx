@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { flushSync } from 'react-dom'
 import { level, useStore } from './store'
-import { inkParts } from './ink'
+import { follow, inkParts, type Inked } from './ink'
 
 /**
  * Shared animation clock for all voice-driven motion, limited to 15 frames per second. The GPU also runs the models,
@@ -46,10 +46,12 @@ export function VoiceLight() {
   return <div className={`voice-light${on ? ' on' : ''}`} ref={ref} aria-hidden><i /><i /></div>
 }
 
-/** Live text in which only new words (or Chinese characters) are animated. */
-export function Ink({ text }: { text: string }) {
-  const parts = inkParts(text)
-  return <>{parts.map((p, i) => <span className="ink" key={`${i}${p.trim()}`}>{p}</span>)}</>
+/** Growing text in which only new and changed words (or Chinese characters) are animated. Text from `firm` on is tentative. */
+export function Ink({ text, firm = text.length }: { text: string; firm?: number }) {
+  const words = useRef<Inked[]>([])
+  words.current = follow(words.current, [...inkParts(text.slice(0, firm)), ...inkParts(text.slice(firm))])
+  let at = 0
+  return <>{words.current.map(({ key, part }) => <span className={(at += part.length) > firm ? 'ink tentative' : 'ink'} key={key}>{part}</span>)}</>
 }
 
 /** Cross-fades between two states of the page. `kind` selects the animation in the stylesheet. */

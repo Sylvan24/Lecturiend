@@ -19,8 +19,8 @@ function Overlay() {
   const deaf = useStore((s) => s.sessionId !== null && !s.capturing && (s.engine === 'running' || s.engine === 'loading'))
   const box = useRef<HTMLDivElement>(null)
   const items = [
-    ...segments.slice(-o.lines - 1).map((s) => ({ id: s.id, src: s.src, tgt: s.tgt, rest: '', live: false, spk: s.spk })),
-    ...(live ? [{ id: live.id, src: live.src, tgt: live.tgtStable, rest: live.tgtTentative, live: true, spk: undefined }] : [])
+    ...segments.slice(-o.lines - 1).map((s) => ({ id: s.id, src: s.src, tgt: s.tgt, rest: '', spk: s.spk })),
+    ...(live ? [{ id: live.id, src: live.src, tgt: live.tgtStable, rest: live.tgtTentative, spk: undefined }] : [])
   ].slice(-o.lines)
   useLayoutEffect(() => {
     box.current?.scrollTo({ top: box.current.scrollHeight, behavior: 'smooth' })
@@ -33,8 +33,8 @@ function Overlay() {
         {items.map((x) => (
           <div key={x.id}>
             {speakers.length > 1 && !!x.spk && <b style={{ color: speakerColor(speakers, x.spk), colorScheme: 'dark' }}>{speakerLabel(speakers, x.spk, lang)}</b>}
-            {(o.mode !== 'target' || !(x.tgt || x.rest)) && <p className="src" lang={srcLang}>{x.live ? <Ink text={x.src} /> : x.src}</p>}
-            {o.mode !== 'source' && <p className="tgt" lang={tgtLang}>{x.live ? <Ink text={x.tgt} /> : x.tgt}<span className="tentative"><Ink text={x.rest} /></span></p>}
+            {(o.mode !== 'target' || !(x.tgt || x.rest)) && <p className="src" lang={srcLang}><Ink text={x.src} /></p>}
+            {o.mode !== 'source' && <p className="tgt" lang={tgtLang}><Ink text={x.tgt + x.rest} firm={x.tgt.length} /></p>}
           </div>
         ))}
         {deaf && <p className="src">{t('noSound')}</p>}

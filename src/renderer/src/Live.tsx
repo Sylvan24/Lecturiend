@@ -1,22 +1,35 @@
 import { ArrowDown, ArrowLeftRight, Mic, MonitorSpeaker, Pause, PictureInPicture2, Play, Square } from 'lucide-react'
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { LANGUAGES } from '../../shared/languages'
-import type { AudioDevice, CaptionMode, Segment, Speaker } from '../../shared/types'
+import type { AudioDevice, CaptionMode, LiveCaption, Segment, Speaker } from '../../shared/types'
 import { api, clock, getState, setSettings, useStore, useT } from './store'
 import { Panel } from './glass'
 import { Ink, useVoice, VoiceLight } from './motion'
 import { SpeakerEditor, SpeakerTag, startsTurn } from './speakers'
 import { Notice, Segmented } from './ui'
 
-const Caption = memo(function Caption({ s, mode, langs, named, speakers, onSpeaker }: { s: Segment; mode: CaptionMode; langs: string; named: boolean; speakers: Speaker[]; onSpeaker(id: number, anchor: HTMLElement): void }) {
+interface CaptionProps {
+  s: Segment | LiveCaption
+  mode: CaptionMode
+  langs: string
+  named: boolean
+  /** Recent captions may still change. Their words are separate elements, so that only changed ones are drawn again. */
+  recent: boolean
+  speakers: Speaker[]
+  onSpeaker(id: number, anchor: HTMLElement): void
+}
+/** An open and a finished caption are the same element, so that its text stays in place when the final version arrives. */
+const Caption = memo(function Caption({ s, mode, langs, named, recent, speakers, onSpeaker }: CaptionProps) {
   const [src, tgt] = langs.split('>')
+  const live = 'tgtStable' in s
+  const text = live ? s.tgtStable + s.tgtTentative : s.tgt
   return (
-    <article className={`caption${s.done ? '' : ' draft'}`}>
+    <article className={`caption${live ? ' live' : s.done ? '' : ' draft'}`} aria-live={live ? 'off' : undefined}>
       <time>{clock(s.t0)}</time>
       <div>
-        {named && <SpeakerTag s={s} speakers={speakers} onOpen={onSpeaker} />}
-        {(mode !== 'target' || !s.tgt) && <p className="src" lang={src}>{s.src}</p>}
-        {mode !== 'source' && s.tgt && <p className="tgt" lang={tgt}>{s.tgt}</p>}
+        {named && !live && <SpeakerTag s={s} speakers={speakers} onOpen={onSpeaker} />}
+        {(mode !== 'target' || !text) && <p className="src" lang={src}>{recent ? <Ink text={s.src} /> : s.src}</p>}
+        {mode !== 'source' && (live || text) && <p className="tgt" lang={tgt}>{recent ? <Ink text={text} firm={live ? s.tgtStable.length : undefined} /> : text}</p>}
       </div>
     </article>
   )
@@ -28,26 +41,8 @@ const Caption = memo(function Caption({ s, mode, langs, named, speakers, onSpeak
  */
 const BLOCK = 60
 
-function LiveLine({ mode, langs }: { mode: CaptionMode; langs: string }) {
-  const live = useStore((s) => s.live)
-  if (!live) return null
-  const translated = live.tgtStable || live.tgtTentative
-  const [src, tgt] = langs.split('>')
-  return (
-    <article className="caption live" aria-live="off">
-      <time>{clock(live.t0)}</time>
-      <div>
-        {(mode !== 'target' || !translated) && <p className="src" lang={src}><Ink text={live.src} /></p>}
-        {mode !== 'source' && (
-          <p className="tgt" lang={tgt}>
-            <Ink text={live.tgtStable} />
-            <span className="tentative"><Ink text={live.tgtTentative} /></span>
-          </p>
-        )}
-      </div>
-    </article>
-  )
-}
+/** Number of finished captions that may still change. */
+const RECENT = 3
 
 function Meter() {
   const ref = useRef<HTMLSpanElement>(null)
@@ -252,8 +247,12 @@ export function LiveView({ openSettings }: { openSettings(): void }) {
           </div>
         ) : (
           <div className={`captions mode-${s.captionMode}`}>
-            {segments.slice(first).map((x, i) => <Caption key={x.id} s={x} mode={s.captionMode} langs={langs} named={startsTurn(x, segments[first + i - 1])} speakers={speakers} onSpeaker={openSpeaker} />)}
-            <LiveLine mode={s.captionMode} langs={langs} />
+            {[...segments.slice(first), ...(live ? [live] : [])].map((x, i, all) => (
+              <Caption
+                key={x.id} s={x} mode={s.captionMode} langs={langs} named={!('tgtStable' in x) && startsTurn(x, segments[first + i - 1])}
+                recent={i >= all.length - RECENT - 1} speakers={speakers} onSpeaker={openSpeaker}
+              />
+            ))}
           </div>
         )}
       </div>
