@@ -48,6 +48,13 @@ const CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/
 
 export const joinTokens = (t: Tok[]): string => t.map((x) => x.text).join('').replace(/\s+/g, ' ').trim()
 
+/** Pauses between two words are counted up to this duration in the length of a caption. */
+const GAP_MAX_MS = 600
+
+/** Duration of the speech from the first to the last token. A speaker who writes on the board makes long pauses within a sentence. */
+export const spokenMs = (toks: Tok[]): number =>
+  toks.reduce((ms, t, i) => ms + t.t1 - t.t0 + (i ? Math.min(GAP_MAX_MS, Math.max(0, t.t0 - toks[i - 1].t1)) : 0), 0)
+
 export class Segmenter {
   private toks: Tok[] = []
 
@@ -80,12 +87,11 @@ export class Segmenter {
       if (this.isSentenceEnd(i)) return this.cut(i, 'sentence')
     }
 
-    const last = this.toks[this.toks.length - 1]
     if (quiet >= (SENTENCE_END.test(this.text) ? this.opt.pauseMs * 0.6 : this.opt.pauseMs)) {
       return this.cut(this.toks.length - 1, 'pause')
     }
 
-    if (last.t1 - start > maxMs) return this.cut(this.bestBreak(start), 'length')
+    if (spokenMs(this.toks) > maxMs) return this.cut(this.bestBreak(start), 'length')
     return null
   }
 
@@ -172,9 +178,34 @@ export function innerClauseEnds(text: string): number[] {
   return [...text.trimEnd().matchAll(/[,;:](?=\s)|[，；：](?=.)/gu)].map((m) => m.index + m[0].length).reverse()
 }
 
+const WORD = /[\u3040-\u30ff\u3400-\u9fff]|[^\P{L}\u3040-\u30ff\u3400-\u9fff]+|\p{N}+/gu
+const wordsOf = (s: string): string[] => (s.match(WORD) ?? []).map((w) => w.toLowerCase())
+
+/** Number of words to insert and delete between every beginning of `a` (rows) and of `b` (columns). */
+function differences(a: string[], b: string[]): number[][] {
+  const rows = [b.map((_, j) => j)]
+  rows[0].push(b.length)
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i]
+    for (let j = 1; j <= b.length; j++) row.push(a[i - 1] === b[j - 1] ? rows[i - 1][j - 1] : 1 + Math.min(rows[i - 1][j], row[j - 1]))
+    rows.push(row)
+  }
+  return rows
+}
+
+/** Minimum agreement of the words around a boundary: three words, or two of them next to it. */
+const EVIDENCE = 3
+/** Both sides of a boundary agree beyond doubt. */
+const CERTAIN = 6
+/** Additional differences between the complete texts that are accepted for a boundary with agreeing words. */
+const TOLERANCE = 2
+/** The stream is at most about this many words behind the other transcript. */
+const LATE_WORDS = 6
+
 /**
  * Finds the token after which the stream has to be cut to match a sentence end in another transcript of the same
- * audio. Returns -1 unless the words on both sides of the boundary agree, also while the stream has not reached it yet.
+ * audio. Returns -1 unless the words next to the boundary agree, also while the stream has not reached it yet. Speakers repeat
+ * phrases, so these words may occur several times: the position also has to be the best one for the complete texts.
  */
 export function locateBoundary(toks: Tok[], head: string, tail: string): number {
   const words: { w: string; tok: number }[] = []
@@ -184,34 +215,48 @@ export function locateBoundary(toks: Tok[], head: string, tail: string): number 
     joined += t.text
     for (let k = 0; k < t.text.length; k++) owner.push(i)
   })
-  for (const m of joined.matchAll(/[\u3040-\u30ff\u3400-\u9fff]|[^\P{L}\u3040-\u30ff\u3400-\u9fff]+|\p{N}+/gu)) {
-    words.push({ w: m[0].toLowerCase(), tok: owner[m.index + m[0].length - 1] })
-  }
-  const split = (s: string): string[] =>
-    [...s.matchAll(/[\u3040-\u30ff\u3400-\u9fff]|[^\P{L}\u3040-\u30ff\u3400-\u9fff]+|\p{N}+/gu)].map((m) => m[0].toLowerCase())
-  const h = split(head)
-  const t = split(tail)
+  for (const m of joined.matchAll(WORD)) words.push({ w: m[0].toLowerCase(), tok: owner[m.index + m[0].length - 1] })
+  const h = wordsOf(head)
+  const t = wordsOf(tail)
   if (h.length < 3 || !t.length) return -1
+  const s = words.map((x) => x.w)
+  const before = differences(h, s)[h.length]
+  const cost = (k: number): number => {
+    const d = differences(t, s.slice(k))
+    // Either text may end first.
+    return before[k] + Math.min(...d[t.length], ...d.map((row, i) => row[row.length - 1] + Math.max(0, t.length - i - LATE_WORDS)))
+  }
   let best = -1
-  let bestScore = 0
+  let least = Infinity
   for (let k = 1; k < words.length; k++) {
-    // Allow both transcripts to diverge by a few words.
-    const drift = Math.abs(k - h.length)
-    if (drift > 3 + h.length * 0.2) continue
     // A single word is evidence only if both transcripts contain it.
-    if (t.length === 1 && words[k].w !== t[0]) continue
+    if (t.length === 1 && s[k] !== t[0]) continue
     let score = 0
-    for (let n = 1; n <= 3; n++) if (h[h.length - n] !== undefined && words[k - n]?.w === h[h.length - n]) score += n === 1 ? 2 : 1
-    for (let n = 0; n < 3; n++) if (t[n] !== undefined && words[k + n]?.w === t[n]) score += n === 0 ? 2 : 1
-    score -= drift * 0.1
-    if (score > bestScore) {
-      bestScore = score
+    for (let n = 1; n <= 3; n++) if (h[h.length - n] !== undefined && s[k - n] === h[h.length - n]) score += n === 1 ? 2 : 1
+    for (let n = 0; n < 3; n++) if (t[n] !== undefined && s[k + n] === t[n]) score += n === 0 ? 2 : 1
+    // Both transcripts may diverge by a few words, and by more if there is no doubt.
+    if (score < EVIDENCE || (score < CERTAIN && Math.abs(k - h.length) > 3 + h.length * 0.2)) continue
+    const c = cost(k) - score / 10
+    if (c < least) {
+      least = c
       best = k
     }
   }
-  if (bestScore < 3.2) return -1
+  if (best < 0) return -1
+  for (let k = 1; k <= words.length; k++) if (before[k] < least - TOLERANCE && cost(k) < least - TOLERANCE) return -1
   // Keep punctuation tokens that follow the last word on this side of the cut.
   let i = words[best - 1].tok
   while (i + 1 < words[best].tok && !/[\p{L}\p{N}]/u.test(toks[i + 1].text)) i++
   return i < words[best].tok ? i : -1
+}
+
+/** Number of words at the beginning of `tail`, the text behind a boundary, that the stream has missed. */
+export function missedWords(toks: Tok[], tail: string): number {
+  const s = wordsOf(joinTokens(toks))
+  const t = wordsOf(tail)
+  for (let i = 0; i < Math.min(3, s.length - 1); i++) {
+    const j = t.findIndex((w, k) => w === s[i] && t[k + 1] === s[i + 1])
+    if (j >= 0) return Math.max(0, j - i)
+  }
+  return 0
 }

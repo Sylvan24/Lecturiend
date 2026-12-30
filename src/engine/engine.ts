@@ -5,9 +5,9 @@ import { Diarizer, speakerOf } from './diarizer'
 import { recheckSpeakers } from './recheck'
 import { backendOf, deviceOf, findGpu, GPU_HOST_THREADS, Refiner, StreamRecognizer, Vad, type Hearing } from './recognizer'
 import { RecordingReader, toFloat } from './recording'
-import { innerClauseEnds, lastInnerSentenceEnd, locateBoundary, Segmenter, type Cut, type Tok } from './segmenter'
+import { innerClauseEnds, lastInnerSentenceEnd, locateBoundary, missedWords, Segmenter, spokenMs, type Cut, type Tok } from './segmenter'
 import { numberTerms } from './numbers'
-import { agreedWords, chooseTranscript, CLAUSE_END, continueText, credible, distance, distinctive, dropOpenWord, extendsText, foreignLetters, maskTail, missingTail, matchTerms, restoreTerms, SENTENCE_END, stripFillers, units, wholeWords, type Evidence } from './text'
+import { agreedWords, chooseTranscript, CLAUSE_END, continueText, credible, distance, distinctive, dropOpenWord, extendsText, foreignLetters, maskTail, missingTail, matchTerms, restoreTerms, SENTENCE_END, sentenceBorder, stripFillers, units, wholeWords, withBeginning, withoutRepeated, type Evidence } from './text'
 import { Translator, type TranslateRequest, type Turn } from './translator'
 import { risksOf } from './verify'
 
@@ -37,6 +37,13 @@ const MAX_VOCABULARY = 120
  */
 const TOKEN_DELAY_MS = 400
 const TOKEN_DELAY_MAX_MS = 850
+/**
+ * Expected distance of a border from the next token. Slightly more than the usual delay: a word that is heard twice can be removed
+ * (`withoutRepeated`), whereas a word that has lost its beginning is recognized incorrectly.
+ */
+const BORDER_MS = 500
+/** Number of words the stream has missed behind a border from which the audio is divided directly after the last word before it. */
+const MISSED_WORDS = 2
 /** Length of unfinished speech from which it is probed for a sentence end, and the probing interval. */
 const PROBE_FROM_MS = 4500
 const PROBE_EVERY_MS = 4000
@@ -92,12 +99,19 @@ const DOUBT_LOAD_MAX = 0.3
 const SPECULATE_MS = 200
 /**
  * Silence in milliseconds that ends a caption, by the log-odds of a complete sentence reported by the second pass, with
- * linear interpolation. Calibrated on four English and three Chinese recordings. At equal pauses, a constant duration of
- * 640 ms finds 49 % of the English sentence ends, this rule 68 % after 390 ms, with fewer wrong ends.
+ * linear interpolation. About half of the pauses of 0.6 to 3 s are within a sentence, for example while a lecturer writes on the
+ * board, and the text before such a pause often looks complete. An uncertain caption therefore remains open, with its full
+ * translation on display, until the second pass hears both sides of the pause together.
  */
-const PAUSE: Record<string, [odds: number, ms: number][]> = { en: [[-2, 1300], [2, 900], [10, 288]], zh: [[-2, 1200], [0, 800], [5, 300]] }
+const PAUSE: Record<string, [odds: number, ms: number][]> = { en: [[4, 3500], [8, 1800], [10, 700], [12, 288]], zh: [[0, 3500], [3, 1600], [5, 800], [8, 300]] }
+/** Log-odds from which a few words after the pause are sufficient reason to look for the sentence end. */
+const PROMISING: Record<string, number> = { en: 2, zh: 1 }
 /** Silence after which a sentence that may be complete is translated in full. */
 const PROMISING_MS = 640
+/** A caption that has been heard is heard again at the beginning of a pause only if this much speech is new, otherwise when the pause lasts. */
+const REHEAR_MS = 1500
+/** Silence during which the assessment of the second pass is awaited before the constant pause applies. */
+const AWAIT_MS = 1600
 /** Maximum computing time of a second pass that starts at the beginning of a pause. Slower ones start later. */
 const EARLY_MAX_MS = 600
 const EARLY_LATE_MS = 480
@@ -107,9 +121,10 @@ const FOLLOWING_WORDS = 3
 const LIVE_CHARS_MIN = 6
 /**
  * Maximum log-probability deficit at which the displayed wording is retained, equivalent to half the probability of
- * the best one. It prevents drafts from alternating between equally good wordings and is never applied to final text.
+ * the best one. It prevents the text from alternating between equally good wordings. The translator applies a higher limit to
+ * the part that has already been read.
  */
-const LIVE_SLACK = 0.7
+const SLACK = 0.7
 /** A sentence whose least certain word reaches this probability is usually correct. */
 const SURE = 0.91
 /**
@@ -143,10 +158,14 @@ interface Live {
   /** Text of the previous attempt. */
   translated: string
   hypothesis: string
+  /** Displayed translation: the beginning of `hypothesis` without its least reliable end. */
+  shown: string
   /** Part of the display that two consecutive attempts agree on. It consists of whole words. */
   stable: string
   /** Truncated drafts only: number of characters that may be displayed. */
   cut: number | null
+  /** The speaker has paused, and the translation covers everything said so far. */
+  whole: boolean
 }
 interface Translation {
   tgt: string
@@ -157,7 +176,7 @@ interface Translation {
 /** Input of a translation. */
 type Material = Required<Pick<TranslateRequest, 'text' | 'background' | 'history' | 'terms'>>
 
-const newLive = (id: number): Live => ({ id, src: '', translated: '', hypothesis: '', stable: '', cut: null })
+const newLive = (id: number): Live => ({ id, src: '', translated: '', hypothesis: '', shown: '', stable: '', cut: null, whole: false })
 
 /** Piecewise linear function through the given points, constant outside of them. */
 export function interpolate(points: [number, number][], x: number): number {
@@ -189,6 +208,8 @@ interface Heard {
   /** Number of tokens of the stream with which the text was last compared. */
   compared: number
   audioMs: number
+  /** Text of the caption as it was heard together with the previous one, from which it was then divided. */
+  beginning?: string
 }
 
 interface Pending {
@@ -197,6 +218,11 @@ interface Pending {
   /** Start of the pause that ended the caption. */
   pause?: number
   segment: Segment
+  /** Text of the previous caption, and the beginning of this one as heard together with it. */
+  before?: string
+  beginning?: string
+  /** Last translation of the open caption. `segment.tgt` contains the part of it that is displayed. */
+  draft?: string
   /** Position in the recording at which the second pass starts, or null if it does not run. */
   refineFrom: number | null
   /** Position in the recording at which the sentence starts. */
@@ -357,6 +383,8 @@ export class Engine {
 
   protected nextId = 1
   protected lastCutEnd = 0
+  /** Text of the last finished caption, whose last word may be audible at the start of the open one. */
+  protected before = ''
   /** The recording is complete, so quality takes precedence over latency. */
   protected finishing = false
   private ending: Promise<void> | null = null
@@ -836,7 +864,8 @@ export class Engine {
     for (;;) {
       const { assessed, pauseMs } = this
       const known = assessed?.text && pauseMs !== null && this.vad.silenceMs >= pauseMs ? assessed.text : null
-      const cut = known !== null ? this.endAtPause(known) : this.segmenter.next(this.quietMs, this.heard?.id === this.nextId ? LONG_MAX_MS : undefined)
+      // The constant pause only applies if the second pass has not assessed the text.
+      const cut = known !== null ? this.endAtPause(known) : this.segmenter.next(pauseMs === null && !this.awaited ? this.quietMs : 0, this.heard?.id === this.nextId ? LONG_MAX_MS : undefined)
       if (!cut) break
       this.finishSentence(cut, known, known !== null)
       this.showLive()
@@ -865,16 +894,28 @@ export class Engine {
     return SENTENCE_END.test(this.segmenter.text) || this.quietMs >= SPECULATE_MS
   }
 
+  /** Whether the second pass can hear the open caption during the present pause. */
+  protected get assessable(): boolean {
+    if (!this.refiner || this.finishing || this.pauseAt === null || !this.segmenter.pending.length) return false
+    if (this.refineOnGpu) return this.lagMs < SHED_MS
+    return !this.cfg.eco && this.lagMs < CPU_LIVE_LAG_MS && this.refineLoad <= REFINE_LOAD_MAX
+  }
+
+  /** The assessment of the present pause is not available yet, but will be soon. */
+  protected get awaited(): boolean {
+    return this.vad.silenceMs < AWAIT_MS && this.assessable && (this.heardPause !== this.pauseAt || this.early?.text === null)
+  }
+
   /**
    * The second pass starts at the beginning of a pause. It decides whether the sentence is complete and provides its
    * final text; the result is discarded if the speaker continues.
    */
   protected get earlyDue(): boolean {
+    if (!this.assessable || this.heardPause === this.pauseAt) return false
     const { pending } = this.segmenter
-    if (!this.refiner || this.finishing || this.pauseAt === null || this.heardPause === this.pauseAt || !pending.length) return false
-    if (this.refineOnGpu) return this.lagMs < SHED_MS
-    if (this.cfg.eco || this.lagMs >= CPU_LIVE_LAG_MS || this.refineLoad > REFINE_LOAD_MAX) return false
-    return this.refineLoad * (this.pauseAt - pending[0].t0) <= EARLY_MAX_MS || this.vad.silenceMs >= EARLY_LATE_MS
+    const fresh = this.heard?.id === this.nextId ? this.pauseAt! - this.heard.to : Infinity
+    if (fresh > -ASSESS_MS && fresh < REHEAR_MS && this.vad.silenceMs < PROMISING_MS) return false
+    return this.refineOnGpu || this.refineLoad * (this.pauseAt! - pending[0].t0) <= EARLY_MAX_MS || this.vad.silenceMs >= EARLY_LATE_MS
   }
 
   /**
@@ -937,7 +978,7 @@ export class Engine {
       const heard = units(second)
       // Only the current wording is worth further computing time; if the speaker continued, the result is discarded.
       const third = this.assessed === early && this.doubtful(stream, heard.slice(0, heard.length - missing).join(' '), result.confidence) ? await this.ask(audio, second) : second
-      early.text = chooseTranscript(stream, third, third === second ? result : undefined)
+      early.text = this.repaired(stream, chooseTranscript(stream, third, third === second ? result : undefined))
       // The streaming text is not known to be complete.
       if (early.text === stream && missing) this.early = null
       else {
@@ -985,9 +1026,21 @@ export class Engine {
     this.keep({ id, to, text, complete, compared: 0, audioMs: result.ms })
   }
 
+  /** Beginning of the open caption, if it was heard before the caption was divided from the previous one. */
+  protected get beginning(): string | undefined {
+    return this.heard?.id === this.nextId ? this.heard.beginning : undefined
+  }
+
+  /** Corrects errors that a border within connected speech causes at the first words. */
+  protected repaired(stream: string, text: string, before = this.before, beginning = this.beginning): string {
+    const own = withoutRepeated(before, stream, text)
+    return beginning ? withBeginning(beginning, stream, own) : own
+  }
+
   protected keep(heard: Heard): void {
     // The caption may have ended in the meantime.
     if (heard.id !== this.nextId) return
+    heard.beginning ??= this.beginning
     this.heard = heard
     this.showLive()
   }
@@ -1004,7 +1057,7 @@ export class Engine {
     const { text } = heard
     const start = pending[0].t0
     const sentence = lastInnerSentenceEnd(text)
-    const long = pending[pending.length - 1].t1 - start >= LONG_MS
+    const long = spokenMs(pending) >= LONG_MS
     for (const end of [...(sentence < 0 ? [] : [sentence]), ...(long ? innerClauseEnds(text) : [])]) {
       const head = text.slice(0, end).trim()
       const at = locateBoundary(pending, head, text.slice(end))
@@ -1012,9 +1065,9 @@ export class Engine {
       const cut = this.segmenter.cutAfter(at)
       if (!cut) continue
       const { early } = this
-      this.finishSentence(cut, head)
+      this.finishSentence(cut, head, false, missedWords(this.segmenter.pending, text.slice(end)) >= MISSED_WORDS)
       const rest = { id: this.nextId, text: text.slice(end).trim() }
-      this.heard = { ...heard, ...rest, compared: 0 }
+      this.heard = { ...heard, ...rest, compared: 0, beginning: rest.text }
       if (early?.id === heard.id && early.text === text) this.early = { ...early, ...rest }
       this.showLive()
       return true
@@ -1040,7 +1093,7 @@ export class Engine {
     const { early } = this
     const { text } = this.segmenter
     return (
-      early !== null && early.id === this.nextId && early.complete !== null && early.complete >= (PAUSE[this.cfg.srcLang] ?? PAUSE.en)[1][0] + 2 &&
+      early !== null && early.id === this.nextId && early.complete !== null && early.complete >= (PROMISING[this.cfg.srcLang] ?? PROMISING.en) &&
       this.pauseAt === null && units(text).length >= units(early.text ?? '').length + FOLLOWING_WORDS
     )
   }
@@ -1071,7 +1124,7 @@ export class Engine {
     const useful = lastInnerSentenceEnd(text) >= 0
     if (!promising) this.probeYield += ((useful ? 1 : 0) - this.probeYield) * 0.1
     if (useful) this.effort.probeHits++
-    this.keep({ id: this.nextId, to, text: chooseTranscript(this.segmenter.text, text, result), complete, compared: 0, audioMs: audio.length / 16 })
+    this.keep({ id: this.nextId, to, text: this.repaired(this.segmenter.text, chooseTranscript(this.segmenter.text, text, result)), complete, compared: 0, audioMs: audio.length / 16 })
     if (this.cutKnown()) this.effort.wastedMs -= this.lastCutEnd - from
   }
 
@@ -1101,9 +1154,13 @@ export class Engine {
 
   // ---- sentence -> refined text -> translation ----------------------------
 
-  /** @param settled the refined text needs no further examination */
-  protected finishSentence(cut: Cut, refined: string | null = null, settled = false): void {
+  /**
+   * @param settled the refined text needs no further examination
+   * @param missed the stream has missed words directly behind the cut, which belong to the next caption
+   */
+  protected finishSentence(cut: Cut, refined: string | null = null, settled = false, missed = false): void {
     if (!units(cut.text).length) return
+    const { beginning } = this
     const known = refined === null ? this.knows(cut.text) : null
     if (known) {
       refined = known.text
@@ -1115,21 +1172,33 @@ export class Engine {
     if (cut.nextT0 !== null) {
       // The gap between both words lies before the (delayed) start of the next token.
       const hi = cut.nextT0 - 80
-      to = this.history.quietest(Math.max(from, Math.min(cut.lastT0 - 100, hi - 450)), hi, cut.nextT0 - TOKEN_DELAY_MS)
+      const late = missed ? Math.min(hi, cut.lastT0 + BORDER_MS) : hi
+      to = this.history.quietest(Math.max(from, Math.min(cut.lastT0 - 100, late - 450)), late, missed ? cut.lastT0 : cut.nextT0 - BORDER_MS)
     } else to = Math.min(this.nowMs, (this.pauseAt ?? cut.t1) + CLOSING_MS)
     this.lastCutEnd = to
     // Keep displaying the live translation until the final one is ready.
-    const draft = this.live.id === this.nextId ? this.live.hypothesis : ''
-    const shown = this.heard?.id === this.nextId ? continueText(this.heard.text, cut.text) : cut.text
+    const open = this.heard?.id === this.nextId ? continueText(this.heard.text, cut.text) : cut.text
+    // The corrected text can only be used if it does not contain words behind the cut.
+    const src = refined ?? (units(open).length <= units(cut.text).length + (this.segmenter.pending.length ? 1 : Infinity) ? open : cut.text)
+    let { hypothesis: draft, shown: tgt } = this.live.id === this.nextId ? this.live : newLive(this.nextId)
+    // If the caption is divided, the translation of the second part moves to the next caption instead of disappearing.
+    const rest = units(this.segmenter.text).length
+    const border = rest ? sentenceBorder(draft, units(src).length / (units(src).length + rest)) : null
+    const live = newLive(this.nextId + 1)
+    if (border !== null) {
+      Object.assign(live, { hypothesis: draft.slice(border), stable: tgt.slice(border).trimEnd() })
+      draft = draft.slice(0, border).trimEnd()
+      tgt = tgt.slice(0, border).trimEnd()
+    }
     const segment: Segment = {
       id: this.nextId++,
       t0: Math.round(this.cfg.startOffsetMs + Math.max(from, cut.t0 - TOKEN_DELAY_MS)),
       t1: Math.round(this.cfg.startOffsetMs + to),
-      src: refined ?? (this.segmenter.pending.length ? cut.text : shown),
-      tgt: draft,
+      src,
+      tgt,
       done: false
     }
-    this.live = newLive(this.nextId)
+    this.live = live
     this.emit({ type: 'segment', segment: { ...segment } })
     this.effort.cuts[cut.reason]++
     if (settled) this.countEarly()
@@ -1138,6 +1207,9 @@ export class Engine {
     const job: Pending = {
       stream: cut.text,
       segment,
+      before: this.before,
+      beginning,
+      draft,
       refineFrom: refined === null ? this.cfg.startOffsetMs + from : null,
       from: this.cfg.startOffsetMs + from,
       pause: this.pauseAt ?? undefined,
@@ -1147,6 +1219,7 @@ export class Engine {
       sure: foreignLetters(cut.text).length ? 0 : cut.sure,
       endedAt: performance.now()
     }
+    this.before = src
     if (this.cfg.models.diar) {
       this.unlabelled.push(segment)
       this.captions.push(segment)
@@ -1220,7 +1293,7 @@ export class Engine {
     }
     if (job.refined !== null) {
       const { stream } = job
-      const chosen = job.settled ? job.refined : chooseTranscript(stream, job.refined, evidence ?? undefined)
+      const chosen = job.settled ? job.refined : this.repaired(stream, chooseTranscript(stream, job.refined, evidence ?? undefined), job.before, job.beginning)
       const terms = this.refiner?.takesTerms ? [] : this.vocabulary
       const put = (text: string): void => {
         job.segment.src = terms.length ? restoreTerms(stream, text, terms) : text
@@ -1288,11 +1361,11 @@ export class Engine {
    * text. If the result contradicts its source, the sentence is translated once more without the context, whose earlier
    * translations are the most frequent cause, and the version with fewer contradictions is used.
    */
-  protected async complete(m: Material, options: Pick<TranslateRequest, 'draft' | 'lane' | 'signal'> = {}): Promise<Translation> {
+  protected async complete(m: Material, options: Pick<TranslateRequest, 'draft' | 'firm' | 'lane' | 'signal'> = {}): Promise<Translation> {
     const { tgtLang } = this.cfg
     const before = m.history[m.history.length - 1]
     const weigh = (tgt: string): number => risksOf(m.text, tgt, tgtLang, { terms: m.terms, before }).length
-    const tgt = await this.mt!.translate({ ...m, ...options })
+    const tgt = await this.mt!.translate({ ...m, slack: SLACK, ...options })
     const risks = weigh(tgt)
     if (!risks || options.signal?.aborted) return { tgt, sound: !risks }
     this.effort.doubts++
@@ -1305,7 +1378,7 @@ export class Engine {
   }
 
   protected async translateFinal(job: Pending, lane = 0, conversation = this.conversation): Promise<void> {
-    const { segment } = job
+    const { segment, draft = segment.tgt } = job
     const text = stripFillers(segment.src)
     if (!this.mt) segment.tgt = ''
     else if (!units(text).length) segment.tgt = ''
@@ -1317,7 +1390,7 @@ export class Engine {
           this.mark(segment.id, { guess: true })
         }
         // Most of the text displayed so far is usually correct and only needs to be verified.
-        const { tgt, sound } = guess?.tgt ? guess : await this.complete(this.material(segment.id, text, conversation), { draft: segment.tgt, lane })
+        const { tgt, sound } = guess?.tgt ? guess : await this.complete(this.material(segment.id, text, conversation), { draft, firm: segment.tgt.length, lane })
         segment.tgt = tgt
         if (text.length >= 20 && segment.tgt) this.growth += (segment.tgt.length / text.length - this.growth) * 0.15
         // An error in the context would be repeated in the following sentences.
@@ -1356,8 +1429,11 @@ export class Engine {
   }
 
   protected emitLive(): void {
-    const { id, src, stable, hypothesis, cut } = this.live
+    const { id, src, stable, hypothesis, cut, whole } = this.live
     if (!src) return this.clearLive()
+    const tail = hypothesis.slice(stable.length)
+    const tgtTentative = whole ? tail : cut !== null ? wholeWords(hypothesis, Math.max(stable.length, cut)).slice(stable.length) : maskTail(tail)
+    this.live.shown = stable + tgtTentative
     this.emit({
       type: 'live',
       caption: {
@@ -1365,7 +1441,7 @@ export class Engine {
         t0: this.cfg.startOffsetMs + Math.max(0, (this.segmenter.pending[0]?.t0 ?? this.nowMs) - TOKEN_DELAY_MS),
         src,
         tgtStable: stable,
-        tgtTentative: cut !== null ? wholeWords(hypothesis, Math.max(stable.length, cut)).slice(stable.length) : maskTail(hypothesis.slice(stable.length))
+        tgtTentative
       }
     })
   }
@@ -1393,11 +1469,11 @@ export class Engine {
     const grown = units(text).length - units(live.translated).length
     if (units(text).length < 3 || text === live.translated) return false
     if (!paused && grown < (CLAUSE_END.test(text) ? 2 : this.onGpu ? LIVE_WORDS_GPU : this.cfg.eco ? LIVE_WORDS_CPU_ECO : LIVE_WORDS_CPU)) return false
-    // Half of the unstable part would be hidden (maskTail), so a draft ends there. During a pause the sentence is
-    // probably complete and is translated in full.
-    const prefix = !paused && extendsText(live.translated, text) ? live.stable : ''
+    // Half of the unstable part would be hidden (maskTail), so a draft ends there, but never before the end of the displayed text,
+    // which would disappear otherwise. During a pause the sentence is probably complete and is translated in full.
+    const prefix = !paused && live.translated !== '' && extendsText(live.translated, text) ? live.stable : ''
     const from = live.stable.length
-    const chars = paused ? 0 : from + Math.max(LIVE_CHARS_MIN, Math.floor((this.growth * text.length - from) / 2))
+    const chars = paused ? 0 : Math.max(live.shown.length, from + Math.max(LIVE_CHARS_MIN, Math.floor((this.growth * text.length - from) / 2)))
     const ac = (this.liveAbort = new AbortController())
     const { signal } = ac
     const began = performance.now()
@@ -1405,8 +1481,8 @@ export class Engine {
       const m = this.material(live.id, text)
       const draft = live.hypothesis
       // After a pause this may become the final text, so it is produced in the same way.
-      const full = paused ? this.complete(m, { draft, signal }) : null
-      const request = full ? full.then((r) => r.tgt) : this.mt.translate({ ...m, prefix, draft: draft.slice(prefix.length), chars: chars - prefix.length, slack: LIVE_SLACK, signal })
+      const full = paused ? this.complete(m, { draft, firm: live.shown.length, signal }) : null
+      const request = full ? full.then((r) => r.tgt) : this.mt.translate({ ...m, prefix, draft: draft.slice(prefix.length), firm: Math.max(0, live.shown.length - prefix.length), chars: chars - prefix.length, slack: SLACK, signal })
       this.effort.drafts++
       if (full) {
         this.effort.guesses++
@@ -1419,6 +1495,7 @@ export class Engine {
       live.cut = chars > 0 && out.length >= chars ? chars : null
       live.stable = agreedWords(live.hypothesis, body, live.cut !== null)
       live.hypothesis = body
+      live.whole = !!full && !!early?.text
       this.emitLive()
       return true
     } catch {

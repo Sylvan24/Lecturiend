@@ -125,10 +125,13 @@ const FILLER = /(^|[\s,])(?:uh|um|uhm|erm|ah|eh|hmm|mm)(?=[\s,.?!]|$)[,]?/gi
 
 const FILLER_ZH = /(^|[\s，。、？！])[呃嗯唔额]+(?=[，。、？！\s]|$)[，、]?/gu
 
-/** Removes hesitation sounds before translation; the transcript keeps them. */
+/** A word that is started again: "they, they, they're". Without a comma, or for emphasis and numbers, the repetition is intended. */
+const STUTTER = /(?<![\p{L}\p{N}'’-])(?!(?:no|yes|yeah|very|really|so|much|many|more|far|never|again|okay|ok|bye|hey|please|one|two|three|four|five|six|seven|eight|nine|ten|zero|oh)\b)([\p{Script=Latin}]+(?:['’][\p{Script=Latin}]+)?)(?:,|\s*[-–—]|\.\.\.|…)\s*(?=\1(?![\p{L}\p{N}]))/giu
+
+/** Removes hesitation sounds and restarted words before translation; the transcript keeps them. */
 export function stripFillers(s: string): string {
   const out = s.replace(FILLER, '$1').replace(FILLER_ZH, '$1').replace(/\s+/g, ' ').replace(/\s+([,.?!])/g, '$1').replace(/^[\s,]+/, '').trim()
-  return out
+  return out.replace(STUTTER, '')
 }
 
 const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -246,6 +249,19 @@ export function extendsText(earlier: string, later: string): boolean {
   return units(earlier).every((w, i) => w === y[i])
 }
 
+/** Maximum distance between a sentence end in the translation and its expected position, as a share of the text. */
+const DIVIDE_WITHIN = 0.2
+
+/**
+ * Position at which a translation continues with the next sentence, if its source is divided after `share` of its length. Null if the
+ * translation has no sentence end near this position.
+ */
+export function sentenceBorder(s: string, share: number): number | null {
+  const ends = [...s.matchAll(/[。！？!?]["”’）)]*\s*|\.["”’)]*\s+/gu)].map((m) => m.index + m[0].length).filter((n) => n < s.length)
+  const best = ends.reduce<number | null>((a, n) => (a === null || Math.abs(n - share * s.length) < Math.abs(a - share * s.length) ? n : a), null)
+  return best !== null && Math.abs(best - share * s.length) <= DIVIDE_WITHIN * s.length ? best : null
+}
+
 /** Hides the least reliable end of a live translation, which changes most often. */
 export function maskTail(s: string): string {
   if (CJK.test(s)) return s.slice(0, Math.min(Math.floor(s.length / 2), s.length - 3 > 0 ? s.length - 3 : 0))
@@ -270,11 +286,57 @@ export function repairEdges(stream: string, refined: string): string {
   }
   const n = s.length
   const m = r.length
+  // The border was within the last word: "outcome" became "out".
+  if (s[n - 2] === r[m - 2] && s[n - 1] !== r[m - 1] && s[n - 1].startsWith(r[m - 1]) && s[n - 1].length >= r[m - 1].length + 3) {
+    const end = out.match(/[^\p{L}\p{N}]*$/u)?.[0] ?? ''
+    out = out.slice(0, out.length - end.length) + s[n - 1].slice(r[m - 1].length) + end
+  }
   if (s[n - 2] === r[m - 1] && s[n - 3] === r[m - 2] && s[n - 1] !== r[m - 1]) {
     const end = out.match(/[.?!]+$/)?.[0] ?? ''
     out = out.slice(0, out.length - end.length) + ' ' + raw[raw.length - 1].replace(/[^\p{L}\p{N}]+$/u, '') + end
   }
   return out
+}
+
+/**
+ * The audio of a caption may begin with the last word of the previous one, which the second pass then writes again: "a trivial
+ * property." and "Property, but". Words that end the previous caption are removed if the streaming text begins after them.
+ */
+export function withoutRepeated(before: string, stream: string, refined: string): string {
+  const b = units(before)
+  const s = units(stream)
+  const r = units(refined)
+  for (const k of [2, 1]) {
+    if (b.length < k || r.length <= k || r[0] === s[0] || r[k] !== s[0] || r.slice(0, k).some((w, i) => w !== b[b.length - k + i])) continue
+    const out = refined.slice([...refined.matchAll(UNIT)][k].index)
+    return /^\P{Lu}*\p{Lu}/u.test(refined) ? out.charAt(0).toUpperCase() + out.slice(1) : out
+  }
+  return refined
+}
+
+/** Number of words that have to be equal where two texts are joined, and the distance from the beginning in which they are searched. */
+const JOINT = 3
+const JOINT_WITHIN = 8
+
+/**
+ * Beginning of a caption that was divided from the previous one. `earlier` was heard together with the previous caption, `refined`
+ * only from the border on, where the first words may be damaged. If the earlier beginning agrees better with the stream, it is retained up to
+ * the first words that both have in common.
+ */
+export function withBeginning(earlier: string, stream: string, refined: string): string {
+  const [e, s, r] = [units(earlier), units(stream), units(refined)]
+  if (r[0] === e[0] && r[1] === e[1]) return refined
+  const [a, b] = [[...earlier.matchAll(UNIT)], [...refined.matchAll(UNIT)]]
+  for (let i = 1; i < Math.min(JOINT_WITHIN, e.length - JOINT + 1); i++) {
+    for (let j = 0; j < Math.min(i + 1, r.length - JOINT + 1); j++) {
+      const joint = r.slice(j, j + JOINT)
+      if (!joint.every((w, k) => w === e[i + k])) continue
+      const at = s.findIndex((_, k) => joint.every((w, n) => w === s[k + n]))
+      const head = at > 0 ? s.slice(0, at).join(' ') : null
+      return head !== null && distance(head, e.slice(0, i).join(' ')) < distance(head, r.slice(0, j).join(' ')) ? earlier.slice(0, a[i].index) + refined.slice(b[j].index) : refined
+    }
+  }
+  return refined
 }
 
 const WIDE: Record<string, string> = { ',': '，', '.': '。', '?': '？', '!': '！', ';': '；', ':': '：' }

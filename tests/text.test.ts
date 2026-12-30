@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { distinctive, agreedWords, continueText, credible, extendsText, units, wholeWords, missingTail, chooseTranscript, commonPrefix, distance, dropOpenWord, isLooping, maskTail, matchTerms, repairEdges, stripFillers, restoreTerms } from '../src/engine/text'
+import { distinctive, sentenceBorder, agreedWords, continueText, credible, extendsText, units, wholeWords, missingTail, chooseTranscript, commonPrefix, distance, dropOpenWord, isLooping, maskTail, matchTerms, repairEdges, stripFillers, withBeginning, withoutRepeated, restoreTerms } from '../src/engine/text'
 import { buildPrompt, templateOf } from '../src/engine/translator'
 
 describe('transcript selection', () => {
@@ -40,6 +40,36 @@ describe('transcript selection', () => {
     expect(repairEdges('and then we proposed it', 'And then we proposed.')).toBe('And then we proposed it.')
     expect(repairEdges('the task that we proposed', 'The task that we proposed.')).toBe('The task that we proposed.')
   })
+  it('completes a last word that the border has divided', () => {
+    expect(repairEdges('that arises if we have this outcome', 'That arises if we have this out.')).toBe('That arises if we have this outcome.')
+    // Different forms of a word are decided by the more accurate model.
+    expect(repairEdges('and these are the values', 'And these are the value.')).toBe('And these are the value.')
+  })
+})
+
+describe('border between two captions', () => {
+  it('removes words that were heard at the end of the previous caption', () => {
+    expect(withoutRepeated("so that's a trivial property.", "but at higher levels you're", "Property, but at higher levels, you're")).toBe("But at higher levels, you're")
+    expect(withoutRepeated('to the end of it', 'there are two', 'Of it, there are two.')).toBe('There are two.')
+    expect(withoutRepeated('这是矩阵', '它的秩是二', '阵，它的秩是二。')).toBe('它的秩是二。')
+  })
+  it('retains a beginning that was heard before the captions were divided', () => {
+    const earlier = 'It would be cool, like, to not have neighbors upstairs.'
+    const stream = 'it would be cool like to not have neighbors upstairs yeah'
+    expect(withBeginning(earlier, stream, 'Who like do not have neighbors upstairs? Yeah.')).toBe('It would be cool, like, to not have neighbors upstairs? Yeah.')
+    expect(withBeginning('它的秩是二，所以可逆', '它的秩是二所以可逆', '的秩是二，所以可逆。')).toBe('它的秩是二，所以可逆。')
+    expect(withBeginning("It'd be cool, like, to not have neighbors upstairs.", stream, 'Who like do not have neighbors upstairs?')).toBe("It'd be cool, like, to not have neighbors upstairs?")
+    // No change without confirmation by the stream, with the same beginning, or without common words.
+    expect(withBeginning(earlier, 'who would like to not have neighbors', 'Who like do not have neighbors?')).toBe('Who like do not have neighbors?')
+    expect(withBeginning(earlier, stream, 'It would be great to not have neighbors.')).toBe('It would be great to not have neighbors.')
+    expect(withBeginning(earlier, stream, 'Who knows?')).toBe('Who knows?')
+  })
+  it('keeps words that the speaker repeats, and all other text', () => {
+    expect(withoutRepeated('It is a property.', 'property taxes are', 'Property taxes are')).toBe('Property taxes are')
+    expect(withoutRepeated('It is well', 'you know that', 'Well, he knows that')).toBe('Well, he knows that')
+    expect(withoutRepeated('', 'you know', 'Well, you know')).toBe('Well, you know')
+    expect(withoutRepeated('It is well', 'you', 'Well')).toBe('Well')
+  })
 })
 
 describe('text helpers', () => {
@@ -59,12 +89,24 @@ describe('text helpers', () => {
     expect(stripFillers('总额，还有金额。')).toBe('总额，还有金额。')
     expect(stripFillers('Um.')).not.toMatch(/um/i)
   })
+  it('removes words that are started again, but no intended repetition', () => {
+    expect(stripFillers("they, they, they're not children")).toBe("they're not children")
+    expect(stripFillers('And you, you look at, uh, at the leaves.')).toBe('And you look at the leaves.')
+    expect(stripFillers("I, I don't know")).toBe("I don't know")
+    for (const s of ['No, no, that is wrong.', 'one, one, two', 'very, very large', 'if it is, it is', 'all men, mental']) expect(stripFillers(s)).toBe(s)
+  })
   it('removes an incomplete word and masks the unstable end', () => {
     expect(dropOpenWord('words from one la')).toBe('words from one')
     expect(dropOpenWord('words from one.')).toBe('words from one.')
     expect(maskTail('我们已发布的数据集')).toBe('我们已发')
     expect(maskTail('one two three four')).toBe('one two')
     expect(maskTail('')).toBe('')
+  })
+  it('finds the sentence end that belongs to a divided source', () => {
+    expect(sentenceBorder('先看定义。然后看例子', 0.5)).toBe(5)
+    expect(sentenceBorder('It is 3.5 here. Then we go on. And on', 0.8)).toBe(31)
+    expect(sentenceBorder('先看定义。然后看例子以及习题的答案和证明', 0.8)).toBeNull()
+    expect(sentenceBorder('先看定义，然后看例子。', 0.5)).toBeNull()
   })
   it('continues a corrected text with newer words of the stream', () => {
     expect(continueText('The eigenvalue is positive.', 'the eigen value is positive and real')).toBe('The eigenvalue is positive and real')

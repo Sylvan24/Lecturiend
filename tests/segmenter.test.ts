@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { lastInnerSentenceEnd, locateBoundary, Segmenter, type Tok } from '../src/engine/segmenter'
+import { lastInnerSentenceEnd, locateBoundary, missedWords, Segmenter, spokenMs, type Tok } from '../src/engine/segmenter'
 
 /** One token per word with 300 ms each, unless a number specifies a gap. */
 function toks(...parts: (string | number)[]): Tok[] {
@@ -102,6 +102,21 @@ describe('Segmenter', () => {
   })
 })
 
+describe('length of a caption', () => {
+  it('does not count long pauses within a sentence', () => {
+    const at = (gap: number): Tok[] => Array.from({ length: 12 }, (_, i) => ({ text: ` word${i}`, t0: i * (400 + gap), t1: i * (400 + gap) + 400 }))
+    expect(spokenMs([])).toBe(0)
+    expect(spokenMs(at(100))).toBe(12 * 400 + 11 * 100)
+    expect(spokenMs(at(5000))).toBe(12 * 400 + 11 * 600)
+    // Speech without pauses reaches the same limit as before.
+    const s = new Segmenter({ minSentenceMs: 1400, pauseMs: 640, maxMs: 9000, minClauseMs: 100 })
+    s.push(at(5000).slice(0, 8))
+    expect(s.next(0)).toBeNull()
+    s.push(Array.from({ length: 20 }, (_, i) => ({ text: ` next${i}`, t0: 43_600 + i * 400, t1: 44_000 + i * 400 })))
+    expect(s.next(0)).not.toBeNull()
+  })
+})
+
 describe('sentence probing', () => {
   it('finds the last sentence end that is followed by text', () => {
     const t = 'Borrowing is common. For instance, e.g. this. And here'
@@ -114,6 +129,33 @@ describe('sentence probing', () => {
     const s = toks('all these are English words uh that we use in Spanish lexical borrowing is a type')
     const i = locateBoundary(s, 'All these are English words that we use in Spanish.', ' Lexical borrowing is a type')
     expect(s[i].text).toBe(' Spanish')
+  })
+
+  it('uses the first of two identical phrases if the boundary is there, although the stream has missed words before it', () => {
+    const s = toks('so our sample space is here question how likely is that particular numerical value to occur so quathe were essentially asking is how likely is it')
+    const head = 'So our sample space is here, the real numbers are here, and what we want to do is to ask the question,'
+    const i = locateBoundary(s, head, " how likely is that particular numerical value to occur? So what we're essentially asking is how likely is it")
+    expect(s[i]?.text ?? 'none').toBe(' question')
+  })
+
+  it('does not use the repetition of a phrase if the boundary itself is not recognizable', () => {
+    const s = toks("what I'm pretty much getting there anyway to be honest like I said part of the but couldn't we I mean you probably I don't")
+    const head = "what I'm s I'm, I'm pretty much getting there anyway, to be honest. I mean,"
+    expect(locateBoundary(s, head, " I don't know. I guess so. I mean, it's more like part of the But well couldn't we? I mean")).toBe(-1)
+  })
+
+  it('waits while the stream has not reached the boundary', () => {
+    const s = toks('the key is how likely is it')
+    expect(locateBoundary(s, 'The key is how likely is it that we obtain an outcome, and', ' how likely is it that we do not')).toBe(-1)
+  })
+
+  it('counts the words behind a boundary that the stream has missed', () => {
+    const s = toks('I can run off and do whatever pick your time sort set up that so if you double click')
+    const i = locateBoundary(s, 'I can run off and do whatever. Yeah, pick your time.', " Yeah, like we have it so it's set up that, um, if you double click")
+    expect(s[i].text).toBe(' time')
+    expect(missedWords(s.slice(i + 1), " Yeah, like we have it so it's set up that, um, if you double click")).toBe(7)
+    expect(missedWords(toks('so I have eight'), ' uh so I have eight')).toBe(1)
+    expect(missedWords(toks('entirely different'), ' uh so I have eight')).toBe(0)
   })
 
   it('rejects a boundary that does not match the stream', () => {

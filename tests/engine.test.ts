@@ -27,7 +27,7 @@ describe('consistency of source and translation', () => {
     return e
   }
   const show = (e: any, src: string, more: object = {}): void => {
-    e.live = { id: 1, src, translated: '', stable: '', hypothesis: '', cut: null, ...more }
+    e.live = { id: 1, src, translated: '', stable: '', hypothesis: '', shown: '', cut: null, ...more }
     e.liveAgain = 0
     e.segmenter = { text: src, pending: [], quietMs: () => 0 }
   }
@@ -44,10 +44,50 @@ describe('consistency of source and translation', () => {
   })
   it('never forces earlier text on a translation that may become final', async () => {
     const e = talking()
-    show(e, '主要栖息地是河口。', { translated: '主要栖息地', stable: 'The main 7', hypothesis: 'The main 7' })
+    show(e, '主要栖息地是河口。', { translated: '主要栖息地', stable: 'The main 7', hypothesis: 'The main 7 of the', shown: 'The main 7' })
     await e.translateLive()
     expect(e.requests[0].prefix ?? '').toBe('')
-    expect(e.requests[0].slack ?? 0).toBe(0)
+    // The displayed part is only preferred.
+    expect(e.requests[0]).toMatchObject({ draft: 'The main 7 of the', firm: 10 })
+  })
+  /** Engine whose open caption consists of two sentences, of which the first one ends now. */
+  const dividing = (hypothesis: string, shown: string): any => {
+    const e = talking()
+    const sent: any[] = []
+    Object.assign(e, { emit: (x: any) => x.type === 'segment' && sent.push(x.segment), reader: { posMs: 9000 }, history: { quietest: (a: number) => a }, refineLoop: async () => {}, nextId: 1, sent })
+    show(e, '我们先看定义。然后看例子', { translated: '我们先看定义。然后看例子', stable: '', hypothesis, shown })
+    e.segmenter = { text: '然后看例子', pending: [{ t0: 4000 }], quietMs: () => 0 }
+    e.finishSentence({ text: '我们先看定义。', t0: 1000, t1: 3000, lastT0: 2900, nextT0: 4000, reason: 'sentence', sure: 1 })
+    return e
+  }
+  it('moves the translation of the second sentence to the next caption', () => {
+    const e = dividing('We look at the definition first. Then we see an example', 'We look at the definition first. Then we see')
+    expect(e.sent[0].tgt).toBe('We look at the definition first.')
+    expect(e.live).toMatchObject({ id: 2, translated: '', stable: 'Then we see', hypothesis: 'Then we see an example' })
+    expect(e.toRefine[0].draft).toBe('We look at the definition first.')
+  })
+  it('keeps the translation together if it has no sentence end at this position', () => {
+    const e = dividing('We look at the definition first and then we see an example', 'We look at the definition first and')
+    expect(e.sent[0].tgt).toBe('We look at the definition first and')
+    expect(e.live).toMatchObject({ id: 2, hypothesis: '', stable: '' })
+  })
+  it('never asks for less text than is displayed', async () => {
+    const e = talking()
+    const shown = '请注意，在和巴拉克·奥巴马一起参加派对的位置，我们得到了一个图'
+    show(e, 'Notice that at the pool party we got a graph with the right nodes', { translated: 'Notice that at the pool party we get a graph', stable: '请注意', hypothesis: shown + '，其中', shown })
+    e.cfg.srcLang = 'en'
+    e.cfg.tgtLang = 'zh'
+    e.growth = 0.42
+    await e.translateLive()
+    expect(e.requests[0].prefix).toBe('')
+    expect(e.requests[0].chars).toBeGreaterThanOrEqual(shown.length)
+  })
+  it('does not force moved text before it has been translated here', async () => {
+    const e = talking()
+    show(e, '然后看例子和习题的答案', { stable: 'Then we see', hypothesis: 'Then we see an example' })
+    await e.translateLive()
+    expect(e.requests[0].prefix).toBe('')
+    expect(e.requests[0].draft).toBe('Then we see an example')
   })
   it('uses the translation of a pause only for the same text, context and terms', async () => {
     const text = '主要栖息地是河口。'
@@ -98,7 +138,7 @@ describe('translation loop', () => {
       const e = bare()
       e.cfg.eco = eco
       e.segmenter = { text: 'so this is a long and', pending: [], quietMs: () => 0 }
-      e.live = { id: 1, src: e.segmenter.text, translated: '', stable: '', hypothesis: '' }
+      e.live = { id: 1, src: e.segmenter.text, translated: '', stable: '', hypothesis: '', shown: '' }
       await e.translateLive()
       expect(e.translated.length).toBe(drafts)
     }
@@ -215,19 +255,22 @@ describe('end of a caption', () => {
   const settled = (): Promise<void> => new Promise((r) => setTimeout(r, 10))
   it('waits longer if the second pass considers the sentence incomplete', async () => {
     const waits: number[] = []
-    for (const complete of [-5, 2, 10]) {
+    for (const complete of [-5, 7, 14]) {
       const e = open({ text: 'This is all we know.', complete })
       await e.hearEarly()
       waits.push(e.pauseMs)
       e.pauseAt = null // the speaker continues
       expect(e.pauseMs).toBeNull()
     }
-    expect(waits).toEqual([1300, 900, 288])
+    expect(waits[0]).toBeGreaterThanOrEqual(2000)
+    expect(waits[1]).toBeGreaterThan(600)
+    expect(waits[1]).toBeLessThan(waits[0])
+    expect(waits[2]).toBeLessThan(320)
     expect(interpolate([[0, 100], [10, 200]], 5)).toBe(150)
   })
   it('recognizes speech that the stream has omitted', async () => {
     for (const [confidence, ms, heard] of [[0.9, 2000, true], [0.2, 2000, false], [0.9, 800, false]] as const) {
-      const e = open({ text: 'The function returns nothing.', complete: 10, confidence } as never)
+      const e = open({ text: 'The function returns nothing.', complete: 14, confidence } as never)
       e.segmenter.flush()
       e.asr.decodedMs = 2200
       e.unheard = { from: 0, ms }
@@ -266,8 +309,22 @@ describe('end of a caption', () => {
     expect(e.sent.at(-1)).toBe('This is all we know.')
     expect(e.passes).toBe(1)
   })
+  it('keeps an uncertain sentence open while the speaker writes on the board', async () => {
+    const e = open({ text: 'And it says that the key', complete: 3 })
+    e.cfg.liveTranslation = true
+    await e.hearEarly()
+    await settled()
+    Object.assign(e.vad, { silenceMs: 1600 })
+    e.asr.decodedMs = 3600
+    e.advance()
+    await settled()
+    expect(e.sent).toEqual([])
+    // Nothing of the translation is withheld in the meantime.
+    expect(e.live.whole).toBe(true)
+    expect(e.live.shown).toBe(e.live.hypothesis)
+  })
   it('ends a caption before the recognizer has emitted its last words', async () => {
-    const e = open({ text: 'This is all we know about it.', complete: 10 })
+    const e = open({ text: 'This is all we know about it.', complete: 14 })
     e.advance()
     await settled()
     e.advance()
@@ -284,7 +341,7 @@ describe('end of a caption', () => {
     expect(e.heardFrom(e.segmenter.pending[0])).toBeLessThanOrEqual(2600)
   })
   it('keeps a first word that is followed by another pause', async () => {
-    const e = open({ text: 'This is all we know about it.', complete: 10 })
+    const e = open({ text: 'This is all we know about it.', complete: 14 })
     await e.hearEarly()
     e.advance()
     const at = (now: number, near: boolean, silenceMs: number): void => {
@@ -328,6 +385,20 @@ describe('end of a caption', () => {
     await settled()
     expect(e.passes).toBe(1)
   })
+  it('retains the first words of a divided caption if they are heard incompletely afterwards', async () => {
+    const answer = { text: 'This is all. We know about the old', complete: -1 }
+    const e = open(answer)
+    e.segmenter.push([word(' about', 1500), word(' the', 1700), word(' old', 1900)])
+    await e.hearEarly()
+    e.advance()
+    expect(e.sent[0]).toBe('This is all.')
+    // The border was within the first word, and the speaker has continued.
+    answer.text = 'No about the old library.'
+    e.pauseAt = null
+    e.segmenter.push([word(' library', 2700)])
+    await e.probe()
+    expect(e.heard.text).toBe('We know about the old library.')
+  })
   it('remembers a boundary until the stream has reached it', async () => {
     const e = open({ text: 'This is all we know. But', complete: -1 })
     await e.hearEarly()
@@ -347,7 +418,7 @@ describe('end of a caption', () => {
     for (const [step, sent] of [[500, []], [1000, ['We went to the old library,']]] as const) {
       const e = open({ text: '', complete: null })
       e.segmenter.flush()
-      e.segmenter.push(text.toLowerCase().replace(',', '').split(' ').map((w, i) => word(` ${w}`, i * step)))
+      e.segmenter.push(text.toLowerCase().replace(',', '').split(' ').map((w, i) => ({ text: ` ${w}`, t0: i * step, t1: i * step + step / 2 })))
       e.keep({ id: 1, to: 14_000, text, complete: null, compared: 0, audioMs: 14_000 })
       e.advance()
       expect(e.sent.slice(0, 1)).toEqual(sent)
@@ -362,6 +433,38 @@ describe('end of a caption', () => {
     await e.hearEarly()
     expect(e.assessed).toMatchObject({ text: 'This is all we know.', complete: 10 })
     expect(e.passes).toBe(1)
+  })
+  it('does not hear a caption again for a few new words unless the pause lasts', async () => {
+    const e = open({ text: 'This is all we know.', complete: 3 })
+    e.keep({ id: 1, to: 1500, text: 'This is all', complete: 1, compared: 0, audioMs: 1500 })
+    expect(e.earlyDue).toBe(false)
+    e.vad.silenceMs = 700
+    expect(e.earlyDue).toBe(true)
+    Object.assign(e.vad, { silenceMs: 300 })
+    e.heard.to = 500
+    expect(e.earlyDue).toBe(true)
+  })
+  it('waits for the assessment of the second pass before the constant pause applies', async () => {
+    const e = open({ text: 'And it says that the key', complete: 3 })
+    e.keep({ id: 1, to: 1500, text: 'This is all', complete: 1, compared: 0, audioMs: 1500 })
+    e.asr.decodedMs = 3000
+    e.vad.silenceMs = 620
+    e.advance()
+    expect(e.sent).toEqual([])
+    e.vad.silenceMs = 660
+    e.advance() // starts the second pass
+    await settled()
+    e.advance()
+    expect(e.passes).toBe(1)
+    expect(e.sent).toEqual([])
+    // Without an assessment, for example on battery power, the caption ends after the constant pause.
+    const plain = open({ text: '', complete: null })
+    Object.assign(plain.cfg, { eco: true })
+    Object.assign(plain, { refineOnGpu: false })
+    plain.asr.decodedMs = 3000
+    plain.vad.silenceMs = 900
+    plain.advance()
+    expect(plain.sent).toHaveLength(1)
   })
   it('confirms a probable sentence end as soon as the speaker has continued', async () => {
     for (const [complete, due] of [[6, true], [1, false]] as const) {
