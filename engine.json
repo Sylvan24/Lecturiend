@@ -6,7 +6,7 @@
   "supportedBackends": ["cuda", "vulkan", "cpu"],
   "supportedModelFormats": ["gguf"],
   "releaseNotes": {
-    "zh": "支持 NVIDIA 显卡的可选 CUDA 组件（需要软件 0.4.0）；电脑有多块显卡时，翻译会使用正确的那一块。",
-    "en": "Supports the optional CUDA component for NVIDIA cards (requires version 0.4.0 of the application). On computers with several graphics cards, translation uses the correct one."
+    "zh": "识别库提供每个词的可信度，翻译不再对重复出现的数字和术语施加惩罚。识别与翻译的主要改进需要软件 0.5.0。",
+    "en": "The speech library reports how certain every word is, and translation no longer penalizes numbers and terms that occur repeatedly. Most improvements of recognition and translation require version 0.5.0 of the application."
   }
 }

@@ -11,7 +11,7 @@ Real-time captions and translation, entirely on your device.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![Platform: Windows 11 x64](https://img.shields.io/badge/platform-Windows%2011%20x64-0078d4)
-![Version: 0.4.0](https://img.shields.io/badge/version-0.4.0-blue)
+![Version: 0.5.0](https://img.shields.io/badge/version-0.5.0-blue)
 
 <img src="docs/images/live-en.webp" width="860" alt="Live bilingual captions with speaker labels in the dark theme">
 
@@ -101,8 +101,8 @@ Linux (Buzz), or shared notes for a team (Otter).
 
 | | What you notice | What makes it possible |
 | --- | --- | --- |
-| **Two models listen** | Words appear after **0.1 s**, and the finished sentence is corrected once: word error rate **5.0 % → 1.4 %** in the test clip | A streaming model writes, an accurate offline model decodes every finished sentence again, and implausible corrections are rejected |
-| **Translation that does not flicker** | The translation grows with the sentence and is final **0.2 s** after it ends | Own C++ backend on llama.cpp: the previous translation becomes the draft, and the model verifies up to 24 tokens per step. **53 % fewer decoding steps** |
+| **Two models listen** | Words appear after **0.1 s**, and the finished sentence is corrected once: word error rate **5.0 % → 1.4 %** in the test clip | A streaming model writes, an accurate offline model decodes every finished sentence again, and corrections are accepted only with sufficient evidence |
+| **Translation while the lecturer speaks** | The translation grows with the sentence and is final **0.2 s** after it ends. The final version depends only on the final text | Own C++ backend on llama.cpp: the previous translation becomes the draft, and the model verifies up to 24 tokens per step. **53 % fewer decoding steps** |
 | **Terms are proven, not guessed** | Correct glossary terms in unseen lectures: **57.9 % → 77.4 %** | Every candidate is decoded with and without the term against the same audio. The term is written only if the audio supports it |
 | **Works without a graphics card** | Live captions and translation on the processor alone, tested on a high-end processor with the graphics card unused | Incremental translation and silence detection lowered the additional processor power **from 35 to 24 W** |
 | **CUDA without the baggage** | Optional **82 MB** download for NVIDIA cards, no CUDA Toolkit. If it fails, the lecture continues with Vulkan | Own matrix kernels replace the large cuBLAS library, unused kernels are omitted, and the runtime is linked statically |
@@ -225,6 +225,8 @@ tracking enabled. Such a short sample shows the behavior of the pipeline, not a 
 - **CUDA:** these tables were measured with Vulkan. With the optional component, the speech models on their own need 22 to 33 % less time on the same card,
   and live sessions 8.9 instead of 10.1 Wh per hour of audio. The waiting time for a final translation hardly changes, because it depends mostly on recognizing the end of a sentence.
 
+- **Mixed speech:** version 0.5.0 lowered the share of incorrect words in two recordings that switch between Chinese and English from 18.0 to 12.6 % and from 24.0 to 8.4 %. Recordings in one language changed by at most half a percentage point.
+
 Difficult audio is recognized less accurately. A distant microphone roughly doubled the error rate, and live Chinese meetings on
 the processor had 7 to 17 % incorrect characters. Methods and further results are documented in
 [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
@@ -251,11 +253,11 @@ AMD hardware has not been tested.
 
 ## Installation
 
-1. Download `Lecturiend-Setup-0.4.0.exe` from [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.4.0).
-2. Compare the SHA-256 checksum of the installer with the value in the [release notes](docs/releases/0.4.0.md):
+1. Download `Lecturiend-Setup-0.5.0.exe` from [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.5.0).
+2. Compare the SHA-256 checksum of the installer with the value in the [release notes](docs/releases/0.5.0.md):
 
    ```powershell
-   Get-FileHash .\Lecturiend-Setup-0.4.0.exe
+   Get-FileHash .\Lecturiend-Setup-0.5.0.exe
    ```
 
 3. Run the installer. Administrator rights are not required. The installer is not code-signed, so Windows SmartScreen may display a
@@ -323,7 +325,7 @@ need encryption.
 | --- | --- |
 | [User guide](docs/USER_GUIDE.md) | [Architecture](docs/ARCHITECTURE.md) |
 | [Changelog](CHANGELOG.md) | [Building and releasing](docs/BUILD.md) |
-| [Release notes](docs/releases/0.4.0.md) | [Benchmarks](docs/BENCHMARKS.md) |
+| [Release notes](docs/releases/0.5.0.md) | [Benchmarks](docs/BENCHMARKS.md) |
 | [Licenses](docs/LICENSES.md) | [Engine updates](docs/ENGINE.md) |
 | | [Contributing](CONTRIBUTING.md) |
 

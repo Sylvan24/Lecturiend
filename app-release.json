@@ -1,7 +1,7 @@
 {
   "minimumVersion": "0.2.0",
   "releaseNotes": {
-    "zh": "NVIDIA 显卡可选装 CUDA 组件，识别和翻译更快；长句在逗号处断开，字幕不再长时间等待；4 GB 和 6 GB 显存也能在听课时使用二次识别；显示每个模型实际使用的显卡接口。",
-    "en": "Optional CUDA component for faster recognition and translation on NVIDIA cards. Long sentences are divided at commas, so captions no longer wait for a long time. Cards with 4 and 6 GB of memory now use the second recognition pass in live sessions. The interface of the graphics card in use is displayed for every model."
+    "zh": "译文定稿只取决于最终原文，不再出现凭空的数字和残句；中英混说的句子识别更完整，中文课里的英文术语也能用上术语库；每条译文都会检查数字、否定和术语。",
+    "en": "Final translations depend only on the final text and no longer contain invented numbers or fragments. Sentences that mix Chinese and English are recognized more completely, and English terms of the glossary are used in Chinese lectures. Numbers, negation and terms of every translation are checked."
   }
 }

@@ -87,12 +87,16 @@ deleted. Settings are stored with a backup, because they contain the location of
 
 **Two recognizers.** The streaming model never revises emitted words, which keeps captions stable, but it is less accurate. After each
 sentence, an offline model decodes the audio again and replaces the text once: Cohere Transcribe 2.0 in the balanced and high-quality
-tiers, its smaller variant (nano) in the others. If its output is empty, repetitive or inconsistent with the stream, the
-streaming text is kept (`chooseTranscript` in `text.ts`).
+tiers, its smaller variant (nano) in the others.
+
+**The second pass has to be credible, not similar.** `chooseTranscript` in `text.ts` compares both texts. A result that agrees with the stream is used. A result that differs strongly or is much longer needs
+evidence of its own: a mean token probability of at least 0.65, a plausible speaking rate, no repetition and no letters of a script that belongs to neither language (mathematical symbols, Greek and accented Latin
+letters are allowed). This matters most in Chinese lectures with English parts, where the stream writes little or nothing. If speech was detected but the stream stays empty (`unheardFrom` in `engine.ts`), the second
+pass decodes the passage anyway. The token probabilities come from `native/transcribe.patch`; with an older engine, only agreement counts.
 
 **Chinese uses different refinement models.** Qwen3-ASR recognizes distant Chinese speech more accurately. For files, a Cohere model still
 provides word timestamps, glossary terms and protection against hallucinated text. In live sessions on a processor, Cohere nano
-refines every sentence, and Qwen3-ASR 0.6B is consulted only if nano and stream differ in at least a fifth of the characters
+refines every sentence, and Qwen3-ASR 0.6B is consulted only if nano and stream differ in at least a fifth of the characters and nano is not almost certain
 (`doubtful` in `engine.ts`). This step is omitted on battery power, with insufficient memory and during a backlog.
 
 **Early detection of sentence ends.** When a speaker does not pause, the refinement model reads the open text every four seconds, on a
@@ -107,8 +111,8 @@ wait, and words that arrive afterwards are not repeated in the next caption (`wi
 Without this information, for example with an older engine, constant pauses are used.
 
 **Live translation follows words, not a timer.** It runs after a number of new words, at the end of a clause and during a pause, when the
-open sentence is translated completely; the result is reused if the sentence ends there. The common prefix of two consecutive translations is
-locked and becomes the forced beginning of the next one. The unstable end is shortened and dimmed.
+open sentence is translated completely. Captions show the text of the second pass as soon as it exists, continued by the stream (`openText`). The unstable end of the translation is shortened and dimmed.
+[Translation](#translation) describes how earlier translations are reused.
 
 **Work is reduced in order of importance.** With a backlog of 8 s, refinement and live translation are suspended. If more than four
 sentences wait for translation, the newest is processed first. After the end of a recording, everything runs at full quality.
@@ -116,6 +120,8 @@ sentences wait for translation, the newest is processed first. After the end of 
 **Glossary terms are verified rather than boosted.** The published speech library has no glossary support for this model.
 `native/transcribe.patch` adds it: text is decoded without boosting, and each candidate position is then scored with and without the term, supported by the acoustic similarity to earlier instances. `scripts/build-recognizer.mjs` builds the library from pinned
 source. Without a compiler, the published library is used and terms are restored from the streaming transcript (`restoreTerms`).
+In Chinese lectures, the second pass also receives the English side of the glossary, because many terms are spoken in English. Common words and words of one syllable are excluded (`distinctive`): they
+are too short to be verified against the sound.
 
 ## Computation on the processor
 
@@ -151,15 +157,28 @@ Products of quantized weights (Q4_K, Q5_K, Q6_K, Q8_0) use integer arithmetic of
 ## Translation
 
 **Incremental verification.** `lecturiend-translate` receives the previous translation as a draft and verifies several tokens per step.
-Final text always uses the most likely token; drafts retain the displayed wording if it is almost as likely.
+Final text always uses the most likely token; drafts retain the displayed wording if it is almost as likely. There is no repetition penalty: it would also apply to numbers, names and terms that have to be copied.
+
+**A translation belongs to one source text.** The engine keeps three uses of earlier translations apart:
+
+| Use | Condition | Can it cause an error? |
+| --- | --- | --- |
+| Forced beginning of the next live translation | The new text continues the translated text word by word, and the speaker is not pausing | Only on the display, until the sentence ends |
+| Draft | None | No, the model verifies every token against the present text |
+| Final translation prepared during a pause (`guess`) | Text, context and terms are identical | No |
+
+The final translation is never forced to begin like a live one. This was the cause of severe errors: the displayed text was cut inside a word or number, and the model had to continue it.
+
+**Checks.** `verify.ts` compares numbers, negation, terms and length of source and translation, and looks for repetition, other scripts and parts of the prompt. A finding is a reason for doubt, not a proof: the sentence is translated
+once more without context, and the version with fewer findings is used. A translation with findings does not become context for later sentences, so that one error does not cause others.
 
 **Context as a conversation.** Preceding sentences are presented as a conversation that has already taken place. This allows the KV cache to be
 reused and is more accurate than background text in the prompt. Hy-MT3 is a dedicated translation model that supports
 terminology; only terms that occur in the sentence are included.
 
 **Large numbers are converted by the application.** Chinese counts in units of ten thousand, English in units of one thousand, and the model often made mistakes between them: 三亿五千万 became "335 million".
-`numbers.ts` computes the conversion and passes it to the model like an entry of the glossary. Vague amounts, fractions and idioms are left to the model. Chinese dates are converted in the same way, because a wrong
-month occurred once in the tests and would be a serious error.
+`numbers.ts` computes the conversion and passes it to the model like an entry of the glossary. Vague amounts, fractions and idioms are left to the model. Chinese dates and small spoken decimals (零点零五) are converted in the same
+way, because a wrong month or a missing zero would be a serious error.
 
 **Term lists.** `packs.ts` downloads the lists named in `shared/packs.ts`, and `pack-formats.ts` converts each publisher's format, removes annotations and omits everyday words, whose
 translation depends on the sentence. Lists are stored in the glossary table with the prefix `pack:` and marked `quiet`: they are used for translation only, because thousands of unspoken terms

@@ -194,6 +194,59 @@ The largest model is not generally better, so the selection for each tier is unc
 
 **Graphics memory of a session**, peak above the other programs: light 3.6 GB with Vulkan, 3.3 GB with CUDA, and 2.4 GB with the streaming model on the processor; balanced 5.2 and 5.1 GB; balanced for files 6.0 and 5.2 GB.
 
+## Version 0.5.0, recognition and translation
+
+Version 0.4.0 with engine 1.3.0 against version 0.5.0 with engine 1.4.0 on the same recordings, up to 120 s each, one run per version. `bench/sets.json` describes the recordings and their role. All of them are public recordings, not
+lectures recorded with this application in a hall. Hesitation sounds are not counted. Mixed speech is evaluated by Chinese characters and English words.
+
+**Incorrect words or characters in final captions:**
+
+| Recording | Role | Graphics card, 0.4.0 | 0.5.0 | Processor only, 0.4.0 | 0.5.0 |
+| --- | --- | --- | --- | --- | --- |
+| Lecture, Indian English, 372 words | Held-out | 6.7 % | 6.2 % | 8.3 % | 8.3 % |
+| Lecture, Indian English, 263 words | Held-out | 23.2 % | 23.6 % | | |
+| Conference talk, 309 words | Regression | 2.6 % | 2.6 % | | |
+| Conference talk, 247 words | Regression | 8.1 % | 8.1 % | 13.0 % | 12.6 % |
+| Chinese conversation, 490 characters | Held-out | 6.3 % | 6.1 % | | |
+| Read Chinese, 285 characters | Regression | 4.2 % | 4.2 % | | |
+| Chinese with English, 412 units | Held-out | 18.0 % | **12.6 %** | 22.8 % | **18.7 %** |
+| Chinese and English sentences in turn, 359 units | Development | 24.0 % | **8.4 %** | | |
+
+Differences of a few words, as in the first six rows, also occur between two runs of the same version. The clear effect is limited to mixed speech, where the old version omitted whole passages (65 and 33 missing units, now 6 and 14).
+The result is not better everywhere: in one sentence, "one year" was correct before and is wrong now.
+
+**Text on the screen before the sentence is final** (Chinese, the two talks above): 6.7 to 4.1 %, 6.2 to 3.2 % and 20.2 to 9.3 % incorrect, because the result of the second pass is displayed as soon as it exists.
+
+**Translation of the complete pipeline**, BLEU / chrF against human translations, graphics card. Single recordings vary by several points:
+
+| Recording | 0.4.0 | 0.5.0 |
+| --- | --- | --- |
+| Conference talk 1, English to Chinese | 55.4 / 47.9 | 57.4 / 48.8 |
+| Conference talk 2, English to Chinese | 54.5 / 46.4 | 52.7 / 44.9 |
+| Read sentences, Chinese to English | 18.1 / 56.2 | 24.7 / 61.3 |
+
+**Consistency.** Recognition results of 31 Chinese captions were replayed through both translation layers. Numbers that do not occur in the source: 9 before, 0 now. Final translations identical to an independent translation of the same text: 2
+before, 20 now. The others differ in wording because their context differs. For 40 sentences per direction that grow word by word, BLEU rose from 51.1 to 55.7 into Chinese and from 36.8 to 38.7 into English.
+
+**Meaning.** Numbers, units, negation, conditions, terms and code in `bench/lectures.json`: 46 of 47 into Chinese and 38 of 40 into English, as before. In 36 new sentences that were written after the changes (`bench/lectures-held-out.json`): 18 of 18
+and 17 of 18. The one error, a decimal with a wrong number of zeros, was then corrected, so the second set is no longer unseen for this kind of number.
+
+**English terms in Chinese speech.** 20 sentences by a synthetic Windows voice, 22 terms such as "semaphore" and "eigenvalue", with the built-in glossaries. This shows the direction only; a synthetic voice is not a lecturer:
+
+| Terms recognized | Chinese terms only, as before | With English terms |
+| --- | --- | --- |
+| Smaller model (nano), clean / with noise and echo | 16 / 11 | 21 / 18 |
+| Larger model, clean / with noise and echo | 22 / 18 | 22 / 20 |
+
+With noise, the smaller model wrote 3 instead of 2 terms that had not been said. In two real recordings without such terms, none was added.
+
+**Costs.** 75 s of conference talk 1 in real time, two runs each with CUDA: end of the sentence to the final translation 1.02 and 1.02 before, 1.09 and 1.06 s now (95th percentile 5.8 to 5.9 s for both); additional energy 10.2 Wh per hour of audio before (one
+valid run), 11.4 and 10.5 Wh now, which is within the uncertainty. On the processor, computing time and delays did not change measurably. The displayed translation changes more often: 0.53 instead of 0.31 characters are erased
+per character shown, mostly at the end of a sentence.
+
+**Examined and not adopted:** high-pass filter, automatic gain and noise reduction (the direction differed between real recordings with a distant microphone), voting between several recognizers, preceding audio as context for the second pass, a different number of
+context sentences, a hint about lectures in the prompt, and larger translation models as the default.
+
 ## Speakers
 
 In files with one distant microphone and four to seven participants, 7 to 24 % of the words were attributed to the wrong speaker or to none (ten meetings). Live sessions are less

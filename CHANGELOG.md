@@ -3,6 +3,38 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org).
 
+## [0.5.0] - unreleased
+
+Contains engine 1.4.0.
+
+### Added
+
+- Checks of every final translation against its source: numbers, negation, terms, length, repetition and other scripts. If they find a contradiction, the sentence is translated once more without context, and the better version is used
+- In Chinese lectures, English terms of the glossary are recognized as well, for example "semaphore" or "eigenvalue"
+- Speech for which the live recognition writes nothing, such as English sentences in a Chinese lecture, is decoded by the second pass
+- A quality report for benchmarks that separates omitted and invented speech, sentence beginnings and ends, numbers and terms, and held-out sentences for the meaning of translations
+
+### Changed
+
+- The final translation depends only on the final text, its context and its terms. Live translations are reused only while the text continues unchanged. At the end of a sentence, more of the displayed translation can therefore change than before
+- Captions show the more accurate text of the second pass as soon as it exists, instead of only at the end of the sentence
+- Corrections of the second pass are accepted by their probability instead of their length and similarity. Sentences that mix Chinese and English are no longer rejected because of this
+- A translation with contradictions is no longer used as context for later sentences
+
+### Fixed
+
+- Final translations could contain invented numbers or fragments, because they were forced to continue a live translation that had been cut inside a word: a Chinese sentence about a saltwater crocodile became "The main 7 of brackish water"
+- Small spoken decimals in Chinese (零点零五) were occasionally translated with a wrong number of zeros
+
+## [Engine 1.4.0] - unreleased
+
+Update of the engine for version 0.2.0 and later. The CUDA component is unchanged.
+
+### Changed
+
+- The speech library reports the probability of every word of the second pass
+- Translation no longer applies a repetition penalty, which also affected numbers, names and terms. Translations into English are slightly more accurate
+
 ## [0.4.0] - 2026-12-30
 
 Contains engine 1.3.0.

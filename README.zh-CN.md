@@ -11,7 +11,7 @@
 
 [![许可证：MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![平台：Windows 11 x64](https://img.shields.io/badge/platform-Windows%2011%20x64-0078d4)
-![版本：0.4.0](https://img.shields.io/badge/version-0.4.0-blue)
+![版本：0.5.0](https://img.shields.io/badge/version-0.5.0-blue)
 
 <img src="docs/images/live-zh.webp" width="860" alt="浅色主题下带说话人标注的实时双语字幕">
 
@@ -92,8 +92,8 @@
 
 | | 你能感受到的 | 背后的做法 |
 | --- | --- | --- |
-| **两个模型一起听** | **0.1 秒**出字，句子说完自动校正一次：测试片段词错误率 **5.0 % → 1.4 %** | 流式模型负责快，离线模型重新解码每个完整句子，不可信的修改会被拒绝 |
-| **译文不闪烁** | 译文随句子生长，说完 **0.2 秒**定稿 | 基于 llama.cpp 自研 C++ 后端：以上一版译文为草稿，模型每步最多验证 24 个 token，**解码步数减少 53 %** |
+| **两个模型一起听** | **0.1 秒**出字，句子说完自动校正一次：测试片段词错误率 **5.0 % → 1.4 %** | 流式模型负责快，离线模型重新解码每个完整句子，证据充分的修改才会采用 |
+| **边讲边译** | 译文随句子生长，说完 **0.2 秒**定稿，定稿只取决于最终原文 | 基于 llama.cpp 自研 C++ 后端：以上一版译文为草稿，模型每步最多验证 24 个 token，**解码步数减少 53 %** |
 | **术语靠证据，不靠猜** | 未见过的讲座中，术语正确率 **57.9 % → 77.4 %** | 对同一段音频分别按“有这个术语”和“没有”解码，声音支持才写入 |
 | **没有独立显卡也能用** | 仅靠处理器即可实时字幕加翻译（在高性能处理器上停用显卡测得） | 增量翻译与静音检测，让处理器额外功耗**从 35 W 降到 24 W** |
 | **轻装上阵的 CUDA** | NVIDIA 显卡可选装 **82 MB** 组件，无需 CUDA Toolkit；出错时自动改用 Vulkan，听课不中断 | 自研矩阵运算代替庞大的 cuBLAS，去掉用不到的内核，运行时静态链接 |
@@ -205,6 +205,7 @@ flowchart TB
 - **额外功耗与能耗** 指处理器封装和 GPU 高于空闲状态的部分，由硬件计数器读取，不包括屏幕、内存和电源，也不是整机功耗。单次读数的不确定度为 1 至 1.5 W。
 - 第三行使用同一台笔记本的处理器测得，并非低配置电脑的实测结果。
 - **CUDA：** 以上数据用 Vulkan 测得。安装可选的 CUDA 组件后，同一块显卡上各语音模型的单独运算时间缩短 22 % 至 33 %，实时听课每小时音频的额外能耗从 10.1 Wh 降到 8.9 Wh。最终译文的等待时间变化不大，因为它主要取决于判断句子何时结束。
+- **中英混说：** 0.5.0 将两段中英混说录音的错误率从 18.0 % 降到 12.6 %、从 24.0 % 降到 8.4 %；单一语言的录音变化不超过半个百分点。
 
 音频条件较差时，识别准确率会下降。麦克风距离较远时错误率约增加一倍；在处理器上实时识别中文会议时，错误字符占 7 % 至 17 %。测量方法和更多结果见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)（英文）。
 
@@ -228,11 +229,11 @@ flowchart TB
 
 ## 安装
 
-1. 从 [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.4.0) 下载 `Lecturiend-Setup-0.4.0.exe`。
-2. 将安装包的 SHA-256 与[发布说明](docs/releases/0.4.0.md)中的值比对：
+1. 从 [Releases](https://github.com/Sylvan24/Lecturiend/releases/tag/v0.5.0) 下载 `Lecturiend-Setup-0.5.0.exe`。
+2. 将安装包的 SHA-256 与[发布说明](docs/releases/0.5.0.md)中的值比对：
 
    ```powershell
-   Get-FileHash .\Lecturiend-Setup-0.4.0.exe
+   Get-FileHash .\Lecturiend-Setup-0.5.0.exe
    ```
 
 3. 运行安装包，不需要管理员权限。安装包没有代码签名，Windows SmartScreen 可能显示警告。无需关闭任何安全功能。
@@ -292,7 +293,7 @@ npm run dev
 | --- | --- |
 | [使用说明](docs/USER_GUIDE.zh-CN.md) | [系统架构](docs/ARCHITECTURE.md) |
 | [更新日志](CHANGELOG.md)（英文） | [构建与发布](docs/BUILD.md) |
-| [发布说明](docs/releases/0.4.0.md) | [性能测试](docs/BENCHMARKS.md) |
+| [发布说明](docs/releases/0.5.0.md) | [性能测试](docs/BENCHMARKS.md) |
 | [许可证](docs/LICENSES.md)（英文） | [引擎更新](docs/ENGINE.md)，[发布指南](docs/ENGINE_RELEASE.zh-CN.md)（中文） |
 | | [参与贡献](CONTRIBUTING.md) |
 

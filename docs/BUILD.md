@@ -79,7 +79,12 @@ Builds with `LECTURIEND_ENGINE_TEST` refuse to start without it.
 npx electron-vite build
 node bench/run.mjs --wav audio.wav --tier balanced --seconds 60 --out result.json
 python bench/score.py result.json reference.json
+python bench/quality.py result.json reference.json --show
 ```
+
+`quality.py` lists errors by kind: omitted and invented speech, sentence beginnings and ends, numbers, terms and other scripts. `bench/run.mjs translate` checks the meaning of translations with `bench/lectures.json` and
+`bench/lectures-held-out.json`, and `bench/run.mjs replay` repeats a recorded session through the translation layer without audio and compares every final translation with an independent one.
+`bench/sets.json` names the recordings. Settings are chosen on the development sets only.
 
 `--batch` processes the file like an import, and `--energy` records energy counters. Each script documents its options. Audio files and models are not part of
 the repository. Results are only comparable if no other program uses the GPU or processor.
