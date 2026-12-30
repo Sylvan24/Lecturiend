@@ -12,6 +12,12 @@ const DIGITS = '零一二三四五六七八九'
 const digit = (c: string): number => (c === '两' ? 2 : c === '〇' ? 0 : DIGITS.indexOf(c))
 const STEPS: Record<string, number> = { 十: 10, 百: 100, 千: 1000 }
 
+/** Value of a sequence of single digits, such as 一九七九 or 二零二六, or null. */
+export function digitsOf(s: string): number | null {
+  const all = [...s].map(digit)
+  return all.every((d) => d >= 0) ? Number(all.join('')) : null
+}
+
 /** Value of a Chinese numeral below ten thousand, such as 三千五百 or 1200, or null. */
 function small(s: string): number | null {
   if (/^\d[\d,]*(?:\.\d+)?$/.test(s)) return Number(s.replaceAll(',', ''))
@@ -43,7 +49,7 @@ const ZH_PART = '(?:\\d[\\d,]*(?:\\.\\d+)?|[零〇一二两三四五六七八九
 /** Vague amounts (几千万, 数亿), fractions (万分之一) and idioms (万一, 千万不要) are left to the model. */
 const ZH_LARGE = new RegExp(`(?<![几数好多第\\d.点零〇一二两三四五六七八九十百千万亿])(?:${ZH_PART}(?:万亿|亿|万))+(?:${ZH_PART}(?![\\d百千十]))?(?!分之|[几数万亿])`, 'gu')
 
-function chineseValue(s: string): number | null {
+export function chineseValue(s: string): number | null {
   let sum = 0
   let unit = Infinity
   const parts = [...s.matchAll(new RegExp(`(${ZH_PART})(万亿|亿|万)?`, 'gu'))]
