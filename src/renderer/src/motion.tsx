@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { flushSync } from 'react-dom'
 import { level, useStore } from './store'
+import { inkParts } from './ink'
 
 /**
  * Shared animation clock for all voice-driven motion, limited to 15 frames per second. The GPU also runs the models,
@@ -45,11 +46,9 @@ export function VoiceLight() {
   return <div className={`voice-light${on ? ' on' : ''}`} ref={ref} aria-hidden><i /><i /></div>
 }
 
-const cjk = /[\u3000-\u30ff\u3400-\u9fff\uac00-\ud7af\uff00-\uffef]/
-
 /** Live text in which only new words (or Chinese characters) are animated. */
 export function Ink({ text }: { text: string }) {
-  const parts = cjk.test(text) ? (text.match(/[\w'’.-]+\s*|[^\w]/gu) ?? []) : (text.match(/\S+\s*/g) ?? [])
+  const parts = inkParts(text)
   return <>{parts.map((p, i) => <span className="ink" key={`${i}${p.trim()}`}>{p}</span>)}</>
 }
 
