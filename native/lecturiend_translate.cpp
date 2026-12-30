@@ -5,8 +5,7 @@
 // translation is identical to the previous one, but a general-purpose server generates it again token by token. Here the
 // caller supplies the previous translation as a draft, and the model verifies many of its tokens in a single step. Tokens
 // the model would have generated itself are accepted. At the first mismatch the model generates freely until its output
-// meets the draft again, and verification resumes from there. The result equals greedy decoding; no part of the draft is
-// accepted without verification.
+// meets the draft again, and verification resumes from there. No part of the draft is accepted without verification.
 //
 // Usage: lecturiend-translate <model.gguf> <device|cpu> <context> <threads for one token>[,<threads for several>]
 //
@@ -21,11 +20,11 @@
 // vulkan.
 //
 // Requests (stdin):
-//   Q <id> <max tokens> <max characters|0> <flags> <slack> <prompt bytes> <draft bytes>\n<prompt><draft>
-//     flags  reserved. Earlier versions of the application set 1 on battery power to request the efficiency cores, which
-//            needed more energy than the performance cores.
+//   Q <id> <max tokens> <max characters|0> <read> <slack> <prompt bytes> <draft bytes>\n<prompt><draft>
+//     read   number of characters at the beginning of the draft that the user has already read. They are only changed for a
+//            clear reason, because every change makes the user read the line again. Earlier versions of the application send 0.
 //     slack  a draft token is also accepted if its log-probability is at most this many thousandths below the best token.
-//            Zero for final text. A positive value keeps live text from alternating between equally good wordings.
+//            A positive value keeps the text from alternating between equally good wordings.
 //   X <id>\n
 //     cancels a request
 //
@@ -58,6 +57,13 @@ namespace {
 constexpr int   kCheckMax = 24;      // maximum number of draft tokens verified per step
 constexpr int   kCheckFirst = 8;
 constexpr int   kCheckMin = 3;
+// Maximum log-probability deficit of a token that has already been read, and the sum of all deficits of a text. A higher limit
+// retains translations that are noticeably worse.
+constexpr float kReadSlack = 2.5f;
+constexpr float kReadBudget = 6.0f;
+// A final translation (without a maximum number of characters) remains in the transcript, so accuracy is more important than steadiness:
+// no higher limit per token, and a lower sum.
+constexpr float kFinalBudget = 1.4f;
 constexpr int   kReach = 12;         // search distance for realignment with the draft
 
 using Tokens = std::vector<llama_token>;
@@ -66,7 +72,7 @@ struct Request {
     long long   id = 0;
     int         max = 0;
     int         chars = 0;
-    int         flags = 0;
+    int         firm = 0;
     int         slack = 0;
     std::string prompt, draft;
 };
@@ -93,7 +99,7 @@ void read_requests() {
         Request r;
         size_t p = 0, d = 0;
         long long id = 0;
-        if (sscanf(line, "Q %lld %d %d %d %d %zu %zu", &r.id, &r.max, &r.chars, &r.flags, &r.slack, &p, &d) == 7) {
+        if (sscanf(line, "Q %lld %d %d %d %d %zu %zu", &r.id, &r.max, &r.chars, &r.firm, &r.slack, &p, &d) == 7) {
             if (p > 1 << 20 || d > 1 << 20 || !read_bytes(r.prompt, p) || !read_bytes(r.draft, d)) break;
             std::lock_guard<std::mutex> l(g_lock);
             g_queue.push_back(std::move(r));
@@ -267,11 +273,17 @@ class Translator {
 
     bool full(const Request & r) const { return written_ >= r.max || (r.chars > 0 && characters_ >= r.chars); }
 
-    void append(llama_token t) {
+    int characters(llama_token t, std::string * out = nullptr) const {
         char buf[128];
         const int n = llama_token_to_piece(vocab_, t, buf, sizeof buf, 0, false);
-        if (n > 0) text_.append(buf, n);
-        for (int i = 0; i < n; i++) if ((buf[i] & 0xC0) != 0x80) characters_++;
+        if (n > 0 && out) out->append(buf, n);
+        int count = 0;
+        for (int i = 0; i < n; i++) count += (buf[i] & 0xC0) != 0x80;
+        return count;
+    }
+
+    void append(llama_token t) {
+        characters_ += characters(t, &text_);
         written_++;
     }
 
@@ -294,6 +306,10 @@ class Translator {
 
         size_t at = 0;               // position in the draft
         bool   together = !old.empty();
+        // Number of draft tokens that begin within the firm part.
+        size_t firm = 0;
+        for (int c = 0; firm < old.size() && c < r.firm; firm++) c += characters(old[firm]);
+        float  spent = 0;
         int    length = kCheckFirst;
         for (;;) {
             if (g_give_up) return 2;
@@ -309,8 +325,17 @@ class Translator {
             for (;; agreed++) {
                 float * logits = llama_get_logits_ith(ctx_, first + agreed);
                 t = pick(logits);
-                if (agreed < check && logits[t] - logits[old[at + agreed]] <= r.slack * 0.001f) t = old[at + agreed];
+                // An ending is never postponed, otherwise the text could keep parts that its source no longer contains.
                 if (llama_vocab_is_eog(vocab_, t)) break;
+                if (agreed < check && t != old[at + agreed]) {
+                    const float loss = logits[t] - logits[old[at + agreed]];
+                    const bool  read = at + agreed < firm;
+                    const float limit = read && r.chars ? std::max(kReadSlack, r.slack * 0.001f) : r.slack * 0.001f;
+                    if (loss <= limit && (!read || spent + loss <= (r.chars ? kReadBudget : kFinalBudget))) {
+                        t = old[at + agreed];
+                        spent += loss;
+                    }
+                }
                 append(t);
                 said.push_back(t);
                 if (agreed == check || t != old[at + agreed]) break;

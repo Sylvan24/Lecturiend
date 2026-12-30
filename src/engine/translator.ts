@@ -63,6 +63,8 @@ export interface TranslateRequest {
   chars?: number
   /** Retains the wording of the draft if it is almost as likely as the best one: 0.7 means at least half as likely. */
   slack?: number
+  /** Length of the beginning of the draft that has already been read. The model needs a clear reason to change it. */
+  firm?: number
   signal?: AbortSignal
 }
 
@@ -92,6 +94,7 @@ interface Ask {
   draft: string
   chars: number
   slack: number
+  firm: number
   lane: number
   signal?: AbortSignal
 }
@@ -267,7 +270,7 @@ class NativeBackend implements Host {
       this.waiting.set(id, { resolve: (s) => resolve(a.prefix + s), reject })
       const prompt = Buffer.from(a.prompt + a.prefix)
       const draft = Buffer.from(a.draft)
-      this.child!.stdin!.write(Buffer.concat([Buffer.from(`Q ${id} ${a.max} ${a.chars} 0 ${Math.round(a.slack * 1000)} ${prompt.length} ${draft.length}\n`), prompt, draft]))
+      this.child!.stdin!.write(Buffer.concat([Buffer.from(`Q ${id} ${a.max} ${a.chars} ${a.firm} ${Math.round(a.slack * 1000)} ${prompt.length} ${draft.length}\n`), prompt, draft]))
       a.signal?.addEventListener('abort', () => this.waiting.has(id) && this.child?.stdin?.write(`X ${id}\n`), { once: true })
     })
   }
@@ -466,7 +469,7 @@ export class Translator {
         })
       })
       // The first request compiles the GPU pipelines, which should happen before the user speaks.
-      await this.answer(b, { prompt: this.conversation({ text: 'Hello.', background: '', terms: [] }, [], ''), prefix: '', max: 8, draft: '', chars: 0, slack: 0, lane: 0 })
+      await this.answer(b, { prompt: this.conversation({ text: 'Hello.', background: '', terms: [] }, [], ''), prefix: '', max: 8, draft: '', chars: 0, slack: 0, firm: 0, lane: 0 })
       // Until here, a failure is handled below. Afterwards it is reported through the exit of the process.
       running = true
       this.opt.onReady?.()
@@ -498,8 +501,8 @@ export class Translator {
     const run = async (history: Turn[], background: string): Promise<string> => {
       const began = performance.now()
       this.work.calls++
-      const { prefix = '', draft = '', chars = 0, slack = 0, lane = 0, signal } = r
-      const s = await this.answer(this.backend!, { prompt: this.conversation(r, history, background), prefix, max, draft, chars, slack, lane, signal }).finally(
+      const { prefix = '', draft = '', chars = 0, slack = 0, firm = 0, lane = 0, signal } = r
+      const s = await this.answer(this.backend!, { prompt: this.conversation(r, history, background), prefix, max, draft, chars, slack, firm, lane, signal }).finally(
         () => (this.work.ms += performance.now() - began)
       )
       return s.replace(/\s*\n\s*/g, this.opt.tgtLang === 'zh' ? '' : ' ').trim()
