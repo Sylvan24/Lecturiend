@@ -3,7 +3,7 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org).
 
-## [0.4.0] - Unreleased
+## [0.4.0] - 2026-12-30
 
 Contains engine 1.3.0.
 
@@ -24,7 +24,7 @@ Contains engine 1.3.0.
 - One graphics card could appear as two devices if a library offered several interfaces to it
 - Chinese dates are converted by the application, because the month was occasionally translated incorrectly
 
-## [Engine 1.3.0] - Unreleased
+## [Engine 1.3.0] - 2026-12-30
 
 Update of the engine for version 0.2.0 and later.
 
