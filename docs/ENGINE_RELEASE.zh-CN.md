@@ -77,6 +77,8 @@ npm run engine:smoke
 
 产物位于 `release/engine/assets`：引擎压缩包、`engine-manifest.json`、`engine-manifest.sig`、`SHA256SUMS.txt`。
 
+要直接发布本地签名的文件，标签所指提交的说明中须包含 `[skip ci]`，否则推送标签会启动工作流，再次构建并发布同一版本。先等上一个提交的 CI 通过，再推送这样的提交和标签。
+
 ## CUDA 组件
 
 NVIDIA 显卡的 CUDA 组件是引擎 Release 中的附加文件，使用同一把密钥、不同的用途标记。推送引擎标签后，工作流会先发布引擎，再编译（每个库可能需要数小时）、签名并上传组件。编译失败不影响引擎更新，软件会继续使用 Vulkan。
