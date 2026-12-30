@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agreedWords, continueText, credible, extendsText, units, wholeWords, missingTail, chooseTranscript, commonPrefix, distance, dropOpenWord, isLooping, maskTail, matchTerms, repairEdges, stripFillers, restoreTerms } from '../src/engine/text'
+import { distinctive, agreedWords, continueText, credible, extendsText, units, wholeWords, missingTail, chooseTranscript, commonPrefix, distance, dropOpenWord, isLooping, maskTail, matchTerms, repairEdges, stripFillers, restoreTerms } from '../src/engine/text'
 import { buildPrompt, templateOf } from '../src/engine/translator'
 
 describe('transcript selection', () => {
@@ -141,5 +141,14 @@ describe('missing words', () => {
     expect(missingTail('今天我们讲特', '今天我们讲特征值。')).toEqual(['征', '值'])
     // A different last word counts as recognized.
     expect(missingTail('we need fooled', 'We need fuel.')).toEqual([])
+  })
+})
+
+describe('distinctive', () => {
+  it('accepts technical terms in English', () => {
+    for (const t of ['semaphore', 'mutex', 'cache coherence', "Bayes' theorem", 'backpropagation', 'F1 score', 'big O notation']) expect(distinctive(t), t).toBe(true)
+  })
+  it('rejects common words, words of one syllable and Chinese', () => {
+    for (const t of ['queue', 'heap', 'node', 'trace', 'process', '信号量', 'NP 完全', '']) expect(distinctive(t), t).toBe(false)
   })
 })

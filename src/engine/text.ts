@@ -1,3 +1,4 @@
+import { COMMON_WORDS } from '../shared/common-words'
 import type { GlossaryTerm } from '../shared/types'
 
 const CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]/
@@ -343,6 +344,15 @@ const BROKEN_FROM = 8
 /** Distinguishes terms with unusual capitalization ("KinyaBERT", "NLP") from ordinary capitalized words ("Semantic"). */
 const distinct = (s: string): boolean => /\p{L}.*\p{Lu}/u.test(s)
 const startsSentence = (s: string, at: number): boolean => /(?:^|[.?!]["'”’)]*)\s*$/.test(s.slice(0, at))
+
+/**
+ * Whether an English term can be recognized reliably within Chinese speech. Common words need no help, and words of one syllable
+ * are too short to be verified: they replaced other short words.
+ */
+export function distinctive(term: string): boolean {
+  if (!/^[A-Za-z][A-Za-z\d' +./-]*$/.test(term)) return false
+  return /[ -]/.test(term) || ((term.match(/[aeiouy]+(?!$)|[aiouy]$/gi)?.length ?? 0) > 1 && !COMMON_WORDS.has(term.toLowerCase()))
+}
 
 /**
  * Restores glossary terms in the output of a refiner without glossary support, based on the streaming recognizer,

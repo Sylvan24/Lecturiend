@@ -7,7 +7,7 @@ import { backendOf, deviceOf, findGpu, GPU_HOST_THREADS, Refiner, StreamRecogniz
 import { RecordingReader, toFloat } from './recording'
 import { innerClauseEnds, lastInnerSentenceEnd, locateBoundary, Segmenter, type Cut, type Tok } from './segmenter'
 import { numberTerms } from './numbers'
-import { agreedWords, chooseTranscript, CLAUSE_END, continueText, credible, distance, dropOpenWord, extendsText, foreignLetters, maskTail, missingTail, matchTerms, restoreTerms, SENTENCE_END, stripFillers, units, wholeWords, type Evidence } from './text'
+import { agreedWords, chooseTranscript, CLAUSE_END, continueText, credible, distance, distinctive, dropOpenWord, extendsText, foreignLetters, maskTail, missingTail, matchTerms, restoreTerms, SENTENCE_END, stripFillers, units, wholeWords, type Evidence } from './text'
 import { Translator, type TranslateRequest, type Turn } from './translator'
 import { risksOf } from './verify'
 
@@ -481,10 +481,13 @@ export class Engine {
 
   setTerms(terms: GlossaryTerm[]): void {
     this.cfg.terms = terms
-    const vocab = [...new Set(terms.filter((t) => !t.quiet).map((t) => t.src.trim()).filter((s) => s.length > (/[\u3400-\u9fff]/.test(s) ? 1 : 2)))].slice(0, MAX_VOCABULARY)
+    const spoken = terms.filter((t) => !t.quiet)
+    const vocab = [...new Set(spoken.map((t) => t.src.trim()).filter((s) => s.length > (/[\u3400-\u9fff]/.test(s) ? 1 : 2)))].slice(0, MAX_VOCABULARY)
     this.vocabulary = vocab
     if (this.asr) this.asr.vocabulary = vocab
-    if (this.refiner) this.refiner.vocabulary = vocab
+    // Chinese lectures name many terms in English. Only the second pass verifies a term against the sound, so only it receives them.
+    const mixed = this.cfg.srcLang === 'zh' ? [...new Set(spoken.map((t) => t.tgt.trim()).filter(distinctive))].slice(0, MAX_VOCABULARY) : []
+    if (this.refiner) this.refiner.vocabulary = [...vocab, ...mixed]
   }
 
   /** Accumulated model workload, for benchmarks. */
