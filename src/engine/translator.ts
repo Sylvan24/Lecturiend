@@ -366,7 +366,7 @@ class ServerBackend implements Host {
   }
 
   async complete(a: Ask): Promise<string> {
-    const body = { prompt: a.prompt + a.prefix, n_predict: a.max, temperature: 0, repeat_penalty: 1.05, cache_prompt: true, id_slot: a.lane }
+    const body = { prompt: a.prompt + a.prefix, n_predict: a.max, temperature: 0, cache_prompt: true, id_slot: a.lane }
     const r = (await (await this.post('/completion', body, a.signal)).json()) as { content: string; timings?: { prompt_n: number; predicted_n: number } }
     this.work.read += r.timings?.prompt_n ?? 0
     this.work.steps += r.timings?.predicted_n ?? 0

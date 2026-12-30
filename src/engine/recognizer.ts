@@ -210,7 +210,8 @@ export class Refiner {
     this.work.ms += performance.now() - began
     this.work.audioMs += pcm.length / 16
     const p = r.tokens[r.tokens.length - 1]?.p
-    const known = r.tokens.flatMap((t) => t.p ?? [])
+    // The last token carries `complete` instead. Without the changes of this project the library returns no other token.
+    const known = r.tokens.slice(0, -1).flatMap((t) => t.p ?? [])
     return {
       text: widePunctuation(r.text.trim()),
       complete: p === undefined ? null : Math.log(Math.max(p, 1e-7) / Math.max(1 - p, 1e-7)),

@@ -55,8 +55,6 @@
 
 namespace {
 
-constexpr float kRepeat = 1.05f;     // same penalty and window as the llama-server backend
-constexpr int   kRepeatLast = 64;
 constexpr int   kCheckMax = 24;      // maximum number of draft tokens verified per step
 constexpr int   kCheckFirst = 8;
 constexpr int   kCheckMin = 3;
@@ -233,20 +231,9 @@ class Translator {
     }
 
   private:
-    // Selects the most likely token after applying the repetition penalty.
-    llama_token pick(float * logits, const Tokens & said) const {
-        const size_t from = said.size() > kRepeatLast ? said.size() - kRepeatLast : 0;
-        // Each distinct token is penalized once, as in the reference sampler.
-        llama_token seen[kRepeatLast];
-        int n = 0;
-        for (size_t i = from; i < said.size(); i++) {
-            const llama_token t = said[i];
-            if (std::find(seen, seen + n, t) != seen + n) continue;
-            seen[n++] = t;
-            logits[t] = logits[t] <= 0 ? logits[t] * kRepeat : logits[t] / kRepeat;
-        }
-        return (llama_token) (std::max_element(logits, logits + n_vocab_) - logits);
-    }
+    // Selects the most likely token. A repetition penalty would also apply to numbers, names and terms that the translation has
+    // to copy; without one, translations into English are measurably better and no less stable.
+    llama_token pick(const float * logits) const { return (llama_token) (std::max_element(logits, logits + n_vocab_) - logits); }
 
     bool forget_from(int pos) {
         if (!llama_memory_seq_rm(llama_get_memory(ctx_), 0, pos, -1)) {
@@ -321,7 +308,7 @@ class Translator {
             llama_token t = 0;
             for (;; agreed++) {
                 float * logits = llama_get_logits_ith(ctx_, first + agreed);
-                t = pick(logits, said);
+                t = pick(logits);
                 if (agreed < check && logits[t] - logits[old[at + agreed]] <= r.slack * 0.001f) t = old[at + agreed];
                 if (llama_vocab_is_eog(vocab_, t)) break;
                 append(t);

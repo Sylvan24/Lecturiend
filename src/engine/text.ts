@@ -70,10 +70,10 @@ export interface Evidence {
 }
 
 /**
- * Mean token probability below which a text may be invented. Texts that models produced for noise reached 0.3 at most, correct
- * English sentences within Chinese speech 0.5 at least.
+ * Mean token probability below which a text may be invented. Texts that models produced for noise reached 0.55 at most, correct
+ * English sentences within Chinese speech 0.75 at least.
  */
-const CONFIDENT = 0.4
+const CONFIDENT = 0.65
 /** Words, or Chinese characters, per second that nobody exceeds for a whole sentence. */
 const RATE_MAX = 8
 /** Fewer words per second mean that the stream has not recognized most of the speech. */
