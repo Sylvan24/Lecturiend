@@ -10,6 +10,8 @@ describe('numbers of a translation', () => {
       ['It happened in nineteen ninety eight.', '这发生在1998年。'],
       ['在20世纪90年代', 'in the 1990s'],
       ['There are two methods.', '有两种方法。'],
+      ['家里有两三辆车。', 'They have two or three cars.'],
+      ['来了二三十人。', 'About 20 to 30 people came.'],
       ['One of them is wrong.', '其中有一个是错的。'],
       ['The complexity is O(n^2).', '复杂度是 O(n²)。'],
       ['We used one hundred and twenty samples.', '我们用了一百二十个样本。']

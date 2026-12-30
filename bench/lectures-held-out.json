@@ -1,0 +1,60 @@
+{
+  "en-zh": [
+    { "terms": [["semaphore", "信号量"], ["race condition", "竞态条件"], ["deadlock", "死锁"], ["cache coherence", "缓存一致性"]],
+      "lines": [
+        ["A semaphore is just an integer that you may only change with wait and signal.", "term", ["信号量", "整数"]],
+        ["If you forget to release it, you won't get an error message, you'll get a deadlock.", "negation", ["不会|不|没有", "死锁"]],
+        ["On this machine a context switch costs about 2.5 microseconds.", "number", ["2\\.5", "微秒"], ["毫秒"]],
+        ["The buffer holds 4096 entries, not 4096 bytes.", "negation", ["4096.*4096", "不是|而非|并非", "字节"]],
+        ["Call pthread_mutex_lock before you touch shared_count.", "code", ["pthread_mutex_lock", "shared_count"]],
+        ["Cache coherence does not prevent a race condition.", "negation", ["缓存一致性", "不能|不会|无法|并不|不", "竞态条件"]],
+        ["Three hundred and fifty million transistors, and that was twenty years ago.", "number", ["3\\.5\\s*亿|三亿五千万|3亿5000万|350,?000,?000|3\\.5亿", "20|二十"]]
+      ] },
+    { "terms": [["eigenvalue", "特征值"], ["Fourier transform", "傅里叶变换"], ["Bayes' theorem", "贝叶斯定理"]],
+      "lines": [
+        ["The matrix A minus lambda I has no inverse when lambda is an eigenvalue.", "negation", ["没有|不可逆|不存在|无", "特征值", "A"]],
+        ["The Fourier transform of a Gaussian is again a Gaussian.", "term", ["傅里叶变换", "高斯"]],
+        ["So by Bayes' theorem the posterior is only 0.09, even though the test is 99 percent accurate.", "number", ["贝叶斯定理", "0\\.09", "99\\s*%|百分之九十九|99"]],
+        ["Unless n is even, this formula doesn't hold.", "condition", ["除非|如果|只有|若", "偶数", "不成立|不适用|不|才"]],
+        ["Its running time is O of n log n, not O of n squared.", "formula", ["n\\s*log\\s*n", "不是|而非|并非|而不是"]],
+        ["The first term vanishes, but the second one does not.", "negation", ["第一", "第二", "不|没有"]]
+      ] },
+    { "terms": [["vapor pressure", "蒸气压"], ["activation energy", "活化能"]],
+      "lines": [
+        ["The activation energy is 52 kilojoules per mole.", "unit", ["活化能", "52", "千焦|kJ"]],
+        ["Heat it to 80 degrees, and never above 95.", "negation", ["80", "95", "不|切勿|绝不|勿|别"]],
+        ["The vapor pressure rises from 3.2 to 7.4 kilopascals.", "unit", ["蒸气压", "3\\.2", "7\\.4", "千帕|kPa"]],
+        ["In 1887 Arrhenius was 28 years old, and hardly anyone believed him.", "number", ["1887", "28", "几乎没|很少|没什么人|没有"]],
+        ["We lost about a third of the sample, not half of it.", "negation", ["三分之一|1/3", "一半", "不是|而非|并非|而不是"]]
+      ] }
+  ],
+  "zh-en": [
+    { "terms": [["信号量", "semaphore"], ["互斥", "mutual exclusion"], ["动态规划", "dynamic programming"], ["布尔值", "Boolean"]],
+      "lines": [
+        ["这个 Semaphore 的作用是实现 Mutual Exclusion。", "mixed", ["semaphore", "mutual exclusion"]],
+        ["今天我们介绍 Dynamic Programming，它不是一种编程语言。", "mixed", ["dynamic programming", "not|n't", "programming language"]],
+        ["这个算法的 Time Complexity 是 O(n log n)。", "mixed", ["time complexity", "O\\(n log n\\)"]],
+        ["这个函数返回一个布尔值，而不是整数。", "negation", ["return", "boolean", "not|rather than|instead of", "integer"]],
+        ["get_max_depth 要调用两次。", "code", ["get_max_depth", "twice|two times|2 times"]],
+        ["第二个线程根本没有拿到锁。", "negation", ["second", "not|never|n't|fail", "lock"]],
+        ["缓存一共有六万五千五百三十六个字节。", "number", ["65,?536", "byte"]]
+      ] },
+    { "terms": [["特征值", "eigenvalue"], ["梯度下降", "gradient descent"], ["反向传播", "backpropagation"]],
+      "lines": [
+        ["矩阵的特征值不一定是实数。", "negation", ["eigenvalue", "not necessarily|not always|n't necessarily|may not", "real"]],
+        ["梯度下降并不能保证找到全局最优解。", "negation", ["gradient descent", "not|n't|no guarantee", "global"]],
+        ["我们的模型有三亿五千万个参数。", "number", ["350 million|350,000,000|0\\.35 billion"]],
+        ["准确率从百分之八十七点五提高到了百分之九十一。", "number", ["87\\.5", "91"]],
+        ["反向传播只需要一次，而不是对每个参数各做一次。", "negation", ["backpropagation", "once|one", "not|rather than|instead of", "each|every"]],
+        ["除非步长足够小，否则它不会收敛。", "condition", ["unless|if|only", "small", "not|n't|only|won"]]
+      ] },
+    { "terms": [["活化能", "activation energy"], ["催化剂", "catalyst"]],
+      "lines": [
+        ["催化剂降低活化能，但不改变反应的平衡。", "negation", ["catalyst", "activation energy", "not|n't|without", "equilibrium"]],
+        ["每升溶液里有零点零五摩尔盐酸。", "unit", ["0\\.05", "mol", "lit(?:er|re)"]],
+        ["温度不能超过一百二十摄氏度。", "negation", ["120", "not|n't|never|below", "Celsius|°C|degree"]],
+        ["这家公司去年卖出了一千二百万吨，比前年少了三分之一。", "number", ["12 million|12,000,000", "third", "less|fewer|down|decrease|decline|drop|reduc|lower"]],
+        ["他一八九六年出生，不是一八六九年。", "number", ["1896", "1869", "not|rather"]]
+      ] }
+  ]
+}

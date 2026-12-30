@@ -69,6 +69,8 @@ const NUMERALS = /[零〇一二两三四五六七八九十百千万亿点]+/gu
 
 /** 20世纪90年代, 二十世纪九十年代 */
 const DECADE = /(\d+|[一二十]+)\s*世纪\s*(\d0|[一二三四五六七八九]十)\s*年代/g
+/** Approximate values: two consecutive digits, optionally with a common unit. */
+const ABOUT = /(?<![零〇一二两三四五六七八九十百千万亿])([一二两三四五六七八])([二三四五六七八九])([十百千万亿]?)(?![零〇一二两三四五六七八九十百千万亿])/g
 const parse = (s: string): number => (/\d/.test(s) ? Number(s) : (chineseValue(s) ?? NaN))
 
 export function amounts(original: string): Amounts {
@@ -86,6 +88,13 @@ export function amounts(original: string): Amounts {
       loose.push(v)
     } else firm.push(v)
     return '#'
+  })
+  // 两三辆, 二三十人
+  rest = rest.replace(ABOUT, (m, x: string, y: string, scale: string) => {
+    const [p, q, unit] = [digitsOf(x)!, digitsOf(y)!, scale ? (chineseValue(`一${scale}`) ?? 1) : 1]
+    if (q !== p + 1) return m
+    loose.push(p, q, p * unit, q * unit)
+    return ' '
   })
   for (const [m] of rest.matchAll(NUMERALS)) {
     if (m.length === 1) {
