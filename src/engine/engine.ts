@@ -3,12 +3,13 @@ import type { EngineEvent, EngineStart, ErrorCode, GlossaryTerm, Segment } from 
 import { AudioHistory } from './audio'
 import { Diarizer, speakerOf } from './diarizer'
 import { recheckSpeakers } from './recheck'
-import { backendOf, deviceOf, findGpu, GPU_HOST_THREADS, Refiner, StreamRecognizer, Vad } from './recognizer'
+import { backendOf, deviceOf, findGpu, GPU_HOST_THREADS, Refiner, StreamRecognizer, Vad, type Hearing } from './recognizer'
 import { RecordingReader, toFloat } from './recording'
 import { innerClauseEnds, lastInnerSentenceEnd, locateBoundary, Segmenter, type Cut, type Tok } from './segmenter'
 import { numberTerms } from './numbers'
-import { chooseTranscript, CLAUSE_END, commonPrefix, distance, dropOpenWord, maskTail, missingTail, matchTerms, restoreTerms, SENTENCE_END, stripFillers, units } from './text'
-import { Translator, type Turn } from './translator'
+import { agreedWords, chooseTranscript, CLAUSE_END, continueText, credible, distance, dropOpenWord, extendsText, foreignLetters, maskTail, missingTail, matchTerms, restoreTerms, SENTENCE_END, stripFillers, units, wholeWords, type Evidence } from './text'
+import { Translator, type TranslateRequest, type Turn } from './translator'
+import { risksOf } from './verify'
 
 const VAD_BLOCK = 512
 /** Duration of silence after which the recognizer is suspended. */
@@ -21,6 +22,10 @@ const CLOSING_MS = 200
 const ONSET_MS = 120
 /** Audio replayed when speech resumes, so that the first syllable is not lost. */
 const PREROLL_MS = 480
+/** Speech without any word from the stream after which the second pass examines it. */
+const UNHEARD_MS = 1200
+/** The same without a pause. */
+const UNHEARD_MAX_MS = 8000
 /** A stream older than the soft limit is renewed at the next pause; beyond the hard limit, at any cut. */
 const RENEW_SOFT_MS = 120_000
 const RENEW_HARD_MS = 300_000
@@ -133,10 +138,20 @@ interface Live {
   /** Text of the previous attempt. */
   translated: string
   hypothesis: string
+  /** Part of the display that two consecutive attempts agree on. It consists of whole words. */
   stable: string
-  /** Truncated drafts only: number of characters beyond the stable part that may be displayed. */
+  /** Truncated drafts only: number of characters that may be displayed. */
   cut: number | null
 }
+interface Translation {
+  tgt: string
+  /** No contradiction to the source has been found. */
+  sound: boolean
+}
+
+/** Input of a translation. */
+type Material = Required<Pick<TranslateRequest, 'text' | 'background' | 'history' | 'terms'>>
+
 const newLive = (id: number): Live => ({ id, src: '', translated: '', hypothesis: '', stable: '', cut: null })
 
 /** Piecewise linear function through the given points, constant outside of them. */
@@ -172,6 +187,8 @@ interface Heard {
 }
 
 interface Pending {
+  /** Text of the stream, with which the result of the second pass is compared. */
+  stream: string
   /** Start of the pause that ended the caption. */
   pause?: number
   segment: Segment
@@ -203,15 +220,20 @@ export interface Effort {
   wastedMs: number
   /** Requests for unfinished sentences, those cancelled, and the computing time of the latter. */
   drafts: number
+  /** Captions that only the second pass has recognized. */
+  unheard: number
   draftsCancelled: number
   cancelledMs: number
   /** Translations of sentences that were probably complete, and those that became final. */
   guesses: number
   guessesUsed: number
+  /** Translations that contradicted their source, and those replaced by a better one. */
+  doubts: number
+  corrected: number
 }
 const newEffort = (): Effort => ({
   cuts: { sentence: 0, pause: 0, length: 0, flush: 0, probe: 0 }, probes: 0, probeHits: 0, early: 0, earlyUsed: 0, reused: 0, wastedMs: 0,
-  drafts: 0, draftsCancelled: 0, cancelledMs: 0, guesses: 0, guessesUsed: 0
+  drafts: 0, draftsCancelled: 0, cancelledMs: 0, guesses: 0, guessesUsed: 0, doubts: 0, corrected: 0, unheard: 0
 })
 
 /** Course of one caption, for benchmarks. Times are positions in the recording at the moment of each step. */
@@ -275,6 +297,10 @@ export class Engine {
   protected asrRestMs = 0
   /** Session time at which the present pause began, or null during speech. */
   protected pauseAt: number | null = null
+  /** Speech since the last word that the stream has recognized. */
+  protected unheard: { from: number; ms: number } | null = null
+  /** Start of the open caption if it begins with such speech. */
+  protected unheardFrom: number | null = null
   /** Session time at which the speaker continued for the first time after the previous caption, unless it is before its end. */
   protected resumedAt = 0
   /** Words of the previous caption that the recognizer has not emitted yet. They must not begin the next caption. */
@@ -290,8 +316,8 @@ export class Engine {
   protected translating = false
   protected liveAbort: AbortController | null = null
   protected live = newLive(0)
-  /** Complete translation of an open sentence, produced during the pause after it. */
-  protected guess: { id: number; text: string; tgt: Promise<string | null> } | null = null
+  /** Complete translation of an open sentence, produced during the pause after it. `key` contains everything it depends on. */
+  protected guess: { id: number; key: string; result: Promise<Translation | null> } | null = null
   /**
    * Second pass over an open sentence, produced during the pause after it. The streaming recognizer emits the last words
    * about one second later than they are spoken, so its text is usually incomplete at this time.
@@ -400,7 +426,7 @@ export class Engine {
 
   /** Captions recognized but not finished by an earlier engine. */
   protected resumeCaption(segment: Segment): void {
-    this.toRefine.push({ segment, refineFrom: segment.t0, from: segment.t0, settled: false, refined: null, sure: 0, endedAt: performance.now() })
+    this.toRefine.push({ stream: segment.src, segment, refineFrom: segment.t0, from: segment.t0, settled: false, refined: null, sure: 0, endedAt: performance.now() })
   }
 
   protected async loadTranslator(cfg: EngineStart, lanes = 1): Promise<void> {
@@ -548,6 +574,10 @@ export class Engine {
   protected async closeSentence(): Promise<void> {
     await this.feedAsr(true)
     this.accept(await this.asr.end())
+    while (this.unheardDue) {
+      if (this.refining) await sleep(20)
+      else await this.refineLoop()
+    }
     for (let c = this.segmenter.flush(); c; c = this.segmenter.flush()) this.finishSentence(c)
     this.clearLive()
     if (this.tracking) await new Promise<void>((r) => (this.speakersFlushed = r))
@@ -702,6 +732,10 @@ export class Engine {
       this.asrRestMs += f.length / 16
     }
     this.trackPause()
+    if (this.vad.speech) {
+      this.unheard ??= { from: this.nowMs - PREROLL_MS - f.length / 16, ms: 0 }
+      this.unheard.ms += f.length / 16
+    }
     await this.feedAsr(false)
     this.advance()
     await this.maintainStream()
@@ -735,7 +769,7 @@ export class Engine {
   protected heardFrom(first: { t0: number }): number {
     const start = first.t0 - TOKEN_DELAY_MAX_MS
     // The first word may have been removed as a late word of the previous caption.
-    return Math.max(this.lastCutEnd, this.resumed ? Math.min(start, this.resumedAt - PREROLL_MS) : start)
+    return Math.max(this.lastCutEnd, Math.min(start, this.unheardFrom ?? start, this.resumed ? this.resumedAt - PREROLL_MS : start))
   }
 
   protected async feedAsr(force: boolean): Promise<void> {
@@ -757,6 +791,12 @@ export class Engine {
   protected accept(tokens: Tok[]): void {
     const own = this.withoutLate(tokens)
     if (!own.length) return
+    const { unheard } = this
+    if (unheard && own.some((t) => units(t.text).length)) {
+      // The caption begins with speech that the stream has not recognized.
+      if (!this.segmenter.pending.length && own[0].t0 - TOKEN_DELAY_MAX_MS - unheard.from >= UNHEARD_MS) this.unheardFrom = unheard.from
+      this.unheard = null
+    }
     this.segmenter.push(own)
     this.showLive()
   }
@@ -793,7 +833,7 @@ export class Engine {
       this.finishSentence(cut, known, known !== null)
       this.showLive()
     }
-    if (this.probeDue || this.earlyDue) void this.refineLoop()
+    if (this.probeDue || this.earlyDue || this.unheardDue) void this.refineLoop()
     if (this.paused && this.live.src !== this.live.translated) void this.translateLoop()
   }
 
@@ -855,12 +895,12 @@ export class Engine {
   }
 
   /** Runs the second pass and measures its computing time per second of audio. */
-  protected async secondPass(audio: Float32Array): Promise<{ text: string; complete: number | null }> {
+  protected async secondPass(audio: Float32Array): Promise<Hearing & Evidence> {
     const began = performance.now()
     const heard = await this.refiner!.hear(audio)
     const load = (performance.now() - began) / (audio.length / 16)
     this.refineLoad = this.refineLoad ? this.refineLoad + (load - this.refineLoad) * 0.3 : load
-    return heard
+    return { ...heard, ms: audio.length / 16 }
   }
 
   protected async hearEarly(): Promise<void> {
@@ -883,12 +923,13 @@ export class Engine {
       const to = Math.min(this.nowMs, pause + CLOSING_MS)
       const audio = this.history.slice(from, to)
       this.effort.wastedMs += this.earlyMs = audio.length / 16
-      const { text: second, complete } = await this.secondPass(audio)
+      const result = await this.secondPass(audio)
+      const { text: second, complete } = result
       const missing = missingTail(stream, second).length
       const heard = units(second)
       // Only the current wording is worth further computing time; if the speaker continued, the result is discarded.
       const third = this.assessed === early && this.doubtful(stream, heard.slice(0, heard.length - missing).join(' ')) ? await this.ask(audio, second) : second
-      early.text = chooseTranscript(stream, third)
+      early.text = chooseTranscript(stream, third, third === second ? result : undefined)
       // The streaming text is not known to be complete.
       if (early.text === stream && missing) this.early = null
       else {
@@ -901,9 +942,46 @@ export class Engine {
     void this.translateLoop()
   }
 
+  /**
+   * The streaming model is set to one language and usually emits nothing for a sentence in another one, such as an English
+   * quotation in a Chinese lecture. The second pass recognizes both.
+   */
+  protected get unheardDue(): boolean {
+    const { unheard } = this
+    if (!unheard || !this.refiner || this.segmenter.pending.length || unheard.ms < UNHEARD_MS) return false
+    if (this.lagMs >= (this.refineOnGpu ? SHED_MS : CPU_LIVE_LAG_MS)) return false
+    return this.finishing || unheard.ms >= UNHEARD_MAX_MS || (this.pauseAt !== null && this.asr.decodedMs >= this.pauseAt)
+  }
+
+  protected async hearUnheard(): Promise<void> {
+    const { nextId: id, pauseAt: pause } = this
+    const { from, ms } = this.unheard!
+    this.unheard = null
+    const start = Math.max(this.lastCutEnd, from)
+    const to = Math.min(this.nowMs, (pause ?? this.nowMs) + CLOSING_MS)
+    const audio = this.history.slice(start, to)
+    const result = await this.secondPass(audio)
+    const { text, complete, confidence } = result
+    if (id !== this.nextId || !credible(text, { confidence, ms })) return
+    this.unheardFrom = start
+    // The stream has continued in the meantime, and its caption is heard from the same position.
+    if (this.segmenter.pending.length) return
+    this.effort.unheard++
+    const words = text.match(/[\u3400-\u9fff]|\s*[^\s\u3400-\u9fff]+/gu) ?? []
+    const step = (to - start) / words.length
+    this.segmenter.push(words.map((w, i) => ({ text: w, t0: start + i * step, t1: start + (i + 1) * step, p: confidence ?? 0 })))
+    if (pause !== null) {
+      this.early = { id, pause, text, complete }
+      this.heardPause = pause
+    }
+    this.keep({ id, to, text, complete, compared: 0, audioMs: result.ms })
+  }
+
   protected keep(heard: Heard): void {
     // The caption may have ended in the meantime.
-    if (heard.id === this.nextId) this.heard = heard
+    if (heard.id !== this.nextId) return
+    this.heard = heard
+    this.showLive()
   }
 
   /**
@@ -979,12 +1057,13 @@ export class Engine {
     this.effort.probes++
     this.effort.wastedMs += audio.length / 16
     const to = this.nowMs
-    const { text, complete } = await this.secondPass(audio)
+    const result = await this.secondPass(audio)
+    const { text, complete } = result
     if (this.segmenter.pending[0] !== first) return
     const useful = lastInnerSentenceEnd(text) >= 0
     if (!promising) this.probeYield += ((useful ? 1 : 0) - this.probeYield) * 0.1
     if (useful) this.effort.probeHits++
-    this.keep({ id: this.nextId, to, text: chooseTranscript(this.segmenter.text, text), complete, compared: 0, audioMs: audio.length / 16 })
+    this.keep({ id: this.nextId, to, text: chooseTranscript(this.segmenter.text, text, result), complete, compared: 0, audioMs: audio.length / 16 })
     if (this.cutKnown()) this.effort.wastedMs -= this.lastCutEnd - from
   }
 
@@ -1001,7 +1080,8 @@ export class Engine {
     if (!this.asr.active) return
     const empty = this.segmenter.pending.length === 0
     const asleep = empty && !this.vad.near && this.vad.silenceMs > SLEEP_AFTER_MS
-    const pauseRenew = empty && this.asr.ageMs > RENEW_SOFT_MS && this.vad.silenceMs > 256
+    if (asleep && !this.refining) this.unheard = null
+    const pauseRenew = empty && !(this.unheard && this.unheard.ms >= UNHEARD_MS) && this.asr.ageMs > RENEW_SOFT_MS && this.vad.silenceMs > 256
     const forced = this.asr.ageMs > RENEW_HARD_MS
     if (!asleep && !pauseRenew && !forced) return
     await this.feedAsr(true)
@@ -1032,11 +1112,12 @@ export class Engine {
     this.lastCutEnd = to
     // Keep displaying the live translation until the final one is ready.
     const draft = this.live.id === this.nextId ? this.live.hypothesis : ''
+    const shown = this.heard?.id === this.nextId ? continueText(this.heard.text, cut.text) : cut.text
     const segment: Segment = {
       id: this.nextId++,
       t0: Math.round(this.cfg.startOffsetMs + Math.max(from, cut.t0 - TOKEN_DELAY_MS)),
       t1: Math.round(this.cfg.startOffsetMs + to),
-      src: settled && refined !== null ? refined : cut.text,
+      src: refined ?? (this.segmenter.pending.length ? cut.text : shown),
       tgt: draft,
       done: false
     }
@@ -1047,13 +1128,15 @@ export class Engine {
     this.courses.push({ id: segment.id, reason: cut.reason, endMs: to, silenceMs: this.vad.silenceMs, cutMs: this.nowMs, ...(settled && { early: true }) })
     if (this.courses.length > COURSES) this.courses.shift()
     const job: Pending = {
+      stream: cut.text,
       segment,
       refineFrom: refined === null ? this.cfg.startOffsetMs + from : null,
       from: this.cfg.startOffsetMs + from,
       pause: this.pauseAt ?? undefined,
       settled,
       refined,
-      sure: cut.sure,
+      // A letter of another language is an error of the stream.
+      sure: foreignLetters(cut.text).length ? 0 : cut.sure,
       endedAt: performance.now()
     }
     if (this.cfg.models.diar) {
@@ -1088,6 +1171,7 @@ export class Engine {
       if (!job) {
         if (this.probeDue) await this.probe().catch(() => {})
         else if (this.earlyDue) await this.hearEarly()
+        else if (this.unheardDue) await this.hearUnheard().catch(() => {})
         else break
         continue
       }
@@ -1114,6 +1198,7 @@ export class Engine {
   protected async refine(job: Pending): Promise<void> {
     // Skip refinement when the computer cannot keep up; the streaming text remains usable.
     const { early } = this
+    let evidence: (Hearing & Evidence) | null = null
     if (job.refined === null && early?.text && early.id === job.segment.id && early.pause === job.pause) {
       job.refined = early.text
       job.settled = true
@@ -1122,12 +1207,13 @@ export class Engine {
     }
     else if (this.refiner && job.refineFrom !== null && this.worthRefining(job)) {
       const audio = await this.reader.slice(job.refineFrom, job.segment.t1)
-      if (audio.length > 4000) job.refined = await this.secondPass(audio).then((h) => h.text, () => null)
+      if (audio.length > 4000) evidence = await this.secondPass(audio).catch(() => null)
+      job.refined = evidence?.text ?? null
     }
     if (job.refined !== null) {
-      const chosen = job.settled ? job.refined : chooseTranscript(job.segment.src, job.refined)
+      const { stream } = job
+      const chosen = job.settled ? job.refined : chooseTranscript(stream, job.refined, evidence ?? undefined)
       const terms = this.refiner?.takesTerms ? [] : this.vocabulary
-      const stream = job.segment.src
       const put = (text: string): void => {
         job.segment.src = terms.length ? restoreTerms(stream, text, terms) : text
         this.emit({ type: 'segment', segment: { ...job.segment } })
@@ -1178,9 +1264,35 @@ export class Engine {
     if (c.length > CONTEXT_MAX || size > CONTEXT_MAX_CHARS) c.splice(0, c.length - CONTEXT_KEEP)
   }
 
-  /** Whether this caption was already translated in full while it was still open. */
+  /** Everything that the translation of a sentence depends on, apart from the text displayed before. */
+  protected material(id: number, text: string, conversation = this.conversation): Material {
+    return { text, background: '', history: this.context(id, conversation), terms: this.references(text) }
+  }
+
+  /** Whether this caption was already translated in full from the same text, context and terms while it was still open. */
   protected guessed(s: Segment): boolean {
-    return this.guess?.id === s.id && this.guess.text === stripFillers(s.src)
+    return this.guess?.id === s.id && this.guess.key === JSON.stringify(this.material(s.id, stripFillers(s.src)))
+  }
+
+  /**
+   * Translates a complete sentence. `draft` only saves computing time: the model verifies every part of it against the present
+   * text. If the result contradicts its source, the sentence is translated once more without the context, whose earlier
+   * translations are the most frequent cause, and the version with fewer contradictions is used.
+   */
+  protected async complete(m: Material, options: Pick<TranslateRequest, 'draft' | 'lane' | 'signal'> = {}): Promise<Translation> {
+    const { tgtLang } = this.cfg
+    const before = m.history[m.history.length - 1]
+    const weigh = (tgt: string): number => risksOf(m.text, tgt, tgtLang, { terms: m.terms, before }).length
+    const tgt = await this.mt!.translate({ ...m, ...options })
+    const risks = weigh(tgt)
+    if (!risks || options.signal?.aborted) return { tgt, sound: !risks }
+    this.effort.doubts++
+    if (!m.history.length) return { tgt, sound: false }
+    const other = await this.mt!.translate({ ...m, history: [], lane: options.lane, signal: options.signal })
+    const left = weigh(other)
+    if (left >= risks) return { tgt, sound: false }
+    this.effort.corrected++
+    return { tgt: other, sound: !left }
   }
 
   protected async translateFinal(job: Pending, lane = 0, conversation = this.conversation): Promise<void> {
@@ -1190,24 +1302,17 @@ export class Engine {
     else if (!units(text).length) segment.tgt = ''
     else {
       try {
-        const guess = this.guessed(segment) ? await this.guess!.tgt : null
-        if (guess) {
+        const guess = this.guessed(segment) ? await this.guess!.result : null
+        if (guess?.tgt) {
           this.effort.guessesUsed++
           this.mark(segment.id, { guess: true })
         }
-        segment.tgt =
-          guess ??
-          (await this.mt.translate({
-            text,
-            background: '',
-            history: this.context(segment.id, conversation),
-            terms: this.references(text),
-            // Text displayed so far. Most of it is usually correct and only needs to be verified.
-            draft: segment.tgt,
-            lane
-          }))
+        // Most of the text displayed so far is usually correct and only needs to be verified.
+        const { tgt, sound } = guess?.tgt ? guess : await this.complete(this.material(segment.id, text, conversation), { draft: segment.tgt, lane })
+        segment.tgt = tgt
         if (text.length >= 20 && segment.tgt) this.growth += (segment.tgt.length / text.length - this.growth) * 0.15
-        this.remember(segment.id, text, segment.tgt, conversation)
+        // An error in the context would be repeated in the following sentences.
+        if (sound) this.remember(segment.id, text, tgt, conversation)
       } catch (e) {
         // Reported once when the translator has stopped permanently.
         if (!this.mt.failed) this.emit({ type: 'notice', code: 'translator-restart', detail: (e as Error).message })
@@ -1221,8 +1326,17 @@ export class Engine {
 
   // ---- live caption -------------------------------------------------------
 
+  /** Best known text of the open caption: the second pass corrects words of the stream as soon as it has heard them. */
+  protected get openText(): string {
+    const { heard, segmenter: { text } } = this
+    if (heard?.id !== this.nextId || !text) return text
+    const open = continueText(heard.text, text)
+    // The second pass ends almost any text with a full stop.
+    return this.pauseAt === null ? open.replace(/[.。]$/, '') : open
+  }
+
   protected showLive(): void {
-    const src = this.segmenter.text
+    const src = this.openText
     if (this.live.id !== this.nextId) {
       this.live = newLive(this.nextId)
     }
@@ -1242,7 +1356,7 @@ export class Engine {
         t0: this.cfg.startOffsetMs + Math.max(0, (this.segmenter.pending[0]?.t0 ?? this.nowMs) - TOKEN_DELAY_MS),
         src,
         tgtStable: stable,
-        tgtTentative: cut !== null ? hypothesis.slice(stable.length, Math.max(stable.length, cut)) : maskTail(hypothesis.slice(stable.length))
+        tgtTentative: cut !== null ? wholeWords(hypothesis, Math.max(stable.length, cut)).slice(stable.length) : maskTail(hypothesis.slice(stable.length))
       }
     })
   }
@@ -1252,8 +1366,10 @@ export class Engine {
   }
 
   /**
-   * Translates the unfinished sentence. The common prefix of two consecutive attempts is locked and forced as the
-   * start of the next one, so that displayed text grows instead of being rewritten.
+   * Translates the unfinished sentence. While the text only grows, the part that two consecutive attempts agree on is the
+   * forced beginning of the next one, so that the display grows instead of being rewritten. It is based on an earlier text,
+   * therefore it is not forced after a correction of the text, and never on a translation that may become final. The previous
+   * attempt is then only a draft, of which the model keeps what is still correct.
    */
   protected async translateLive(): Promise<boolean> {
     const live = this.live
@@ -1270,37 +1386,30 @@ export class Engine {
     if (!paused && grown < (CLAUSE_END.test(text) ? 2 : this.onGpu ? LIVE_WORDS_GPU : this.cfg.eco ? LIVE_WORDS_CPU_ECO : LIVE_WORDS_CPU)) return false
     // Half of the unstable part would be hidden (maskTail), so a draft ends there. During a pause the sentence is
     // probably complete and is translated in full.
+    const prefix = !paused && extendsText(live.translated, text) ? live.stable : ''
     const from = live.stable.length
-    const half = Math.max(0, Math.floor((this.growth * text.length - from) / 2))
-    const chars = paused ? 0 : Math.max(LIVE_CHARS_MIN, half)
+    const chars = paused ? 0 : from + Math.max(LIVE_CHARS_MIN, Math.floor((this.growth * text.length - from) / 2))
     const ac = (this.liveAbort = new AbortController())
+    const { signal } = ac
     const began = performance.now()
     try {
-      const request = this.mt.translate({
-        text,
-        background: '',
-        history: this.context(live.id),
-        terms: this.references(text),
-        prefix: live.stable,
-        draft: live.hypothesis.slice(live.stable.length),
-        chars,
-        // After a pause this may become the final text.
-        slack: paused ? 0 : LIVE_SLACK,
-        signal: ac.signal
-      })
+      const m = this.material(live.id, text)
+      const draft = live.hypothesis
+      // After a pause this may become the final text, so it is produced in the same way.
+      const full = paused ? this.complete(m, { draft, signal }) : null
+      const request = full ? full.then((r) => r.tgt) : this.mt.translate({ ...m, prefix, draft: draft.slice(prefix.length), chars: chars - prefix.length, slack: LIVE_SLACK, signal })
       this.effort.drafts++
-      if (paused) {
+      if (full) {
         this.effort.guesses++
-        this.guess = { id: live.id, text, tgt: request.catch(() => null) }
+        this.guess = { id: live.id, key: JSON.stringify(m), result: full.catch(() => null) }
       }
       const out = await request
       if (this.live !== live) return true
       live.translated = text
       const body = out.replace(/[。.!！?？…，,、\s]+$/u, '')
-      const agreed = commonPrefix(live.hypothesis, body)
-      if (agreed.length > live.stable.length) live.stable = agreed
-      live.hypothesis = body.startsWith(live.stable) ? body : live.stable
-      live.cut = chars > 0 && out.length - from >= chars ? from + half : null
+      live.cut = chars > 0 && out.length >= chars ? chars : null
+      live.stable = agreedWords(live.hypothesis, body, live.cut !== null)
+      live.hypothesis = body
       this.emitLive()
       return true
     } catch {

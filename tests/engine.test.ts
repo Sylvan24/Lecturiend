@@ -14,7 +14,83 @@ function bare(): any {
   e.mt = { translate: async (r: { text: string }) => (e.translated.push(r.text), 'x') }
   return e
 }
-const job = (id: number, src: string): unknown => ({ segment: { id, t0: 0, t1: 1, src, tgt: '', done: false }, refineFrom: null, refined: null, endedAt: 0 })
+const job = (id: number, src: string): unknown => ({ stream: src, segment: { id, t0: 0, t1: 1, src, tgt: '', done: false }, refineFrom: null, refined: null, endedAt: 0 })
+
+describe('consistency of source and translation', () => {
+  /** Engine whose translator records its requests and answers with `reply`. */
+  const talking = (reply: (r: any) => string = (r) => `<${r.text}>`): any => {
+    const e = bare()
+    e.requests = []
+    e.cfg.srcLang = 'zh'
+    e.cfg.tgtLang = 'en'
+    e.mt = { translate: async (r: any) => (e.requests.push(r), reply(r)) }
+    return e
+  }
+  const show = (e: any, src: string, more: object = {}): void => {
+    e.live = { id: 1, src, translated: '', stable: '', hypothesis: '', cut: null, ...more }
+    e.liveAgain = 0
+    e.segmenter = { text: src, pending: [], quietMs: () => 0 }
+  }
+  it('forces the displayed beginning only while the text grows', async () => {
+    const e = talking()
+    const shown = { translated: '主要栖息地是咸水鳄', stable: 'The main habitat', hypothesis: 'The main habitat of the' }
+    show(e, '主要栖息地是咸水鳄并不是海洋而是河口', shown)
+    await e.translateLive()
+    show(e, '主要栖息的是咸水鳄并不是海洋而是河口', shown)
+    await e.translateLive()
+    expect(e.requests.map((r: any) => r.prefix)).toEqual(['The main habitat', ''])
+    // The earlier attempt remains a draft, which the translator verifies.
+    expect(e.requests[1].draft).toBe(shown.hypothesis)
+  })
+  it('never forces earlier text on a translation that may become final', async () => {
+    const e = talking()
+    show(e, '主要栖息地是河口。', { translated: '主要栖息地', stable: 'The main 7', hypothesis: 'The main 7' })
+    await e.translateLive()
+    expect(e.requests[0].prefix ?? '').toBe('')
+    expect(e.requests[0].slack ?? 0).toBe(0)
+  })
+  it('uses the translation of a pause only for the same text, context and terms', async () => {
+    const text = '主要栖息地是河口。'
+    for (const [change, used] of [
+      [() => {}, true],
+      [(e: any) => e.conversation.push({ id: 0, src: '前一句。', tgt: 'Before.' }), false],
+      [(e: any) => (e.cfg.terms = [{ src: '河口', tgt: 'estuary' }]), false]
+    ] as const) {
+      const e = talking()
+      show(e, text)
+      await e.translateLive()
+      change(e)
+      await e.translateFinal(job(1, text))
+      expect(e.requests.length > 1).toBe(!used)
+    }
+    const e = talking()
+    show(e, text)
+    await e.translateLive()
+    await e.translateFinal(job(1, '主要栖息地不是河口。'))
+    expect(e.requests.at(-1).text).toBe('主要栖息地不是河口。')
+  })
+  it('translates a contradictory sentence once more without context and does not remember an error', async () => {
+    const before = { id: 0, src: '前一句。', tgt: 'It has 77 machines.' }
+    const good = talking((r) => (r.history.length ? 'It has 77 of these.' : 'It has these.'))
+    good.conversation.push({ ...before })
+    const a = job(1, '它有这些东西。') as any
+    await good.translateFinal(a)
+    expect(a.segment.tgt).toBe('It has these.')
+    expect(good.conversation.length).toBe(2)
+    const bad = talking(() => 'It has 77 of these.')
+    bad.conversation.push({ ...before })
+    await bad.translateFinal(job(1, '它有这些东西。'))
+    expect(bad.requests.length).toBe(2)
+    expect(bad.conversation.length).toBe(1)
+  })
+  it('shows the corrected text together with newer words of the stream', () => {
+    const e = talking()
+    e.nextId = 1
+    e.heard = { id: 1, text: '咸水鳄的主要栖息地。' }
+    e.segmenter = { text: '咸水饿的主要栖息地并不是', pending: [], quietMs: () => 0 }
+    expect(e.openText).toBe('咸水鳄的主要栖息地并不是')
+  })
+})
 
 describe('translation loop', () => {
   it('creates fewer drafts on battery power', async () => {
@@ -149,6 +225,35 @@ describe('end of a caption', () => {
     expect(waits).toEqual([1300, 900, 288])
     expect(interpolate([[0, 100], [10, 200]], 5)).toBe(150)
   })
+  it('recognizes speech that the stream has omitted', async () => {
+    for (const [confidence, ms, heard] of [[0.9, 2000, true], [0.2, 2000, false], [0.9, 800, false]] as const) {
+      const e = open({ text: 'The function returns nothing.', complete: 10, confidence } as never)
+      e.segmenter.flush()
+      e.asr.decodedMs = 2200
+      e.unheard = { from: 0, ms }
+      expect(e.unheardDue).toBe(ms === 2000)
+      e.advance()
+      await settled()
+      e.advance()
+      await settled()
+      expect(e.sent.at(-1)).toBe(heard ? 'The function returns nothing.' : undefined)
+      // The same audio is not processed twice.
+      expect(e.passes).toBe(ms === 2000 ? 1 : 0)
+    }
+  })
+  it('hears a caption from the start of the speech that the stream has omitted', () => {
+    const e = open({ text: '', complete: null })
+    e.segmenter.flush()
+    e.unheard = { from: 1000, ms: 4000 }
+    e.accept([word('一个', 6000)])
+    expect(e.heardFrom({ t0: 6000 })).toBe(1000)
+    // The usual delay of the first word is not such speech.
+    const usual = open({ text: '', complete: null })
+    usual.segmenter.flush()
+    usual.unheard = { from: 4600, ms: 1400 }
+    usual.accept([word('一个', 6000)])
+    expect(usual.heardFrom({ t0: 6000 })).toBe(5150)
+  })
   it('uses constant durations if the speech library does not assess sentences', async () => {
     const e = open({ text: 'This is all we know.', complete: null })
     await e.hearEarly()
@@ -216,7 +321,7 @@ describe('end of a caption', () => {
     const e = open({ text: 'This is all. We know', complete: -1 })
     await e.hearEarly()
     e.advance()
-    expect(e.sent[0]).toBe('This is all')
+    expect(e.sent[0]).toBe('This is all.')
     expect(e.segmenter.text).toBe('we know')
     // The remaining text has been recognized as well and is not processed again.
     expect(e.assessed).toMatchObject({ id: 2, text: 'We know' })
@@ -231,7 +336,7 @@ describe('end of a caption', () => {
     expect(e.sent).toEqual([])
     e.accept([word(' but', 2700), word(' there', 3000)])
     e.advance()
-    expect(e.sent[0]).toBe('This is all we know')
+    expect(e.sent[0]).toBe('This is all we know.')
     expect(e.segmenter.text).toBe('but there')
     await settled()
     expect(e.sent.at(-1)).toBe('This is all we know.')
@@ -239,7 +344,7 @@ describe('end of a caption', () => {
   })
   it('ends only long captions at a comma', () => {
     const text = 'We went to the old library, and there we met the others who'
-    for (const [step, sent] of [[500, []], [1000, ['we went to the old library']]] as const) {
+    for (const [step, sent] of [[500, []], [1000, ['We went to the old library,']]] as const) {
       const e = open({ text: '', complete: null })
       e.segmenter.flush()
       e.segmenter.push(text.toLowerCase().replace(',', '').split(' ').map((w, i) => word(` ${w}`, i * step)))

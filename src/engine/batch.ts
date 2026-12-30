@@ -143,7 +143,7 @@ export class BatchEngine extends Engine {
 
   /** Words of an unfinished caption are already final. */
   protected override resumeCaption(segment: Segment): void {
-    this.toTranslate.push({ segment, refineFrom: null, from: 0, settled: true, refined: null, sure: 1, endedAt: performance.now() })
+    this.toTranslate.push({ stream: segment.src, segment, refineFrom: null, from: 0, settled: true, refined: null, sure: 1, endedAt: performance.now() })
     void this.translateLoop()
   }
 
@@ -318,7 +318,7 @@ export class BatchEngine extends Engine {
       this.unlabelled.push(segment)
       this.captions.push(segment)
     }
-    this.toTranslate.push({ segment, refineFrom: null, from: 0, settled: true, refined: null, sure: 1, endedAt: performance.now() })
+    this.toTranslate.push({ stream: segment.src, segment, refineFrom: null, from: 0, settled: true, refined: null, sure: 1, endedAt: performance.now() })
     void this.translateLoop()
   }
 
