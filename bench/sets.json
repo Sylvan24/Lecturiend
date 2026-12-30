@@ -1,0 +1,19 @@
+{
+  "about": "Recordings of the quality tests. None of them is part of the repository. Settings are chosen on the development sets only; held-out sets are for the final comparison of two versions.",
+  "development": {
+    "NPTEL 106106049_lec042, 108105103_lec021": "Indian English lectures, 120 s each, https://huggingface.co/datasets/speechlab/NPTEL_TECH_ENG_50",
+    "ASCEND validation": "Conversations that switch between Mandarin and English (CC BY-SA 4.0), https://huggingface.co/datasets/CAiRE/ASCEND",
+    "ACL 60/60 dev": "Conference talks with translations into Chinese (CC BY 4.0), https://aclanthology.org/2023.iwslt-1.2",
+    "lectures.json": "Sentences for the meaning of translations"
+  },
+  "held-out": {
+    "NPTEL 109106146_lec033, 109106084_lec040": "Other lecturers of the same collection",
+    "ASCEND test": "Other speakers of the same collection",
+    "ACL 60/60 eval": "Other talks of the same collection",
+    "lectures-held-out.json": "Written after the engine was changed and not used for changes"
+  },
+  "regression": {
+    "AMI, AISHELL-4": "Meetings with one far microphone, https://groups.inf.ed.ac.uk/ami/corpus, https://www.openslr.org/111",
+    "FLEURS": "Read sentences in both languages with translations (CC BY 4.0), https://huggingface.co/datasets/google/fleurs"
+  }
+}
