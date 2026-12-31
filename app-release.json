@@ -1,7 +1,7 @@
 {
   "minimumVersion": "0.2.0",
   "releaseNotes": {
-    "zh": "译文定稿只取决于最终原文，不再出现凭空的数字和残句；中英混说的句子识别更完整，中文课里的英文术语也能用上术语库；每条译文都会检查数字、否定和术语。",
-    "en": "Final translations depend only on the final text and no longer contain invented numbers or fragments. Sentences that mix Chinese and English are recognized more completely, and English terms of the glossary are used in Chinese lectures. Numbers, negation and terms of every translation are checked."
+    "zh": "字幕更稳：已经读过的译文更少改写，只重画变化的词。老师停顿时不再把一句话切成碎片，而是保持打开并显示到目前为止的完整译文。修复了说话人重复短语时字幕交界处可能丢话或重复的问题。",
+    "en": "Captions are steadier: text that has already been read changes less often, and only changed words are drawn again. A pause no longer divides a sentence into fragments; the caption stays open and shows the complete translation so far. Speech is no longer lost or repeated between captions when a speaker repeats a phrase."
   }
 }

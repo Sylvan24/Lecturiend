@@ -3,7 +3,7 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org).
 
-## [0.6.0] - Unreleased
+## [0.6.0] - 2026-12-31
 
 Contains engine 1.5.0.
 
@@ -28,7 +28,7 @@ Contains engine 1.5.0.
 
 - `bench/stability.py` measures how steadily captions can be read. `bench/replay.ts --quick` compares translation settings without audio. `bench/corrections.ts` checks that translations follow corrected numbers, negations and comparisons
 
-## [Engine 1.5.0] - Unreleased
+## [Engine 1.5.0] - 2026-12-31
 
 Update of the engine for version 0.2.0 and later. The CUDA component is unchanged.
 
